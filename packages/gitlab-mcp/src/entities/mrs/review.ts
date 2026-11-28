@@ -73,21 +73,33 @@ const SHIFTS_REGIONS = /`|^ {0,3}[~<>]/m;
  * which can refuse a harmless path; a verdict must be an explicit call, never prose.
  */
 function runsQuickAction(text: string): boolean {
-  const lines = text.replace(/\r/g, '').split('\n');
+  const lines = text.replaceAll('\r', '').split('\n');
   let since = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (FENCE_OPEN.test(lines[i]) && !SHIFTS_REGIONS.test(lines.slice(since, i).join('\n'))) {
-      let close = i + 1;
-      while (close < lines.length && !FENCE_CLOSE.test(lines[close])) close++;
-      if (lines[close] === '```') {
-        i = close;
-        since = close + 1;
-        continue;
-      }
+  let line = 0;
+  while (line < lines.length) {
+    const close = exemptFenceClose(lines, since, line);
+    if (close !== null) {
+      line = close + 1;
+      since = line;
+    } else if (/^\/\w/.test(lines[line])) {
+      return true;
+    } else {
+      line++;
     }
-    if (/^\/\w/.test(lines[i])) return true;
   }
   return false;
+}
+
+/**
+ * The closing line of a fence opening at `open` that both of GitLab's readers skip, or null:
+ * the text since `since` must not shift it and the first closing line must be exactly ```.
+ */
+function exemptFenceClose(lines: readonly string[], since: number, open: number): number | null {
+  if (!FENCE_OPEN.test(lines[open])) return null;
+  if (SHIFTS_REGIONS.test(lines.slice(since, open).join('\n'))) return null;
+  let close = open + 1;
+  while (close < lines.length && !FENCE_CLOSE.test(lines[close])) close++;
+  return lines[close] === '```' ? close : null;
 }
 
 interface Anchor {
@@ -118,7 +130,7 @@ function fileFor(files: readonly DiffFile[], comment: ReviewComment): DiffFile |
 function commentBody(comment: ReviewComment): string {
   if (comment.suggestion === undefined) return comment.body;
   // GitLab deletes carriage returns before reading the text, so runs are measured without them.
-  const runs = comment.suggestion.replace(/\r/g, '').match(/`+/g) ?? [];
+  const runs = comment.suggestion.replaceAll('\r', '').match(/`+/g) ?? [];
   const fence = '`'.repeat(Math.max(3, ...runs.map((run) => run.length + 1)));
   return `${comment.body}\n\n${fence}suggestion:-0+0\n${comment.suggestion}\n${fence}`;
 }
@@ -281,45 +293,50 @@ function finish(
 async function postThreads(plan: Plan): Promise<ReviewResult> {
   const results: WriteResult[] = plan.input.comments.map(() => ({ status: 'not_attempted' }));
   let stopped = false;
-  for (let index = 0; index < results.length; index++) {
-    try {
-      const created = DiscussionSchema.safeParse(
-        await gitlab.post(`${mrPath(plan.input)}/discussions`, {
-          body: positionedBody(plan, index),
-          contentType: 'form',
-        }),
-      );
-      results[index] = { status: 'published' };
-      if (created.success) {
-        results[index].discussion_id = created.data.id;
-        const noteId = created.data.notes?.[0]?.id;
-        if (noteId !== undefined) results[index].note_id = noteId;
-      }
-    } catch (error: unknown) {
-      results[index] = failure(error);
-      stopped = true;
-      break;
-    }
+  for (let index = 0; index < results.length && !stopped; index++) {
+    results[index] = await postComment(plan, index);
+    stopped = results[index].status !== 'published';
   }
 
   let summary: WriteResult | null = null;
   if (plan.input.summary !== undefined) {
-    summary = { status: 'not_attempted' };
-    if (!stopped) {
-      try {
-        const note = NoteSchema.safeParse(
-          await gitlab.post(`${mrPath(plan.input)}/notes`, {
-            body: { body: plan.input.summary },
-            contentType: 'form',
-          }),
-        );
-        summary = { status: 'published', ...(note.success ? { note_id: note.data.id } : {}) };
-      } catch (error: unknown) {
-        summary = failure(error);
-      }
-    }
+    summary = stopped ? { status: 'not_attempted' } : await postSummary(plan, plan.input.summary);
   }
   return finish(plan, results, summary);
+}
+
+/** Posts one comment as a diff thread; the IDs come from GitLab's answer when it has them. */
+async function postComment(plan: Plan, index: number): Promise<WriteResult> {
+  try {
+    const created = DiscussionSchema.safeParse(
+      await gitlab.post(`${mrPath(plan.input)}/discussions`, {
+        body: positionedBody(plan, index),
+        contentType: 'form',
+      }),
+    );
+    if (!created.success) return { status: 'published' };
+    const noteId = created.data.notes?.[0]?.id;
+    return noteId === undefined
+      ? { status: 'published', discussion_id: created.data.id }
+      : { status: 'published', discussion_id: created.data.id, note_id: noteId };
+  } catch (error: unknown) {
+    return failure(error);
+  }
+}
+
+/** Posts the summary as a general note. */
+async function postSummary(plan: Plan, summary: string): Promise<WriteResult> {
+  try {
+    const note = NoteSchema.safeParse(
+      await gitlab.post(`${mrPath(plan.input)}/notes`, {
+        body: { body: summary },
+        contentType: 'form',
+      }),
+    );
+    return note.success ? { status: 'published', note_id: note.data.id } : { status: 'published' };
+  } catch (error: unknown) {
+    return failure(error);
+  }
 }
 
 /**

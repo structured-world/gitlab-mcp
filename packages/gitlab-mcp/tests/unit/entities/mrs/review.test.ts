@@ -265,6 +265,9 @@ describe('manage_mr_discussion review: quick actions', () => {
     ['a command in a fence inside a tilde fence', '~~~\n```\n~~~\n/approve\n```'],
     ['a command in a fence after an indented tilde fence', '  ~~~\n```\n  ~~~\n/approve\n```'],
     ['a command in a fence after a blockquote', '> quoted\n```\n/approve\n```'],
+    // GitLab 16.x needs a character between a bare fence and its close, so it runs the empty
+    // block on to the third line and leaves /approve outside code.
+    ['a command in a fence after an empty bare fence', '```\n```\n```\n/approve\n```'],
   ])('refuses %s in a comment and in the summary', async (_case, text) => {
     await expect(review({ comments: [{ path: 'a.ts', new_line: 2, body: text }] })).rejects.toThrow(
       'comments[0]: a line starting with "/" would run as a quick action',
@@ -292,6 +295,17 @@ describe('manage_mr_discussion review: quick actions', () => {
         { path: 'a.ts', new_line: 3, body: 'Example:\n```sh\n/merge\n```\n\nAfter /close.' },
         { path: 'a.ts', new_line: 4, body: 'Path', suggestion: '/close the gate' },
       ],
+    });
+
+    expect(result.complete).toBe(true);
+  });
+
+  // Both readers close "```sh" on the next line (the info string is the regex's character),
+  // so the block after it is still code for both.
+  it('accepts a command in a fence after an empty fence with an info string', async () => {
+    const result = await review({
+      comments: [{ path: 'a.ts', new_line: 2, body: 'ok' }],
+      summary: '```sh\n```\n```\n/merge\n```',
     });
 
     expect(result.complete).toBe(true);

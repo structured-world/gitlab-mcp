@@ -299,12 +299,14 @@ version GitLab shows: a push that GitLab has not turned into a new version yet, 
 made while the review is written, is not caught, and the comments stay on the version
 that was reviewed.
 
-A line starting with `/` is refused too, since GitLab could run it as a quick action:
-an approval is `manage_merge_request` `approve`, not text in a comment. GitLab reads
-commands differently across versions, so the only exemption is a fenced block opened
-by a line starting with exactly three backticks and closed by a line of exactly three,
-with no backtick and no line starting with `~`, `<` or `>` before it. Carriage returns
-count as removed. A path such as `/usr/bin` in a `~~~` block or after inline code is
+A line starting with `/` and a letter, digit or underscore is refused too, since GitLab
+could run it as a quick action: an approval is `manage_merge_request` `approve`, not
+text in a comment. GitLab reads commands differently across versions, so the only
+exemption is a fenced block opened by a line starting with exactly three backticks and
+closed by a line of exactly three, with no backtick and no line starting with `~`, `<`
+or `>` (after up to three spaces) before it. A bare ```` ``` ```` closed on the next
+line is no block, and its backticks keep the blocks after it from being exempt.
+Carriage returns count as removed. A path such as `/usr/bin` in a `~~~` block or after inline code is
 therefore refused; put it in a ```` ``` ```` block or indent it.
 
 The comments are then posted one by one as diff threads and the summary last, each

@@ -93,12 +93,16 @@ function runsQuickAction(text: string): boolean {
 /**
  * The closing line of a fence opening at `open` that both of GitLab's readers skip, or null:
  * the text since `since` must not shift it and the first closing line must be exactly ```.
+ * A bare ``` closed on the very next line is no block for the regex reader, which needs a
+ * character between the two and runs on to a later close; its backticks then stay in the
+ * text before any following fence and keep that one from being exempt as well.
  */
 function exemptFenceClose(lines: readonly string[], since: number, open: number): number | null {
   if (!FENCE_OPEN.test(lines[open])) return null;
   if (SHIFTS_REGIONS.test(lines.slice(since, open).join('\n'))) return null;
   let close = open + 1;
   while (close < lines.length && !FENCE_CLOSE.test(lines[close])) close++;
+  if (close === open + 1 && lines[open] === '```') return null;
   return lines[close] === '```' ? close : null;
 }
 

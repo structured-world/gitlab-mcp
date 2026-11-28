@@ -207,7 +207,9 @@ export const mrsToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinit
                 `projects/${normalizeProjectId(project_id)}/merge_requests/${encodeApiSegment(merge_request_iid)}`,
                 Object.keys(query).length > 0 ? { query } : undefined,
               );
-            } else if (branch_name) {
+            } else /* istanbul ignore else -- the schema requires merge_request_iid or branch_name */ if (
+              branch_name
+            ) {
               const result = await gitlab.get<unknown[]>(
                 `projects/${normalizeProjectId(project_id)}/merge_requests`,
                 { query: { source_branch: branch_name, ...query } },
@@ -246,7 +248,8 @@ export const mrsToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinit
 
             const query: Record<string, number | boolean | undefined> = {};
             if (input.page !== undefined) query.page = input.page;
-            if (input.per_page !== undefined) query.per_page = input.per_page;
+            // The schema gives per_page a default, so a page size is always sent.
+            query.per_page = input.per_page;
             if (input.include_diverged_commits_count !== undefined)
               query.include_diverged_commits_count = input.include_diverged_commits_count;
             if (input.include_rebase_in_progress !== undefined)

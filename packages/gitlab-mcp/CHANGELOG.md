@@ -4,6 +4,20 @@
 
 * exempt stdio session from idle timeout cleanup ([#363](https://github.com/structured-world/gitlab-mcp/issues/363)) ([ca563bd](https://github.com/structured-world/gitlab-mcp/commit/ca563bda9aa969d5d7680d3d89c2c72f32344838)), closes [#361](https://github.com/structured-world/gitlab-mcp/issues/361)
 
+## [13.7.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.6.0...gitlab-mcp-v13.7.0) (2026-11-29)
+
+
+### Features
+
+* **mrs:** post a batch review anchored to the reviewed head ([#805](https://github.com/structured-world/gitlab-mcp/issues/805)) ([6fe5b5a](https://github.com/structured-world/gitlab-mcp/commit/6fe5b5ab80f407592b4f3d157a6cf25646f67c60)), closes [#785](https://github.com/structured-world/gitlab-mcp/issues/785)
+* **workitems:** filter lists on the server and list types ([#802](https://github.com/structured-world/gitlab-mcp/issues/802)) ([5a7c15d](https://github.com/structured-world/gitlab-mcp/commit/5a7c15dee44394f05bea6949e37ff2df9f9e1bd2)), closes [#783](https://github.com/structured-world/gitlab-mcp/issues/783)
+* **workitems:** read saved work item views ([#804](https://github.com/structured-world/gitlab-mcp/issues/804)) ([fe03489](https://github.com/structured-world/gitlab-mcp/commit/fe03489738d396be56d2065e5e859b4c3d335a72)), closes [#784](https://github.com/structured-world/gitlab-mcp/issues/784)
+
+
+### Bug Fixes
+
+* **mrs:** keep draft note positions on instances that drop them ([#807](https://github.com/structured-world/gitlab-mcp/issues/807)) ([ba35872](https://github.com/structured-world/gitlab-mcp/commit/ba358725db0358674d95b450a91caa73230ee25c))
+
 ## [13.6.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.5.0...gitlab-mcp-v13.6.0) (2026-11-26)
 
 

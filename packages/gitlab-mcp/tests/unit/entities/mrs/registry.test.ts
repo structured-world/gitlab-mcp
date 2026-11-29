@@ -3,12 +3,12 @@ import {
   getMrsReadOnlyToolNames,
   getMrsToolDefinitions,
   getFilteredMrsTools,
-  flattenPositionToFormFields,
   getMergeStatusHint,
   getSuggestedAction,
   RETRYABLE_MERGE_STATUSES,
   AUTO_MERGE_ELIGIBLE_STATUSES,
 } from '../../../../src/entities/mrs/registry';
+import { flattenPositionToFormFields } from '../../../../src/entities/mrs/position-fields';
 import {
   mrsTools,
   mrsReadOnlyTools,
@@ -17,6 +17,7 @@ import {
   DIFF_EXCLUSION_PRESETS,
 } from '../../../../src/entities/mrs/index';
 import { gitlab } from '../../../../src/utils/gitlab-api';
+import { readMergeRequestConflicts } from '../../../../src/entities/mrs/conflicts';
 
 // Mock the gitlab API helper
 // Note: toQuery mock mirrors the real implementation which filters out undefined values
@@ -39,7 +40,16 @@ jest.mock('../../../../src/utils/gitlab-api', () => ({
   }),
 }));
 
+// The conflict read has its own tests; here only its dispatch is checked.
+jest.mock('../../../../src/entities/mrs/conflicts', () => ({
+  ...jest.requireActual('../../../../src/entities/mrs/conflicts'),
+  readMergeRequestConflicts: jest.fn(),
+}));
+
 const mockGitlab = gitlab as jest.Mocked<typeof gitlab>;
+const mockReadConflicts = readMergeRequestConflicts as jest.MockedFunction<
+  typeof readMergeRequestConflicts
+>;
 
 // Mock environment variables
 const originalEnv = process.env;
@@ -60,6 +70,218 @@ beforeEach(() => {
   jest.clearAllMocks();
   // Note: Don't use resetAllMocks() here because it would remove the custom toQuery
   // mock implementation defined above, which is intended to mirror the real helper.
+});
+
+// Each optional field reaches GitLab only when given, and only under the name GitLab reads.
+describe('MR request building for optional fields', () => {
+  const MR_PATH = 'projects/group%2Frepo/merge_requests/8';
+  const POSITION = {
+    base_sha: 'b',
+    head_sha: 'h',
+    start_sha: 's',
+    position_type: 'text' as const,
+    new_path: 'a.ts',
+    new_line: 3,
+  };
+  const POSITION_FIELDS = {
+    'position[base_sha]': 'b',
+    'position[head_sha]': 'h',
+    'position[start_sha]': 's',
+    'position[position_type]': 'text',
+    'position[new_path]': 'a.ts',
+    'position[new_line]': 3,
+  };
+  const discussion = mrsToolRegistry.get('manage_mr_discussion')!;
+  const drafts = mrsToolRegistry.get('manage_draft_notes')!;
+
+  it.each([
+    ['the page size given', { per_page: 50 }, { per_page: 50 }],
+    ['the default page size', {}, { per_page: 20 }],
+  ])('pages a diff read with %s', async (_case, paging, query) => {
+    mockGitlab.get.mockResolvedValueOnce({ changes: [] });
+
+    await mrsToolRegistry.get('browse_merge_requests')!.handler({
+      action: 'diffs',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+      ...paging,
+    });
+
+    expect(mockGitlab.get).toHaveBeenCalledWith(`${MR_PATH}/changes`, { query });
+  });
+
+  it('starts a diff thread at its position', async () => {
+    mockGitlab.post.mockResolvedValueOnce({ id: 'd1' });
+
+    await discussion.handler({
+      action: 'thread',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+      body: 'on this line',
+      position: POSITION,
+    });
+
+    expect(mockGitlab.post).toHaveBeenCalledWith(`${MR_PATH}/discussions`, {
+      body: { body: 'on this line', ...POSITION_FIELDS },
+      contentType: 'form',
+    });
+  });
+
+  it('creates a diff draft at its position', async () => {
+    mockGitlab.post.mockResolvedValueOnce({ id: 9 });
+
+    await drafts.handler({
+      action: 'create',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+      note: 'draft',
+      position: POSITION,
+    });
+
+    expect(mockGitlab.post).toHaveBeenCalledWith(`${MR_PATH}/draft_notes`, {
+      body: { note: 'draft', ...POSITION_FIELDS },
+      contentType: 'form',
+    });
+  });
+
+  it('sends a comment with its date and confidentiality when given', async () => {
+    mockGitlab.post.mockResolvedValueOnce({ id: 1 });
+
+    await discussion.handler({
+      action: 'comment',
+      project_id: 'group/repo',
+      noteable_type: 'issue',
+      noteable_id: '4',
+      body: 'note',
+      created_at: '2026-01-02T03:04:05Z',
+      confidential: true,
+    });
+
+    expect(mockGitlab.post).toHaveBeenCalledWith('projects/group%2Frepo/issues/4/notes', {
+      body: { body: 'note', created_at: '2026-01-02T03:04:05Z', confidential: true },
+      contentType: 'form',
+    });
+  });
+
+  it('starts a commit thread without a position', async () => {
+    mockGitlab.post.mockResolvedValueOnce({ id: 'd1' });
+
+    await discussion.handler({
+      action: 'thread',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+      body: 'about this commit',
+      commit_id: 'abc123',
+    });
+
+    expect(mockGitlab.post).toHaveBeenCalledWith(`${MR_PATH}/discussions`, {
+      body: { body: 'about this commit', commit_id: 'abc123' },
+      contentType: 'form',
+    });
+  });
+
+  it('replies with the date given', async () => {
+    mockGitlab.post.mockResolvedValueOnce({ id: 2 });
+
+    await discussion.handler({
+      action: 'reply',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+      discussion_id: 'd1',
+      body: 'reply',
+      created_at: '2026-01-02T03:04:05Z',
+    });
+
+    expect(mockGitlab.post).toHaveBeenCalledWith(`${MR_PATH}/discussions/d1/notes`, {
+      body: { body: 'reply', created_at: '2026-01-02T03:04:05Z' },
+      contentType: 'form',
+    });
+  });
+
+  it.each([
+    ['only lines above', { lines_above: 2 }, ':-2+0'],
+    ['only lines below', { lines_below: 1 }, ':-0+1'],
+  ])('ranges a suggestion over %s', async (_case, range, spec) => {
+    mockGitlab.post.mockResolvedValueOnce({ id: 'd1' });
+
+    await discussion.handler({
+      action: 'suggest',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+      position: POSITION,
+      suggestion: 'x',
+      ...range,
+    });
+
+    expect(mockGitlab.post).toHaveBeenCalledWith(`${MR_PATH}/discussions`, {
+      body: { body: `\`\`\`suggestion${spec}\nx\n\`\`\``, ...POSITION_FIELDS },
+      contentType: 'form',
+    });
+  });
+
+  it('creates a reply draft on a commit without a position', async () => {
+    mockGitlab.post.mockResolvedValueOnce({ id: 9 });
+
+    await drafts.handler({
+      action: 'create',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+      note: 'draft',
+      in_reply_to_discussion_id: 'd1',
+      commit_id: 'abc123',
+    });
+
+    expect(mockGitlab.post).toHaveBeenCalledWith(`${MR_PATH}/draft_notes`, {
+      body: { note: 'draft', in_reply_to_discussion_id: 'd1', commit_id: 'abc123' },
+      contentType: 'form',
+    });
+  });
+
+  it('updates a draft with its position', async () => {
+    mockGitlab.put.mockResolvedValueOnce({ id: 9 });
+
+    await drafts.handler({
+      action: 'update',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+      draft_note_id: '9',
+      note: 'moved',
+      position: POSITION,
+    });
+
+    expect(mockGitlab.put).toHaveBeenCalledWith(`${MR_PATH}/draft_notes/9`, {
+      body: { note: 'moved', ...POSITION_FIELDS },
+      contentType: 'form',
+    });
+  });
+
+  it('lists every tool when the read-only flag is left out', () => {
+    expect(getFilteredMrsTools().map((tool) => tool.name)).toEqual([...mrsToolRegistry.keys()]);
+  });
+});
+
+describe('browse_merge_requests conflicts', () => {
+  it('hands the parsed request to the conflict read and returns its result', async () => {
+    const read = { status: 'no_conflicts', files: [] } as unknown as Awaited<
+      ReturnType<typeof readMergeRequestConflicts>
+    >;
+    mockReadConflicts.mockResolvedValueOnce(read);
+
+    const result = await mrsToolRegistry.get('browse_merge_requests')!.handler({
+      action: 'conflicts',
+      project_id: 'group/repo',
+      merge_request_iid: '8',
+    });
+
+    expect(mockReadConflicts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'conflicts',
+        project_id: 'group/repo',
+        merge_request_iid: '8',
+      }),
+    );
+    expect(result).toBe(read);
+  });
 });
 
 describe('Native MR closing issues', () => {
@@ -202,6 +424,17 @@ describe('flattenPositionToFormFields', () => {
       'position[line_range][start]': 'line_code_1',
       'position[line_range][end]': 'line_code_2',
     });
+  });
+
+  // An absent nested field must not reach GitLab as an empty or "null" value.
+  it('should skip null and undefined nested fields', () => {
+    const body: Record<string, unknown> = {};
+
+    flattenPositionToFormFields(body, {
+      line_range: { start: null, end: undefined, type: 'new' },
+    });
+
+    expect(body).toEqual({ 'position[line_range][type]': 'new' });
   });
 
   it('should handle deeply nested objects (3 levels - line_range.start.line_code)', () => {
@@ -1544,6 +1777,35 @@ describe('MRS Registry', () => {
             }),
           );
           expect(result).toEqual(mockMR);
+        });
+
+        // GitLab takes only lower-case state events; an agent may write them in any case.
+        it('should send a state event in the lower case GitLab takes', async () => {
+          mockGitlab.put.mockResolvedValueOnce({ iid: 1, state: 'closed' });
+
+          await mrsToolRegistry.get('manage_merge_request')!.handler({
+            action: 'update',
+            project_id: 'test/project',
+            merge_request_iid: 1,
+            state_event: 'CLOSE',
+          });
+
+          expect(mockGitlab.put).toHaveBeenCalledWith('projects/test%2Fproject/merge_requests/1', {
+            body: { state_event: 'close' },
+            contentType: 'form',
+          });
+        });
+
+        it('should refuse a state event GitLab does not know', async () => {
+          await expect(
+            mrsToolRegistry.get('manage_merge_request')!.handler({
+              action: 'update',
+              project_id: 'test/project',
+              merge_request_iid: 1,
+              state_event: 'merge',
+            }),
+          ).rejects.toThrow();
+          expect(mockGitlab.put).not.toHaveBeenCalled();
         });
 
         it('should handle array parameters in update', async () => {

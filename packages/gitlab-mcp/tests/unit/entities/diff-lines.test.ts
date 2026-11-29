@@ -1,5 +1,6 @@
 import {
   diffLineFilter,
+  findDiffLines,
   parseDiffFiles,
   searchDiffLines,
   type DiffFile,
@@ -324,6 +325,56 @@ describe('searchDiffLines', () => {
       new_line: 2,
       text: `TODO ${euro}`,
       context: { before: [{ text: `price ${euro}5` }] },
+    });
+  });
+});
+
+describe('findDiffLines', () => {
+  // A positioned comment takes the numbers of a real diff line: one side for a changed line,
+  // both for context, and nothing for a line the hunks do not show.
+  it('finds changed and context lines by the side they are named on', () => {
+    const result = findDiffLines(file(HUNK), [
+      { new_line: 12 },
+      { old_line: 12 },
+      { new_line: 11 },
+      { old_line: 11, new_line: 11 },
+      { old_line: 12, new_line: 12 },
+      { new_line: 99 },
+    ]);
+    expect(result).toEqual({
+      lines: [
+        { type: 'added', old_line: null, new_line: 12 },
+        { type: 'removed', old_line: 12, new_line: null },
+        { type: 'unchanged', old_line: 11, new_line: 11 },
+        { type: 'unchanged', old_line: 11, new_line: 11 },
+        null,
+        null,
+      ],
+    });
+  });
+
+  it('names why a file has no lines to find', () => {
+    expect(findDiffLines(file('', { too_large: true }), [{ new_line: 1 }])).toEqual({
+      unavailable: 'too_large',
+    });
+    expect(findDiffLines(file('Binary files a and b differ'), [{ new_line: 1 }])).toEqual({
+      unavailable: 'binary',
+    });
+  });
+
+  it('finds nothing in a change without text lines', () => {
+    const rename = file('', { renamed_file: true, collapsed: false, too_large: false });
+    expect(findDiffLines(rename, [{ new_line: 1 }])).toEqual({ lines: [null] });
+  });
+
+  // The hunk header counts lines per side. A header whose counts disagree with its lines
+  // still ends the hunk where both counts run out: a context line read while the old side
+  // has lines left keeps its numbers, and a line after both counts is not a diff line.
+  it('ends a hunk whose counts disagree where both counts run out', () => {
+    const hunk = ['@@ -1,2 +1,1 @@', ' a', ' b', '+late', ''].join('\n');
+    const context = { type: 'unchanged', old_line: 2, new_line: 2 };
+    expect(findDiffLines(file(hunk), [{ old_line: 2 }, { new_line: 2 }, { new_line: 3 }])).toEqual({
+      lines: [context, context, null],
     });
   });
 });

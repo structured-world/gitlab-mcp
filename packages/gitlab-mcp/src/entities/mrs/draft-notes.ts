@@ -63,7 +63,7 @@ function holdsFields(stored: unknown, sent: Record<string, unknown>): boolean {
     if (typeof value === 'object' && value !== null) {
       return holdsFields(storedFields[key], value as Record<string, unknown>);
     }
-    return String(storedFields[key]) === String(value);
+    return storedFields[key] === value;
   });
 }
 

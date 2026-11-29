@@ -128,7 +128,7 @@ describe('MR request building for optional fields', () => {
   });
 
   it('creates a diff draft at its position', async () => {
-    mockGitlab.post.mockResolvedValueOnce({ id: 9 });
+    mockGitlab.post.mockResolvedValueOnce({ id: 9, position: POSITION });
 
     await drafts.handler({
       action: 'create',
@@ -238,7 +238,7 @@ describe('MR request building for optional fields', () => {
   });
 
   it('updates a draft with its position', async () => {
-    mockGitlab.put.mockResolvedValueOnce({ id: 9 });
+    mockGitlab.put.mockResolvedValueOnce({ id: 9, position: POSITION });
 
     await drafts.handler({
       action: 'update',
@@ -2646,6 +2646,8 @@ describe('MRS Registry', () => {
       describe('action: update', () => {
         it('should update draft note', async () => {
           const mockNote = { id: 1, note: 'Updated draft' };
+          // The version is not detected here, so the draft is read for a position to keep.
+          mockGitlab.get.mockResolvedValueOnce({ id: 1, position: {} });
           mockGitlab.put.mockResolvedValueOnce(mockNote);
 
           const tool = mrsToolRegistry.get('manage_draft_notes')!;

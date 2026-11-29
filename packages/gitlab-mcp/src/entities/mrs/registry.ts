@@ -20,6 +20,7 @@ import { diffLineFilter, parseDiffFiles, searchDiffLines } from '../diff-lines';
 import { CONFLICTS_MIN_VERSION, readMergeRequestConflicts } from './conflicts';
 import { flattenPositionToFormFields } from './position-fields';
 import { submitReview } from './review';
+import { createDraftNote, DRAFT_POSITION_MIN_VERSION, updateDraftNote } from './draft-notes';
 
 /**
  * Response shape for MR status check before merge.
@@ -776,7 +777,10 @@ export const mrsToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinit
       description:
         "Create and manage unpublished review comments on merge requests. Actions: create (new draft), update (modify text), publish (make single draft visible), publish_all (submit entire review), delete (discard draft). Related: browse_mr_discussions action 'drafts' to list existing drafts.",
       inputSchema: z.toJSONSchema(ManageDraftNotesSchema),
-      requirements: { default: { tier: 'free' } },
+      requirements: {
+        default: { tier: 'free' },
+        parameters: { position: { tier: 'free', minVersion: DRAFT_POSITION_MIN_VERSION } },
+      },
       gate: { envVar: 'USE_MRS', defaultValue: true },
       handler: async (args: unknown) => {
         const input = ManageDraftNotesSchema.parse(args);
@@ -784,41 +788,11 @@ export const mrsToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinit
         assertActionAllowed('manage_draft_notes', input.action);
 
         switch (input.action) {
-          case 'create': {
-            // TypeScript knows: input has note (required), position, in_reply_to_discussion_id, commit_id (optional)
-            const {
-              project_id,
-              merge_request_iid,
-              note,
-              position,
-              in_reply_to_discussion_id,
-              commit_id,
-            } = input;
+          case 'create':
+            return createDraftNote(input);
 
-            const body: Record<string, unknown> = { note };
-            if (position) flattenPositionToFormFields(body, position);
-            if (in_reply_to_discussion_id)
-              body.in_reply_to_discussion_id = in_reply_to_discussion_id;
-            if (commit_id) body.commit_id = commit_id;
-
-            return gitlab.post(
-              `projects/${normalizeProjectId(project_id)}/merge_requests/${encodeApiSegment(merge_request_iid)}/draft_notes`,
-              { body, contentType: 'form' },
-            );
-          }
-
-          case 'update': {
-            // TypeScript knows: input has draft_note_id (required), note (required)
-            const { project_id, merge_request_iid, draft_note_id, note, position } = input;
-
-            const body: Record<string, unknown> = { note };
-            if (position) flattenPositionToFormFields(body, position);
-
-            return gitlab.put(
-              `projects/${normalizeProjectId(project_id)}/merge_requests/${encodeApiSegment(merge_request_iid)}/draft_notes/${encodeApiSegment(draft_note_id)}`,
-              { body, contentType: 'form' },
-            );
-          }
+          case 'update':
+            return updateDraftNote(input);
 
           case 'publish': {
             // TypeScript knows: input has draft_note_id (required)

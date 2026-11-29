@@ -409,6 +409,12 @@ Prepare all review comments before publishing them at once.
 2. Review all your comments for consistency
 3. Publish all at once for a clean review experience
 
+### Diff positions
+
+A draft on a diff line (`position` on `create` or `update`) needs GitLab 16.3 or later: older releases drop the position and keep a general comment, so the write is refused there. When the instance version is not known, a created draft that came back without its position is deleted and the write is refused, and an update GitLab answered without the new position is reported as failed (its text was already changed).
+
+An `update` without `position` keeps the draft on its line. GitLab 16.3 to 19.4 clear the position when it is left out, so on those releases, and when the version is not known, the draft's current position is read and sent again with the new text.
+
 ## Related Guides
 
 - [Complete Code Review Guide](/guides/complete-code-review)

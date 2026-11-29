@@ -232,7 +232,7 @@ const TriggerJobScopeSchema = z
 
 // ============================================================================
 // browse_pipelines - CQRS Query Tool (discriminated union schema)
-// Actions: list, get, jobs, triggers, job, log_sections, logs, log_grep, artifact_file, artifact_grep
+// Actions: list, get, jobs, triggers, schedules, job, log_sections, logs, log_grep, artifact_file, artifact_grep
 // Uses z.discriminatedUnion() for type-safe action handling.
 // Schema pipeline flattens to flat JSON Schema for AI clients that don't support oneOf.
 // ============================================================================
@@ -289,6 +289,22 @@ const ListPipelineTriggersSchema = z.object({
     .optional()
     .describe('Scope of trigger jobs to show'),
   include_retried: z.boolean().optional().describe('Include retried jobs in the response'),
+  ...paginationFields(),
+});
+
+// --- Action: schedules ---
+// Its own field name: the flat schema merges actions, and list already has a pipeline `scope`.
+const ListPipelineSchedulesSchema = z.object({
+  action: z
+    .literal('schedules')
+    .describe(
+      'List pipeline schedule definitions (cron, timezone, ref, next run, owner, active); input and variable values are left out',
+    ),
+  project_id: projectIdField,
+  schedule_scope: z
+    .enum(['active', 'inactive'])
+    .optional()
+    .describe('Only active or only inactive schedules (default: both)'),
   ...paginationFields(),
 });
 
@@ -606,6 +622,7 @@ export const BrowsePipelinesSchema = z.discriminatedUnion('action', [
   GetPipelineSchema,
   ListPipelineJobsSchema,
   ListPipelineTriggersSchema,
+  ListPipelineSchedulesSchema,
   GetJobSchema,
   ListLogSectionsSchema,
   GetJobLogsSchema,

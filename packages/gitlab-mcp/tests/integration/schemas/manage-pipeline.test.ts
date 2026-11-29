@@ -13,6 +13,7 @@
 
 import { z } from 'zod';
 import { ManagePipelineSchema } from '../../../src/entities/pipelines/schema';
+import { gitlab } from '../../../src/utils/gitlab-api';
 import { IntegrationTestHelper } from '../helpers/registry-helper';
 import { getTestData, buildCiConfigBase64 } from '../../setup/testConfig';
 
@@ -315,6 +316,92 @@ describe('manage_pipeline - GitLab Integration (CQRS)', () => {
           expect(result.data.inputs).toEqual({ debug: false });
         }
       });
+    });
+  });
+
+  describe('pipeline names and schedules via real API', () => {
+    const RenamedSchema = z.object({ id: z.number(), name: z.string() });
+    const ScheduleListSchema = z.array(
+      z.object({ id: z.number(), cron: z.string(), active: z.boolean() }).passthrough(),
+    );
+
+    // The test instance is newer than 16.6, so the metadata endpoint is there.
+    it('renames a pipeline and reads the new name back', async () => {
+      const project = getTestData().project as { id: number } | undefined;
+      if (!project?.id) throw new Error('data-lifecycle test project is required');
+      const project_id = project.id.toString();
+
+      const created = PipelineResponseSchema.parse(
+        await helper.executeTool('manage_pipeline', { action: 'create', project_id, ref: 'main' }),
+      );
+      const pipeline_id = String(created.id);
+      try {
+        const name = `renamed ${Date.now()}`;
+        const renamed = RenamedSchema.parse(
+          await helper.executeTool('manage_pipeline', {
+            action: 'rename',
+            project_id,
+            pipeline_id,
+            name: `  ${name}  `,
+          }),
+        );
+        expect(renamed).toMatchObject({ id: created.id, name });
+
+        const read = RenamedSchema.parse(
+          await helper.executeTool('browse_pipelines', { action: 'get', project_id, pipeline_id }),
+        );
+        expect(read.name).toBe(name);
+      } finally {
+        await helper.executeTool('manage_pipeline', { action: 'cancel', project_id, pipeline_id });
+      }
+    });
+
+    // Schedules are created directly: creating them is not a tool action, listing is.
+    it('lists schedule definitions per scope without input values', async () => {
+      const project = getTestData().project as { id: number } | undefined;
+      if (!project?.id) throw new Error('data-lifecycle test project is required');
+      const project_id = project.id.toString();
+      const marker = `schedules ${Date.now()}`;
+      const inputValue = `value-${Date.now()}`;
+      const createSchedule = (active: boolean) =>
+        gitlab.post<{ id: number }>(`projects/${project.id}/pipeline_schedules`, {
+          body: {
+            description: `${marker} ${active ? 'active' : 'inactive'}`,
+            ref: 'main',
+            cron: '0 3 * * 0',
+            active,
+            inputs: [{ name: 'environment', value: inputValue }],
+          },
+          contentType: 'json',
+        });
+
+      const created: number[] = [];
+      try {
+        created.push((await createSchedule(true)).id, (await createSchedule(false)).id);
+        const [activeId, inactiveId] = created;
+        const list = async (schedule_scope?: 'active' | 'inactive') => {
+          const result = await helper.executeTool('browse_pipelines', {
+            action: 'schedules',
+            project_id,
+            per_page: 100,
+            ...(schedule_scope ? { schedule_scope } : {}),
+          });
+          expect(JSON.stringify(result)).not.toContain(inputValue);
+          return ScheduleListSchema.parse(result).map((schedule) => schedule.id);
+        };
+
+        expect(await list()).toEqual(expect.arrayContaining([activeId, inactiveId]));
+        const active = await list('active');
+        expect(active).toContain(activeId);
+        expect(active).not.toContain(inactiveId);
+        const inactive = await list('inactive');
+        expect(inactive).toContain(inactiveId);
+        expect(inactive).not.toContain(activeId);
+      } finally {
+        for (const id of created) {
+          await gitlab.delete(`projects/${project.id}/pipeline_schedules/${id}`);
+        }
+      }
     });
   });
 

@@ -377,7 +377,9 @@ describe('manage_pipeline - GitLab Integration (CQRS)', () => {
 
       const created: number[] = [];
       try {
-        created.push((await createSchedule(true)).id, (await createSchedule(false)).id);
+        // One push per schedule, so a failed second create still leaves the first for cleanup.
+        created.push((await createSchedule(true)).id);
+        created.push((await createSchedule(false)).id);
         const [activeId, inactiveId] = created;
         const list = async (schedule_scope?: 'active' | 'inactive') => {
           const result = await helper.executeTool('browse_pipelines', {

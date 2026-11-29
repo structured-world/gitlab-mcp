@@ -25,17 +25,8 @@ const DraftNoteSchema = z.object({
   position: z.record(z.string(), z.unknown()).nullish(),
 });
 
-/** Position fields compared to tell whether GitLab stored the position it was sent. */
-const POSITION_KEYS = [
-  'position_type',
-  'base_sha',
-  'start_sha',
-  'head_sha',
-  'old_path',
-  'new_path',
-  'old_line',
-  'new_line',
-] as const;
+/** Fields GitLab requires with any position, so a draft without them has none to keep. */
+const REQUIRED_POSITION_KEYS = ['position_type', 'base_sha', 'start_sha', 'head_sha'] as const;
 
 function draftsPath(input: { project_id: string; merge_request_iid: string | number }): string {
   return `projects/${normalizeProjectId(input.project_id)}/merge_requests/${encodeApiSegment(String(input.merge_request_iid))}/draft_notes`;
@@ -52,20 +43,34 @@ function assertPositionSupported(): void {
   }
 }
 
-/** The stored position of a draft GitLab returned, or null for a general draft. */
+/**
+ * The stored position of a draft GitLab returned, or null for a general draft. GitLab returns
+ * a general draft's position as a text position with null SHAs, paths and lines.
+ */
 function storedPosition(draft: unknown): Record<string, unknown> | null {
   const parsed = DraftNoteSchema.safeParse(draft);
   const position = parsed.success ? parsed.data.position : undefined;
-  return position && typeof position.position_type === 'string' ? position : null;
+  if (!position) return null;
+  return REQUIRED_POSITION_KEYS.every((key) => typeof position[key] === 'string') ? position : null;
+}
+
+/** Whether `stored` holds every field of `sent`, nested ones included; extra fields are ignored. */
+function holdsFields(stored: unknown, sent: Record<string, unknown>): boolean {
+  if (stored === null || typeof stored !== 'object') return false;
+  const storedFields = stored as Record<string, unknown>;
+  return Object.entries(sent).every(([key, value]) => {
+    if (value === undefined) return true;
+    if (typeof value === 'object' && value !== null) {
+      return holdsFields(storedFields[key], value as Record<string, unknown>);
+    }
+    return String(storedFields[key]) === String(value);
+  });
 }
 
 /** Whether GitLab stored every position field it was sent. */
 function keptPosition(draft: unknown, sent: MergeRequestThreadPosition): boolean {
   const stored = storedPosition(draft);
-  if (stored === null) return false;
-  return POSITION_KEYS.every(
-    (key) => sent[key] === undefined || String(stored[key]) === String(sent[key]),
-  );
+  return stored !== null && holdsFields(stored, sent);
 }
 
 /**

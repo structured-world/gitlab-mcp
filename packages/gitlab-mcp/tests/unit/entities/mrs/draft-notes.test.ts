@@ -41,6 +41,22 @@ const POSITION_FIELDS = {
 // A diff draft as GitLab returns it: unset fields come back as null.
 const STORED = { ...POSITION, old_path: 'a.ts', old_line: null, line_range: null };
 const STORED_FIELDS = { ...POSITION_FIELDS, 'position[old_path]': 'a.ts' };
+// A general draft as GitLab documents it: a text position whose SHAs, paths and lines are null.
+const GENERAL = {
+  base_sha: null,
+  start_sha: null,
+  head_sha: null,
+  old_path: null,
+  new_path: null,
+  position_type: 'text',
+  old_line: null,
+  new_line: null,
+  line_range: null,
+};
+const RANGE = {
+  start: { line_code: 'abc_1_1', type: 'new' as const, new_line: 1 },
+  end: { line_code: 'abc_3_3', type: 'new' as const, new_line: 3 },
+};
 
 const create = (extra: Record<string, unknown> = {}) =>
   drafts.handler({
@@ -123,6 +139,17 @@ describe('manage_draft_notes create', () => {
     expect(mockGitlab.delete).toHaveBeenCalledWith(`${DRAFTS}/9`);
   });
 
+  // The empty position GitLab returns for a general draft is not the diff position sent.
+  it('deletes a general draft returned with an empty text position and refuses', async () => {
+    mockGitlab.post.mockResolvedValueOnce({ id: 9, position: GENERAL });
+    mockGitlab.delete.mockResolvedValueOnce(undefined);
+
+    await expect(create({ position: POSITION })).rejects.toThrow(
+      'so the general draft it created was deleted.',
+    );
+    expect(mockGitlab.delete).toHaveBeenCalledWith(`${DRAFTS}/9`);
+  });
+
   it('names the general draft it could not delete', async () => {
     mockGitlab.post.mockResolvedValueOnce({ id: 9 });
     mockGitlab.delete.mockRejectedValueOnce(new Error('500'));
@@ -175,6 +202,30 @@ describe('manage_draft_notes update with a position', () => {
     );
   });
 
+  // Scalar fields alone do not prove the move: a kept old range or image size is reported too.
+  it.each([
+    ['a line range', { line_range: RANGE }, { line_range: { ...RANGE, end: RANGE.start } }],
+    [
+      'an image size',
+      { position_type: 'image', width: 200 },
+      { position_type: 'image', width: 100 },
+    ],
+  ])('reports %s GitLab did not store', async (_name, sent, answered) => {
+    mockGitlab.put.mockResolvedValueOnce({ id: 5, position: { ...STORED, ...answered } });
+
+    await expect(update({ position: { ...POSITION, ...sent } })).rejects.toThrow(
+      'GitLab did not store the new position',
+    );
+  });
+
+  it('accepts a stored line range with fields GitLab added', async () => {
+    const answered = { ...RANGE, start: { ...RANGE.start, old_line: null } };
+    const draft = { id: 5, position: { ...STORED, line_range: answered } };
+    mockGitlab.put.mockResolvedValueOnce(draft);
+
+    await expect(update({ position: { ...POSITION, line_range: RANGE } })).resolves.toEqual(draft);
+  });
+
   it('reports a position GitLab answered without', async () => {
     mockGitlab.put.mockResolvedValueOnce({ id: 5, position: {} });
 
@@ -215,9 +266,13 @@ describe('manage_draft_notes text-only update', () => {
     });
   });
 
-  it('sends only the text for a general draft', async () => {
+  // Re-sending the empty text position would fail: GitLab requires the SHAs with any position.
+  it.each([
+    ['an empty object', {}],
+    ['the documented empty text position', GENERAL],
+  ])('sends only the text for a general draft stored as %s', async (_name, position) => {
     mockVersion = '18.10.0';
-    mockGitlab.get.mockResolvedValueOnce({ id: 5, position: {} });
+    mockGitlab.get.mockResolvedValueOnce({ id: 5, position });
     mockGitlab.put.mockResolvedValueOnce({ id: 5 });
 
     await update();

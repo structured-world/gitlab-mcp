@@ -218,6 +218,24 @@ describe('manage_draft_notes update with a position', () => {
     );
   });
 
+  it('reports a line range GitLab answered without', async () => {
+    mockGitlab.put.mockResolvedValueOnce({ id: 5, position: STORED });
+
+    await expect(update({ position: { ...POSITION, line_range: RANGE } })).rejects.toThrow(
+      'GitLab did not store the new position',
+    );
+  });
+
+  // A field passed as undefined was not sent, so whatever GitLab stores for it is not compared.
+  it('ignores a position field passed as undefined', async () => {
+    const draft = { id: 5, position: STORED };
+    mockGitlab.put.mockResolvedValueOnce(draft);
+
+    await expect(update({ position: { ...POSITION, old_line: undefined } })).resolves.toEqual(
+      draft,
+    );
+  });
+
   it('accepts a stored line range with fields GitLab added', async () => {
     const answered = { ...RANGE, start: { ...RANGE.start, old_line: null } };
     const draft = { id: 5, position: { ...STORED, line_range: answered } };

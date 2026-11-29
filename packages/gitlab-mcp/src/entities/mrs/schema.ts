@@ -344,7 +344,9 @@ const CreateDraftNoteSchema = z.object({
   project_id: projectIdField,
   merge_request_iid: mergeRequestIidField,
   note: z.string().describe('Content of the draft note'),
-  position: MergeRequestThreadPositionSchema.optional().describe('Position for diff note'),
+  position: MergeRequestThreadPositionSchema.optional().describe(
+    'Diff line of the draft (GitLab 16.3+); without it the draft is a general comment',
+  ),
   in_reply_to_discussion_id: z.string().optional().describe('Discussion ID to reply to'),
   commit_id: z.string().optional().describe('SHA of commit to start discussion on'),
 });
@@ -356,7 +358,9 @@ const UpdateDraftNoteSchema = z.object({
   merge_request_iid: mergeRequestIidField,
   draft_note_id: draftNoteIdField,
   note: z.string().describe('New content for the draft note'),
-  position: MergeRequestThreadPositionSchema.optional().describe('Position for diff note'),
+  position: MergeRequestThreadPositionSchema.optional().describe(
+    'New diff line of the draft (GitLab 16.3+); without it the draft keeps its current line',
+  ),
 });
 
 // --- Action: publish ---

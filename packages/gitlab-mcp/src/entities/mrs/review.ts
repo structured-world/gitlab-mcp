@@ -296,17 +296,29 @@ function finish(
  */
 async function postThreads(plan: Plan): Promise<ReviewResult> {
   const results: WriteResult[] = plan.input.comments.map(() => ({ status: 'not_attempted' }));
-  let stopped = false;
-  for (let index = 0; index < results.length && !stopped; index++) {
-    results[index] = await postComment(plan, index);
-    stopped = results[index].status !== 'published';
-  }
+  const allPublished = await postCommentsFrom(plan, results, 0);
 
   let summary: WriteResult | null = null;
   if (plan.input.summary !== undefined) {
-    summary = stopped ? { status: 'not_attempted' } : await postSummary(plan, plan.input.summary);
+    summary = allPublished
+      ? await postSummary(plan, plan.input.summary)
+      : { status: 'not_attempted' };
   }
   return finish(plan, results, summary);
+}
+
+/**
+ * Posts the comments from `index` on, each only after the one before was published, and
+ * records each outcome in `results`; true when every one was published.
+ */
+async function postCommentsFrom(
+  plan: Plan,
+  results: WriteResult[],
+  index: number,
+): Promise<boolean> {
+  if (index === results.length) return true;
+  results[index] = await postComment(plan, index);
+  return results[index].status === 'published' && postCommentsFrom(plan, results, index + 1);
 }
 
 /** Posts one comment as a diff thread; the IDs come from GitLab's answer when it has them. */

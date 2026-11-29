@@ -1764,41 +1764,54 @@ describe('🔄 Data Lifecycle - Complete Infrastructure Setup', () => {
         new_line: 1,
       };
 
-      try {
-        const draftNote = (await helper.executeTool('manage_draft_notes', {
+      const DraftNoteSchema = z.object({
+        id: z.number(),
+        note: z.string(),
+        position: z
+          .object({ new_path: z.string(), new_line: z.number().nullable(), head_sha: z.string() })
+          .nullish(),
+      });
+      const expectedPosition = { new_path: firstDiff.new_path, new_line: 1, head_sha };
+
+      const draftNote = DraftNoteSchema.parse(
+        await helper.executeTool('manage_draft_notes', {
           action: 'create',
           project_id: projectId,
           merge_request_iid: mr.iid.toString(),
           note: `Draft diff note test at ${new Date().toISOString()} - validates position encoding`,
           position,
-        })) as any;
+        }),
+      );
 
-        expect(draftNote).toBeDefined();
-        expect(draftNote.id).toBeDefined();
-        console.log(`    ✅ Created draft note: ${draftNote.id}`);
+      try {
+        expect(draftNote.position).toEqual(expectedPosition);
 
-        // Verify position was correctly encoded
-        if (draftNote.position) {
-          expect(draftNote.position.new_path).toBe(firstDiff.new_path);
-          console.log(`    ✅ Draft note has correct position: ${draftNote.position.new_path}`);
-        }
-
-        // Clean up: delete the draft note
+        // A text-only update keeps the draft on its line, also on releases that clear an
+        // omitted position: the stored one is read and sent again.
+        await helper.executeTool('manage_draft_notes', {
+          action: 'update',
+          project_id: projectId,
+          merge_request_iid: mr.iid.toString(),
+          draft_note_id: draftNote.id.toString(),
+          note: 'Edited draft text',
+        });
+        const edited = DraftNoteSchema.parse(
+          await helper.browseMrDiscussions({
+            action: 'draft',
+            project_id: projectId,
+            merge_request_iid: mr.iid.toString(),
+            draft_note_id: draftNote.id.toString(),
+          }),
+        );
+        expect(edited.note).toBe('Edited draft text');
+        expect(edited.position).toEqual(expectedPosition);
+      } finally {
         await helper.executeTool('manage_draft_notes', {
           action: 'delete',
           project_id: projectId,
           merge_request_iid: mr.iid.toString(),
           draft_note_id: draftNote.id.toString(),
         });
-        console.log(`    🧹 Cleaned up draft note`);
-
-        console.log('✅ Draft note with position test PASSED!');
-      } catch (error: any) {
-        if (error.message?.includes('position') || error.message?.includes('400')) {
-          console.error(`    ❌ FAILED: Position encoding error for draft notes!`);
-          throw error;
-        }
-        console.log(`    ⚠️ Could not create draft note: ${error.message}`);
       }
     });
   });

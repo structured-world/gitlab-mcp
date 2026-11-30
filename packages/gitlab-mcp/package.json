@@ -266,7 +266,7 @@
       },
       {
         "name": "manage_pipeline",
-        "description": "Trigger, retry, or cancel CI/CD pipelines and individual jobs.",
+        "description": "Trigger, retry, cancel or rename CI/CD pipelines and control individual jobs.",
         "category": "CI/CD",
         "tier": "free",
         "readOnly": false

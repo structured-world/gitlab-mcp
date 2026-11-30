@@ -4,6 +4,18 @@
 
 * exempt stdio session from idle timeout cleanup ([#363](https://github.com/structured-world/gitlab-mcp/issues/363)) ([ca563bd](https://github.com/structured-world/gitlab-mcp/commit/ca563bda9aa969d5d7680d3d89c2c72f32344838)), closes [#361](https://github.com/structured-world/gitlab-mcp/issues/361)
 
+## [13.8.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.7.0...gitlab-mcp-v13.8.0) (2026-11-30)
+
+
+### Features
+
+* **ci:** inspect pipeline schedules and rename pipelines ([#811](https://github.com/structured-world/gitlab-mcp/issues/811)) ([d7a8e93](https://github.com/structured-world/gitlab-mcp/commit/d7a8e93f827e3ddc47b9652b9a4eef20da3940cb))
+
+
+### Bug Fixes
+
+* **mrs:** compare stored draft position fields by strict equality ([#809](https://github.com/structured-world/gitlab-mcp/issues/809)) ([8299332](https://github.com/structured-world/gitlab-mcp/commit/82993327febc567cab4083769ea096832b65a22e)), closes [#808](https://github.com/structured-world/gitlab-mcp/issues/808)
+
 ## [13.7.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.6.0...gitlab-mcp-v13.7.0) (2026-11-29)
 
 

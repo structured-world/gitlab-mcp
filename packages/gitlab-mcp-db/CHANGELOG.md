@@ -1,5 +1,19 @@
 # Changelog
 
+## [13.8.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-db-v13.7.0...gitlab-mcp-db-v13.8.0) (2026-11-30)
+
+
+### Features
+
+* **ci:** inspect pipeline schedules and rename pipelines ([#811](https://github.com/structured-world/gitlab-mcp/issues/811)) ([d7a8e93](https://github.com/structured-world/gitlab-mcp/commit/d7a8e93f827e3ddc47b9652b9a4eef20da3940cb))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @structured-world/gitlab-mcp bumped to 13.8.0
+
 ## [13.7.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-db-v13.6.0...gitlab-mcp-db-v13.7.0) (2026-11-29)
 
 

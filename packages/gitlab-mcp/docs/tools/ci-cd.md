@@ -36,6 +36,7 @@ View pipeline status, job details, console output, and individual artifact files
 | `get`           | Get single pipeline details                                                                                                                                                                                                      |
 | `jobs`          | List jobs in a pipeline                                                                                                                                                                                                          |
 | `triggers`      | List bridge/trigger jobs in a pipeline                                                                                                                                                                                           |
+| `schedules`     | List pipeline schedule definitions (cron, timezone, ref, next run, owner, active); input and variable values are left out                                                                                                        |
 | `job`           | Get single job details                                                                                                                                                                                                           |
 | `log_sections`  | List the sections of a job log (runner steps such as step_script, and custom sections) with line ranges and durations                                                                                                            |
 | `logs`          | Read job logs with bounded memory and explicit byte truncation                                                                                                                                                                   |
@@ -65,6 +66,14 @@ View pipeline status, job details, console output, and individual artifact files
   "pipeline_id": "1234",
   "job_scope": ["failed"],
   "per_page": 50
+}
+```
+
+```json [Active schedules]
+{
+  "action": "schedules",
+  "project_id": "my-org/api",
+  "schedule_scope": "active"
 }
 ```
 
@@ -124,6 +133,18 @@ View pipeline status, job details, console output, and individual artifact files
 | `source`   | `push`, `web`, `schedule`, `merge_request_event`, `api`         |
 | `username` | Filter by triggering user                                       |
 | `order_by` | `id`, `status`, `ref`, `updated_at`                             |
+
+### Pipeline Schedules
+
+`schedules` lists the schedule definitions of a project, which `list` with
+`source: "schedule"` does not: that shows the pipelines the schedules ran. It works on
+GitLab 16.0 and later and pages with `per_page` and `page`. `schedule_scope` keeps only
+`active` or only `inactive` schedules; without it both are listed.
+
+Each entry has `id`, `description`, `ref`, `cron`, `cron_timezone`, `next_run_at`,
+`active`, `created_at`, `updated_at` and `owner` (`id`, `username`, `name`, or null).
+When GitLab lists the schedule's inputs, only their names come back, in `input_names`;
+input and variable values are never returned, since they can hold secrets.
 
 ### Log Sections
 
@@ -550,6 +571,7 @@ Trigger and control pipeline execution.
 | `create`     | Trigger a new pipeline: on a branch/tag (ref) or for a merge request (merge_request_iid). Exactly one target. |
 | `retry`      | Re-run a failed/canceled pipeline                                                                             |
 | `cancel`     | Stop a running pipeline                                                                                       |
+| `rename`     | Set the name of a pipeline (GitLab 16.6+)                                                                     |
 | `play_job`   | Trigger a manual job                                                                                          |
 | `retry_job`  | Re-run a failed/canceled job                                                                                  |
 | `cancel_job` | Stop a running job                                                                                            |
@@ -590,6 +612,15 @@ Trigger and control pipeline execution.
   "action": "cancel",
   "project_id": "my-org/api",
   "pipeline_id": "1234"
+}
+```
+
+```json [Rename pipeline]
+{
+  "action": "rename",
+  "project_id": "my-org/api",
+  "pipeline_id": "1234",
+  "name": "Deploy to production"
 }
 ```
 
@@ -656,6 +687,14 @@ results pipelines, GitLab creates one.
   as such.
 - If the CI configuration has no job for merge request pipelines, GitLab's error is
   returned. A branch pipeline is never started instead.
+
+### Pipeline Names (GitLab 16.6+)
+
+`rename` sets the name GitLab shows for a pipeline. `name` is trimmed and must keep 1 to
+255 characters; a blank name is refused before GitLab is contacted. The result is the
+updated pipeline, and its `name` is compared with the one sent: an answer without it is
+reported as an error rather than a success. The action is offered only on GitLab 16.6
+and later, the first release that can name an existing pipeline.
 
 ### Pipeline Inputs (GitLab 17.10+)
 

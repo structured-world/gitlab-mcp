@@ -26,8 +26,8 @@ Optional: GITLAB_API_URL (defaults to https://gitlab.com)
 - manage_draft_notes: Create, update, publish, delete draft review notes.
 
 ## CI/CD (Pipelines)
-- browse_pipelines: List pipelines, get details, list jobs, get job details, read job logs.
-- manage_pipeline: Create (trigger on a branch/tag or for a merge request), retry, cancel pipelines; play_job, retry_job, cancel_job for individual jobs.
+- browse_pipelines: List pipelines, get details, list jobs, list pipeline schedule definitions, get job details, read job logs.
+- manage_pipeline: Create (trigger on a branch/tag or for a merge request), retry, cancel, rename pipelines; play_job, retry_job, cancel_job for individual jobs.
 
 ## CI/CD (Variables)
 - browse_variables: List and get CI/CD variables for projects/groups.

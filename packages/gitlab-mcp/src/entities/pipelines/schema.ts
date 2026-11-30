@@ -21,7 +21,7 @@ const PipelineInputValueSchema = z
 
 // ============================================================================
 // manage_pipeline - CQRS Command Tool (discriminated union schema)
-// Pipeline-level actions: create (branch/tag or merge request), retry, cancel
+// Pipeline-level actions: create (branch/tag or merge request), retry, cancel, rename
 // Job-level actions: play_job, retry_job, cancel_job (folded in; the _job suffix
 // avoids colliding with the pipeline-level retry/cancel).
 // Uses z.discriminatedUnion() for type-safe action handling.
@@ -82,6 +82,20 @@ const CancelPipelineSchema = z.object({
   pipeline_id: pipelineIdField,
 });
 
+// --- Action: rename ---
+const RenamePipelineSchema = z.object({
+  action: z.literal('rename').describe('Set the name of a pipeline (GitLab 16.6+)'),
+  project_id: projectIdField,
+  pipeline_id: pipelineIdField,
+  // GitLab strips the name and stores 1 to 255 characters.
+  name: z
+    .string()
+    .trim()
+    .min(1, 'name must not be blank')
+    .max(255)
+    .describe('New pipeline name, 1 to 255 characters after trimming'),
+});
+
 // --- Action: play_job ---
 const PlayJobSchema = z.object({
   action: z.literal('play_job').describe('Trigger a manual job'),
@@ -114,6 +128,7 @@ export const ManagePipelineSchema = z
     CreatePipelineSchema,
     RetryPipelineSchema,
     CancelPipelineSchema,
+    RenamePipelineSchema,
     PlayJobSchema,
     RetryJobSchema,
     CancelJobSchema,

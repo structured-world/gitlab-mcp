@@ -76,7 +76,7 @@ describe('jmespath projection in the tool catalog', () => {
           properties: Record<string, { description?: string }>;
         };
         expect(flat.properties[JMESPATH_ARGUMENT]?.description).toMatch(
-          /Only for 'list', 'jobs', 'triggers'\.$/,
+          /Only for 'list', 'jobs', 'triggers', 'schedules'\.$/,
         );
       });
     } finally {

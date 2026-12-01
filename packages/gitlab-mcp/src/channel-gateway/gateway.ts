@@ -121,6 +121,8 @@ export class ChannelGateway {
     });
     this.server.setRequestHandler('tools/call', async (request) => {
       const { name, arguments: args } = request.params;
+      // The arguments go through whole, `account` included: a watch the call arms polls
+      // on that same account (see Interceptor.handleCall).
       return (await this.interceptor.handleCall(name, args ?? {})) as CallToolResult;
     });
     // Resource reads are idempotent like the catalog read: same bounded reconnect policy.

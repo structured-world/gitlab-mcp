@@ -5,7 +5,7 @@
   "description": "Advanced GitLab MCP server",
   "mcp": {
     "name": "GitLab MCP Server",
-    "description": "66 tools, 253 typed actions, 27 registry groups",
+    "description": "66 tools, 248 typed actions, 27 registry groups",
     "repository": "https://github.com/structured-world/gitlab-mcp",
     "homepage": "https://gitlab-mcp.sw.foundation",
     "author": "Dmitry Prudnikov",
@@ -133,7 +133,7 @@
       },
       {
         "name": "manage_context",
-        "description": "View and manage runtime session configuration.",
+        "description": "View the connection's configuration and manage its GitLab accounts.",
         "category": "Session",
         "tier": "free",
         "readOnly": true
@@ -147,14 +147,14 @@
       },
       {
         "name": "get_settings",
-        "description": "Show this account's settings, which apply to all of its chats except where a chat chose otherwise: working preset, read-only mode, default project or group, and which tool groups are on, with what ...",
+        "description": "Show this account's settings, which apply to all of its chats: working preset, read-only mode, working project or group, and which tool groups are on, with what each can be set to.",
         "category": "General",
         "tier": "free",
         "readOnly": true
       },
       {
         "name": "update_settings",
-        "description": "Change this account's settings, at once for all of its chats except where a chat chose otherwise.",
+        "description": "Change this account's settings, at once for all of its chats.",
         "category": "General",
         "tier": "free",
         "readOnly": true
@@ -168,7 +168,7 @@
       },
       {
         "name": "open_settings_panel",
-        "description": "Open the GitLab connection panel to search projects and groups, choose where this chat or all chats of the account work, and check the connection.",
+        "description": "Open the GitLab connection panel to search projects and groups, choose where the account works, and check the connection.",
         "category": "General",
         "tier": "free",
         "readOnly": true

@@ -3,9 +3,8 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { gzipSync } from 'zlib';
 import type { RequestHandler } from 'express';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { Server } from "@modelcontextprotocol/server";
+import type { Transport } from "@modelcontextprotocol/server";
 
 let mockHttpServer: http.Server;
 let mockRateLimited = false;
@@ -101,7 +100,7 @@ jest.mock('../../src/session-manager', () => ({
         { name: 'body-test', version: '1.0.0' },
         { capabilities: { tools: {} } },
       );
-      server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      server.setRequestHandler('tools/call', async (request) => {
         mockToolCall(request.params.arguments);
         return { content: [{ type: 'text', text: 'accepted' }] };
       });

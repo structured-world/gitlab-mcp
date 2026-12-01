@@ -2,15 +2,8 @@ import { mkdirSync, openSync, closeSync, chmodSync, watch, type FSWatcher } from
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import type { OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
-import type { OAuthClientInformationMixed } from '@modelcontextprotocol/sdk/shared/auth.js';
-import {
-  OAuthClientInformationSchema,
-  OAuthClientInformationFullSchema,
-  OAuthTokensSchema,
-  OAuthMetadataSchema,
-  OAuthProtectedResourceMetadataSchema,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
+import { OAuthClientInformationSchema, OAuthClientInformationFullSchema, OAuthTokensSchema, OAuthMetadataSchema, OAuthProtectedResourceMetadataSchema } from "@modelcontextprotocol/core";
+import type { OAuthDiscoveryState, OAuthClientInformationMixed } from "@modelcontextprotocol/client";
 
 // The SDK stamps saved tokens with their issuer; shared cache updates must retain that binding.
 export const SavedOAuthTokens = OAuthTokensSchema.extend({ issuer: z.string().min(1) });

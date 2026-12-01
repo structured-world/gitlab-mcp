@@ -1,4 +1,4 @@
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { Tool } from "@modelcontextprotocol/server";
 import type { EffectivePolicy } from './configuration/policy';
 
 // Transport mode constants and type

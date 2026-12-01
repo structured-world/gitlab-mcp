@@ -1,23 +1,7 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { ResultSchema, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema, ReadResourceRequestSchema, ListResourcesResultSchema, ListResourceTemplatesResultSchema, ResourceSchema, ResourceTemplateSchema } from "@modelcontextprotocol/core";
+import { Server, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
+import type { Request, Notification, Result, Tool, ServerContext } from "@modelcontextprotocol/server";
 import { z } from 'zod';
-import {
-  ResultSchema,
-  ErrorCode,
-  McpError,
-  SetLevelRequestSchema,
-  ListResourcesRequestSchema,
-  ListResourceTemplatesRequestSchema,
-  ReadResourceRequestSchema,
-  ListResourcesResultSchema,
-  ListResourceTemplatesResultSchema,
-  ResourceSchema,
-  ResourceTemplateSchema,
-  type Request,
-  type Notification,
-  type Result,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
-import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import { Connections, type Backend } from './connections';
 import {
   connectionPanel,
@@ -94,7 +78,7 @@ const result = (value: Record<string, unknown>): Result => ({
 function resourceRequest<T extends Request>(schema: z.ZodType<T>, request: Request): T {
   const parsed = schema.safeParse(request);
   if (!parsed.success)
-    throw new McpError(ErrorCode.InvalidParams, 'Invalid resource request parameters.');
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid resource request parameters.');
   return parsed.data;
 }
 
@@ -135,7 +119,7 @@ function hasLocalResourceContent(response: Result): boolean {
 
 async function readResource(
   request: z.infer<typeof ReadResourceRequestSchema>,
-  extra: RequestHandlerExtra<Request, Notification>,
+  extra: ServerContext,
   connections: Connections,
 ): Promise<Result> {
   const uri = request.params.uri;
@@ -159,19 +143,19 @@ async function readResource(
     if (backend?.client.getServerCapabilities()?.resources) {
       const response = await forward(backend, request, extra, connections, ResultSchema);
       if (hasLocalResourceContent(response))
-        throw new McpError(
-          ErrorCode.InvalidRequest,
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidRequest,
           'Backend read result uses reserved plugin resource URIs.',
         );
       return response;
     }
   }
-  throw new McpError(RESOURCE_NOT_FOUND, 'Resource not found', { uri });
+  throw new ProtocolError(RESOURCE_NOT_FOUND, 'Resource not found', { uri });
 }
 
 async function resourceTemplates(
   request: Request,
-  extra: RequestHandlerExtra<Request, Notification>,
+  extra: ServerContext,
   connections: Connections,
 ): Promise<Result> {
   const backend = await connections.ready();
@@ -191,13 +175,13 @@ async function resourceTemplates(
         (template) => localResourcePathOffset(template.uriTemplate) !== null,
       )
     )
-      throw new McpError(
-        ErrorCode.InvalidRequest,
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidRequest,
         'Backend uses reserved plugin resource templates.',
       );
     return response;
   } catch (error) {
-    if (!(error instanceof McpError) || error.code !== ErrorCode.MethodNotFound) throw error;
+    if (!(error instanceof ProtocolError) || error.code !== ProtocolErrorCode.MethodNotFound) throw error;
     // Static-resource servers may omit templates; this is not an authorization failure.
     assertCurrentBackend(backend, connections);
     return { resourceTemplates: [] };
@@ -234,10 +218,10 @@ export function createPluginServer(
     void server.notification({ method: 'notifications/prompts/list_changed' }).catch(() => {});
   };
   connections.wire = (backend) => {
-    backend.client.fallbackRequestHandler = (request, extra) => {
+    backend.client.fallbackRequestHandler = (request, ctx) => {
       if (connections.active !== backend)
-        throw new McpError(ErrorCode.InvalidRequest, 'The connection is no longer active.');
-      return server.request(request, ResultSchema, { signal: extra.signal });
+        throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'The connection is no longer active.');
+      return server.request(request, ResultSchema, { signal: ctx.mcpReq.signal });
     };
     backend.client.fallbackNotificationHandler = async (notification) => {
       if (connections.active === backend) await server.notification(notification);
@@ -246,29 +230,33 @@ export function createPluginServer(
   server.oninitialized = () => {
     connections.capabilities = server.getClientCapabilities() ?? {};
   };
-  server.setRequestHandler(SetLevelRequestSchema, async (request, extra) => {
+  server.setRequestHandler('logging/setLevel', async (request, ctx) => {
     const backend = await connections.ready();
     return backend?.client.getServerCapabilities()?.logging
-      ? forward(backend, request, extra, connections, ResultSchema)
+      /* @mcp-codemod-error The context object is forwarded to forward(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
+      ? forward(backend, request, ctx, connections, ResultSchema)
       : {};
   });
   server.fallbackNotificationHandler = async (notification) => {
     const backend = await connections.ready();
     if (backend) await backend.client.notification(notification);
   };
-  server.fallbackRequestHandler = async (request, extra) => {
+  server.fallbackRequestHandler = async (request, ctx) => {
     if (request.method === 'resources/subscribe' || request.method === 'resources/unsubscribe')
-      throw new McpError(ErrorCode.MethodNotFound, 'Resource subscriptions are not supported.');
+      throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Resource subscriptions are not supported.');
     if (request.method === 'resources/read')
-      return readResource(resourceRequest(ReadResourceRequestSchema, request), extra, connections);
+      /* @mcp-codemod-error The context object is forwarded to readResource(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
+      return readResource(resourceRequest(ReadResourceRequestSchema, request), ctx, connections);
     if (request.method === 'resources/list') {
       const validated = resourceRequest(ListResourcesRequestSchema, request);
-      return resourceListing(await connections.ready(), validated, extra, connections);
+      /* @mcp-codemod-error The context object is forwarded to resourceListing(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
+      return resourceListing(await connections.ready(), validated, ctx, connections);
     }
     if (request.method === 'resources/templates/list')
+      /* @mcp-codemod-error The context object is forwarded to resourceTemplates(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
       return resourceTemplates(
         resourceRequest(ListResourceTemplatesRequestSchema, request),
-        extra,
+        ctx,
         connections,
       );
     const params = request.params ?? {};
@@ -277,18 +265,21 @@ export function createPluginServer(
       typeof params.name === 'string' &&
       params.name.startsWith(PREFIX)
     ) {
-      return localTool(params.name, params.arguments, connections, extra);
+      /* @mcp-codemod-error The context object is forwarded to localTool(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
+      return localTool(params.name, params.arguments, connections, ctx);
     }
     const backend = await connections.ready();
-    if (request.method === 'tools/list') return toolListing(backend, request, extra, connections);
+    /* @mcp-codemod-error The context object is forwarded to toolListing(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
+    if (request.method === 'tools/list') return toolListing(backend, request, ctx, connections);
     if (request.method === 'prompts/list' && !backend?.client.getServerCapabilities()?.prompts)
       return { prompts: [] };
     if (!backend)
-      throw new McpError(
-        ErrorCode.InvalidRequest,
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidRequest,
         'Open GitLab connection settings to connect or reconnect.',
       );
-    return forward(backend, request, extra, connections, ResultSchema);
+    /* @mcp-codemod-error The context object is forwarded to forward(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
+    return forward(backend, request, ctx, connections, ResultSchema);
   };
   return server;
 }
@@ -296,7 +287,7 @@ export function createPluginServer(
 async function toolListing(
   backend: Backend | undefined,
   request: Request,
-  extra: RequestHandlerExtra<Request, Notification>,
+  extra: ServerContext,
   connections: Connections,
 ): Promise<Result> {
   const response = backend
@@ -304,7 +295,7 @@ async function toolListing(
     : { tools: [] };
   const offered = response.tools as Tool[];
   if (offered.some((tool) => tool.name.startsWith(PREFIX)))
-    throw new McpError(ErrorCode.InvalidRequest, 'Backend uses reserved plugin tool names.');
+    throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'Backend uses reserved plugin tool names.');
   return {
     ...response,
     tools: request.params?.cursor !== undefined ? offered : [...tools, ...offered],
@@ -314,7 +305,7 @@ async function toolListing(
 async function resourceListing(
   backend: Backend | undefined,
   request: Request,
-  extra: RequestHandlerExtra<Request, Notification>,
+  extra: ServerContext,
   connections: Connections,
 ): Promise<Result> {
   const response = backend?.client.getServerCapabilities()?.resources
@@ -326,7 +317,7 @@ async function resourceListing(
       (resource) => localResourcePathOffset(resource.uri) !== null,
     )
   )
-    throw new McpError(ErrorCode.InvalidRequest, 'Backend uses reserved plugin resource URIs.');
+    throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'Backend uses reserved plugin resource URIs.');
   return {
     ...response,
     resources:
@@ -347,19 +338,18 @@ async function resourceListing(
 async function forward(
   backend: Backend,
   request: Request,
-  extra: RequestHandlerExtra<Request, Notification>,
+  extra: ServerContext,
   connections: Connections,
   schema: typeof ResultSchema | typeof ResourceCatalogSchema | typeof ResourceTemplateCatalogSchema,
 ): Promise<Result> {
   const token = request.params?._meta?.progressToken;
   const response = await backend.client
     .request(request, schema, {
-      signal: extra.signal,
+      signal: extra.mcpReq.signal,
       ...(token !== undefined
         ? {
             onprogress: (progress) => {
-              void extra
-                .sendNotification({
+              void extra.mcpReq.notify({
                   method: 'notifications/progress',
                   params: { ...progress, progressToken: token },
                 })
@@ -370,9 +360,9 @@ async function forward(
     })
     .catch((error: unknown) => {
       // JSON-RPC errors belong to the backend contract. Transport errors can quote HTTP bodies or credentials.
-      if (error instanceof McpError) throw error;
-      throw new McpError(
-        ErrorCode.InternalError,
+      if (error instanceof ProtocolError) throw error;
+      throw new ProtocolError(
+        ProtocolErrorCode.InternalError,
         'The connection request failed. Its outcome may be unknown. Check connection settings before retrying; do not repeat writes automatically.',
       );
     });
@@ -385,8 +375,8 @@ function assertCurrentBackend(backend: Backend, connections: Connections): void 
     connections.active !== backend ||
     connections.store.revision() !== backend.snapshot.revision
   ) {
-    throw new McpError(
-      ErrorCode.InvalidRequest,
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidRequest,
       'Connection changed while this request was running. Its outcome may be unknown. Do not repeat writes automatically.',
     );
   }
@@ -398,8 +388,8 @@ async function connectionAction(raw: unknown, connections: Connections): Promise
     const revision = parsed.error.issues.some(
       (issue) => issue.path.length === 0 || issue.path[0] === 'revision',
     );
-    throw new McpError(
-      ErrorCode.InvalidParams,
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
       revision ? 'Invalid connection revision.' : 'Unknown connection action.',
     );
   }
@@ -413,7 +403,7 @@ async function connectionAction(raw: unknown, connections: Connections): Promise
     case 'reconnect': {
       const saved = connections.store.read();
       if (!saved.connection)
-        throw new McpError(ErrorCode.InvalidParams, 'Configure a connection first.');
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Configure a connection first.');
       const { authorization: _authorization, ...input } = saved.connection;
       return result(await connections.connect(input, args.revision));
     }
@@ -430,7 +420,7 @@ async function connectionAction(raw: unknown, connections: Connections): Promise
 async function connectionSettings(
   backend: Backend | undefined,
   connections: Connections,
-  extra: RequestHandlerExtra<Request, Notification>,
+  extra: ServerContext,
 ): Promise<Result> {
   let unavailable = false;
   let page: Record<string, unknown> = {
@@ -480,7 +470,7 @@ async function localTool(
   name: string,
   raw: unknown,
   connections: Connections,
-  extra: RequestHandlerExtra<Request, Notification>,
+  extra: ServerContext,
 ): Promise<Result> {
   if (name === PREFIX + 'open_connection')
     return {
@@ -501,5 +491,5 @@ async function localTool(
       connections,
       ResultSchema,
     );
-  throw new McpError(ErrorCode.InvalidRequest, 'Connect GitLab before changing account settings.');
+  throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'Connect GitLab before changing account settings.');
 }

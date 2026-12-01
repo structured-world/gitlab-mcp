@@ -1,32 +1,8 @@
-/**
- * Channel-gateway MCP adapter (issue #483).
- *
- * One process that is BOTH:
- *   - a downstream MCP client to gitlab-mcp (the real tool catalog), and
- *   - an upstream channel-protocol MCP server to Claude Code (re-exposes that
- *     catalog verbatim AND pushes CI events into the session).
- *
- * The forward-path hook (detect non-final CI result -> arm a watch) lives in
- * {@link Interceptor}; this file is the transport wiring: connect/reconnect with
- * backoff, read-safe / write-no-retry forwarding, and channel delivery.
- */
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import {
-  CallToolRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  ToolListChangedNotificationSchema,
-  type CallToolResult,
-  type ListResourcesResult,
-  type ListToolsResult,
-  type ReadResourceResult,
-  McpError,
-  ErrorCode,
-} from '@modelcontextprotocol/sdk/types.js';
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { Server, SdkErrorCode, SdkError } from "@modelcontextprotocol/server";
+import type { CallToolResult, ListResourcesResult, ListToolsResult, ReadResourceResult } from "@modelcontextprotocol/server";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client } from "@modelcontextprotocol/client";
 import { MCP_APPS_EXTENSION } from '../mcp-apps';
 import { Interceptor } from './interceptor';
 import { formatEvent } from './format';
@@ -118,14 +94,14 @@ export class ChannelGateway {
   private newClient(): Client {
     const client = new Client({ name: this.config.name ?? 'gitlab-ci-gateway', version: '0.1.0' });
     // The host lists the catalog again only when told it changed.
-    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+    client.setNotificationHandler('notifications/tools/list_changed', () => {
       void this.server.sendToolListChanged().catch(() => {});
     });
     return client;
   }
 
   private registerHandlers(): void {
-    this.server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+    this.server.setRequestHandler('tools/list', async (request) => {
       // The catalog read must honour the same reconnect/buffer policy as
       // CallTool: a ListTools that lands mid-reconnect should wait for the
       // link (bounded) and replay once, not throw against a dead client.
@@ -137,17 +113,17 @@ export class ChannelGateway {
       this.recordCatalogReads(catalog, generation, complete);
       return catalog;
     });
-    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    this.server.setRequestHandler('tools/call', async (request) => {
       const { name, arguments: args } = request.params;
       return (await this.interceptor.handleCall(name, args ?? {})) as CallToolResult;
     });
     // Resource reads are idempotent like the catalog read: same bounded reconnect policy.
-    this.server.setRequestHandler(ListResourcesRequestSchema, async (request) => {
+    this.server.setRequestHandler('resources/list', async (request) => {
       return (await this.readDownstream('resources/list', (client) =>
         client.listResources(request.params),
       )) as ListResourcesResult;
     });
-    this.server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    this.server.setRequestHandler('resources/read', async (request) => {
       return (await this.readDownstream('resources/read', (client) =>
         client.readResource(request.params),
       )) as ReadResourceResult;
@@ -316,8 +292,8 @@ export class ChannelGateway {
     // with ConnectionClosed. A replacement client or unrelated close is irrelevant.
     if (
       !client.transport &&
-      error instanceof McpError &&
-      error.code === ErrorCode.ConnectionClosed
+      error instanceof SdkError &&
+      error.code === SdkErrorCode.ConnectionClosed
     ) {
       throw new DownstreamDisconnectedError(error);
     }

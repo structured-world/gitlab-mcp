@@ -13,7 +13,7 @@ import { GitLabTimeoutError } from '../../../../src/utils/fetch';
 import { contextToolRegistry } from '../../../../src/entities/context/registry';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from "@modelcontextprotocol/server";
 
 // Create mock objects that will be populated in tests
 const mockConnectionManager = {

@@ -5,14 +5,9 @@
 
 import { setImmediate } from 'node:timers';
 import { inspect } from 'node:util';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import {
-  CallToolRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  type CallToolResult,
-} from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from "@modelcontextprotocol/core";
+import { Server } from "@modelcontextprotocol/server";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { setupHandlers, resetHandlersState } from '../../src/handlers';
 import * as scopeIds from '../../src/configuration/scope-ids';
 import * as runtimeConfig from '../../src/config';
@@ -329,6 +324,7 @@ describe('handlers', () => {
         tiers.push(currentNamespaceTier(url)?.tier);
         return [];
       });
+      /* @mcp-codemod-error ListToolsRequestSchema is no longer the setRequestHandler/setNotificationHandler key in v2 — handlers register by the method string 'tools/list'. Update registration assertions/lookups (e.g. against a setRequestHandler mock) to compare against 'tools/list'. */
       await getRegisteredHandler(mockServer, ListToolsRequestSchema)(
         {},
         { sessionId: 'namespace-chat' },
@@ -359,6 +355,7 @@ describe('handlers', () => {
         await Promise.all(
           ['free', 'paid'].map((group_id) =>
             runWithTokenAccount({ instanceUrl: url, token: 'fixture' }, () =>
+              /* @mcp-codemod-error CallToolRequestSchema is no longer the setRequestHandler/setNotificationHandler key in v2 — handlers register by the method string 'tools/call'. Update registration assertions/lookups (e.g. against a setRequestHandler mock) to compare against 'tools/call'. */
               getRegisteredHandler(mockServer, CallToolRequestSchema)(
                 { params: { name: 'browse_iterations', arguments: { action: 'list', group_id } } },
                 { sessionId: `chat-${group_id}` },
@@ -524,10 +521,12 @@ describe('handlers', () => {
       // Tools, plus the resources serving the settings panel
       expect(mockServer.setRequestHandler).toHaveBeenCalledTimes(4);
       expect(mockServer.setRequestHandler).toHaveBeenCalledWith(
+        /* @mcp-codemod-error ListResourcesRequestSchema is no longer the setRequestHandler/setNotificationHandler key in v2 — handlers register by the method string 'resources/list'. Update registration assertions/lookups (e.g. against a setRequestHandler mock) to compare against 'resources/list'. */
         ListResourcesRequestSchema,
         expect.any(Function),
       );
       expect(mockServer.setRequestHandler).toHaveBeenCalledWith(
+        /* @mcp-codemod-error ReadResourceRequestSchema is no longer the setRequestHandler/setNotificationHandler key in v2 — handlers register by the method string 'resources/read'. Update registration assertions/lookups (e.g. against a setRequestHandler mock) to compare against 'resources/read'. */
         ReadResourceRequestSchema,
         expect.any(Function),
       );

@@ -1,18 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import type {
-  OAuthClientProvider,
-  OAuthDiscoveryState,
-} from '@modelcontextprotocol/sdk/client/auth.js';
-import type {
-  OAuthClientInformationMixed,
-  OAuthClientMetadata,
-  OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
+import { OAuthTokensSchema } from "@modelcontextprotocol/core";
+import { fetchWithinOrigin } from "@modelcontextprotocol/client";
+import type { OAuthClientProvider, OAuthDiscoveryState, OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens, FetchLike } from "@modelcontextprotocol/client";
 import type { RemoteAuthorization } from './connection-store';
 import { SavedOAuthTokens } from './connection-store';
-import { OAuthTokensSchema } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { fetchWithinOrigin, type FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { RefreshGuard } from './refresh-guard';
 
 interface SharedAuthorization {

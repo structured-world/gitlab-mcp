@@ -1,6 +1,6 @@
-import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { SSEServerTransport } from "@modelcontextprotocol/server-legacy/sse";
 import express, { Express } from 'express';
 import * as crypto from 'crypto';
 import * as http from 'http';
@@ -595,7 +595,7 @@ export async function startServer(): Promise<void> {
       // Each transport belongs to the OAuth session that opened it (none in static-token
       // mode); a request of another account never reaches it, even with a leaked id.
       const sseTransports = new Map<string, OwnedTransport<SSEServerTransport>>();
-      const streamableTransports = new Map<string, OwnedTransport<StreamableHTTPServerTransport>>();
+      const streamableTransports = new Map<string, OwnedTransport<NodeStreamableHTTPServerTransport>>();
 
       const parseMcpBody = mcpJsonBodyParser(MCP_REQUEST_BODY_LIMIT);
       app.route(['/', '/mcp']).post(parseMcpBody);
@@ -757,7 +757,7 @@ export async function startServer(): Promise<void> {
 
         // Helper to handle request with proper token and request contexts
         const handleWithContext = async (
-          transport: StreamableHTTPServerTransport,
+          transport: NodeStreamableHTTPServerTransport,
         ): Promise<void> => {
           // Wrap in request context for access logging
           const doHandle = async () => {
@@ -781,7 +781,7 @@ export async function startServer(): Promise<void> {
         };
 
         try {
-          let transport: StreamableHTTPServerTransport;
+          let transport: NodeStreamableHTTPServerTransport;
           let effectiveSessionId: string;
 
           const owned = sessionId ? streamableTransports.get(sessionId) : undefined;
@@ -833,7 +833,7 @@ export async function startServer(): Promise<void> {
               logInfo('StreamableHTTP session closed', { sessionId: closedSessionId, reason });
             };
 
-            transport = new StreamableHTTPServerTransport({
+            transport = new NodeStreamableHTTPServerTransport({
               sessionIdGenerator: () => newSessionId,
               onsessioninitialized: (initializedSessionId: string) => {
                 streamableTransports.set(initializedSessionId, {

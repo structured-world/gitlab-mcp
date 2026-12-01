@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { openSync, closeSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
-import { DEFAULT_REQUEST_TIMEOUT_MSEC } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/server";
 
 const SQLITE_BUSY = 5;
 

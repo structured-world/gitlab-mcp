@@ -7,15 +7,8 @@
  * watch -> channel-notification path, reconnect-with-backoff, and the bounded
  * request buffer (backpressure + connect timeout).
  */
-import {
-  CallToolRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  ToolListChangedNotificationSchema,
-  McpError,
-  ErrorCode,
-} from '@modelcontextprotocol/sdk/types.js';
+import { SdkErrorCode, SdkError } from "@modelcontextprotocol/server";
+import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, ToolListChangedNotificationSchema } from "@modelcontextprotocol/core";
 
 // Shared mock surfaces (must be `mock`-prefixed to be usable in jest.mock factories).
 const mockClientConnect = jest.fn<Promise<void>, [unknown]>();
@@ -34,7 +27,7 @@ const mockTransportClose = jest.fn();
 // The most recently constructed downstream transport, so a test can fire onclose.
 let mockTransportInstance: { onclose?: () => void; close: jest.Mock; closed?: boolean };
 
-jest.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
+jest.mock('@modelcontextprotocol/client', () => ({
   Client: jest.fn().mockImplementation(() => {
     const transport = mockTransportInstance;
     return {
@@ -53,14 +46,14 @@ jest.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
   }),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({
+jest.mock('@modelcontextprotocol/client/stdio', () => ({
   StdioClientTransport: jest.fn().mockImplementation(() => {
     mockTransportInstance = { onclose: undefined, close: mockTransportClose };
     return mockTransportInstance;
   }),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+jest.mock('@modelcontextprotocol/server', () => ({
   Server: jest.fn().mockImplementation((_info: unknown, options: typeof mockServerOptions) => ({
     ...((mockServerOptions = options), {}),
     setRequestHandler: (schema: unknown, handler: (req: unknown) => Promise<unknown>) => {
@@ -72,7 +65,7 @@ jest.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
   })),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
+jest.mock('@modelcontextprotocol/server/stdio', () => ({
   StdioServerTransport: jest.fn().mockImplementation(() => ({})),
 }));
 
@@ -192,7 +185,7 @@ describe('ChannelGateway', () => {
         original.closed = true;
         original.onclose!();
         await wait(0);
-        throw new McpError(ErrorCode.ConnectionClosed, 'Connection closed');
+        throw new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed');
       })
       .mockResolvedValueOnce(mcp({ targets: [] }));
 
@@ -214,7 +207,7 @@ describe('ChannelGateway', () => {
         original.closed = true;
         original.onclose!();
         await wait(0);
-        throw new McpError(ErrorCode.ConnectionClosed, 'Connection closed');
+        throw new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed');
       })
       .mockResolvedValueOnce(mcp({ replayed: true }));
   }
@@ -408,7 +401,7 @@ describe('ChannelGateway', () => {
           original.closed = true;
           original.onclose!();
           await wait(0);
-          throw new McpError(ErrorCode.ConnectionClosed, 'Connection closed');
+          throw new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed');
         })
         .mockResolvedValueOnce(result);
       expect(await (kind === 'catalog' ? listTools() : callTool('browse_projects'))).toEqual(
@@ -423,7 +416,7 @@ describe('ChannelGateway', () => {
     // -32000 can be an ordinary JSON-RPC server error while this client remains connected.
     const gw = new ChannelGateway(baseConfig);
     await gw.start();
-    const error = new McpError(ErrorCode.ConnectionClosed, 'Remote server rejected the request');
+    const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Remote server rejected the request');
     mockClientCallTool.mockRejectedValueOnce(error);
     await expect(callTool('browse_projects')).rejects.toBe(error);
     expect(mockClientCallTool).toHaveBeenCalledTimes(1);

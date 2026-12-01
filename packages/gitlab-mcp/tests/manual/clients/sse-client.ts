@@ -2,8 +2,8 @@
  * SSE MCP Client for testing
  */
 
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { SSEClientTransport } from "@modelcontextprotocol/client";
+import type { Transport } from "@modelcontextprotocol/client";
 import { BaseTestClient } from './client.js';
 
 export class SSETestClient extends BaseTestClient {

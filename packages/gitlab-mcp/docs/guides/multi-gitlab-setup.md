@@ -67,16 +67,13 @@ GITLAB_TOKEN=glpat-company-token
 }
 ```
 
-### Switch Between Presets
+### Choose a Preset
 
-> "Switch to the `open-source` preset for GitLab.com work"
+> "Use the `open-source` preset for GitLab.com work"
 
 ```json
-// manage_context
-{
-  "action": "switch_preset",
-  "preset": "open-source"
-}
+// update_settings: for every chat of this account
+{ "set": { "preset": "open-source" } }
 ```
 
 ## Scoping to a Namespace
@@ -88,44 +85,37 @@ Restrict all operations to a specific group or project. This is useful when work
 > "Focus all operations on the `backend` group"
 
 ```json
-// manage_context
-{
-  "action": "set_scope",
-  "namespace": "backend",
-  "includeSubgroups": true
-}
+// update_settings
+{ "set": { "scope": "backend", "scopeIncludeSubgroups": true } }
 ```
 
-All subsequent `browse_*` and `manage_*` operations will be limited to this namespace.
+All subsequent `browse_*` and `manage_*` operations of the account's chats will be limited to this namespace.
 
 ### Scope to a Project
 
 > "Scope to `my-org/api` only"
 
 ```json
-// manage_context
-{
-  "action": "set_scope",
-  "namespace": "my-org/api"
-}
+// update_settings
+{ "set": { "scope": "my-org/api" } }
 ```
 
-### Reset Context
+Under a project scope the tool list also leaves out what the account's role there does not allow; see [The account's rights](/configuration/settings#the-account-s-rights).
 
-> "Restore the initial context (host, preset, scope)"
+### Work Everywhere Again
 
 ```json
-// manage_context
-{
-  "action": "reset"
-}
+// update_settings
+{ "set": { "scope": "" } }
 ```
 
 ## Accounts in OAuth Mode
 
-With OAuth, a connection works as the GitLab user who signed in, on that user's instance:
-calls and the tool list stay there. To work as another user or on another instance, sign in
-to it; to narrow what a chat may do, switch its preset or scope as shown above.
+With OAuth, a connection works as the GitLab user who signed in, on that user's instance.
+To work as another user or on another instance, link that account with
+`manage_context link_account` and name it in a call's `account` argument; see
+[Accounts and Context](/advanced/context-switching). Preset and scope are settings of each
+account, shared by all its chats.
 
 ## Workflow: Switching Between Instances
 

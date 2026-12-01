@@ -35,9 +35,9 @@ tokens into the conversation. Claude Channels remain an optional Claude capabili
 ## Work with multiple GitLab accounts
 
 One connection can keep accounts on the same or different GitLab instances. Use
-`manage_context` to select the account for the current chat:
+`manage_context` to manage them; each tool call chooses the account it runs as:
 
-1. Call `{ "action": "list_accounts" }` to see the available accounts and the active one.
+1. Call `{ "action": "list_accounts" }` to see the accounts and their ids.
 2. With OAuth, call `{ "action": "link_account", "instance": "https://gitlab.com" }`
    to link another account on a configured instance. Open the returned sign-in link,
    or accept the client's offer to open it when URL elicitation is supported.
@@ -45,21 +45,22 @@ One connection can keep accounts on the same or different GitLab instances. Use
    you to sign in with the account to link. Complete both steps in the same browser.
    On the same instance, the flow pauses so you can switch GitLab accounts before
    continuing. The link expires after ten minutes and works once.
-4. Call `list_accounts` again, then
-   `{ "action": "switch_account", "account": "<id returned by list_accounts>" }`.
-   Requests, settings and tool availability now follow that account. Other chats
-   and calls already in flight keep their account.
+4. With more than one account, every tool except `manage_context` takes an
+   optional `account` argument: pass `"account": "<id returned by list_accounts>"`
+   to run that call as the account, with its permissions and settings. Without it,
+   a call runs as the connection's own account, or as the one linked account whose
+   working scope contains the call's project or group.
 
-To remove an inactive linked account, call
+To remove a linked account, call
 `{ "action": "unlink_account", "account": "<id returned by list_accounts>" }`.
-The connection's original account cannot be unlinked. A new MCP session starts
-with that original account; the additional OAuth accounts remain linked when
-the server uses persistent session storage.
+The connection's original account cannot be unlinked; the additional OAuth
+accounts remain linked when the server uses persistent session storage.
 
 With a static token, `list_accounts` lists configured instances with their own
-tokens and `switch_account` selects one; browser linking and unlinking are OAuth
-operations. See [Context switching](/advanced/context-switching) for the complete
-flow and [Instance configuration](/configuration/instances) for `tokenEnv` setup.
+tokens, and the instance URL is the id a call names; browser linking and unlinking
+are OAuth operations. See [Accounts and Context](/advanced/context-switching) for the
+complete flow and [Instance configuration](/configuration/instances) for `tokenEnv`
+setup.
 
 ## Client contracts
 

@@ -42,7 +42,7 @@ gitlab-mcp setup --mode=local
 gitlab-mcp init
 ```
 
-### Server (HTTP/SSE)
+### Server (HTTP)
 
 Sets up GitLab MCP as a Docker-based HTTP server. The wizard:
 

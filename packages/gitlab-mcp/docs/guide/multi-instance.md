@@ -80,7 +80,7 @@ Choose the GitLab instance to sign in to
   https://git.corp.io
 ```
 
-Each entry shows the instance address, below its label when one is set; choosing one continues to that GitLab's login. The selected instance is the session's first account. To work with another instance, or another account on the same one, a chat links it with `manage_context link_account` and switches with `switch_account`, without a new connection; see [Context Switching](/advanced/context-switching).
+Each entry shows the instance address, below its label when one is set; choosing one continues to that GitLab's login. The selected instance is the session's first account. To work with another instance, or another account on the same one, link it with `manage_context link_account`, without a new connection; tool calls then name it in their `account` argument. See [Accounts and Context](/advanced/context-switching).
 
 ## Tier Detection per Namespace
 
@@ -147,5 +147,5 @@ See [Rate Limiting Configuration](/configuration/rate-limiting) for details.
 - [Configuration Reference](/configuration/instances) - All configuration options
 - [Federation Architecture](/advanced/federation) - Technical deep dive
 - [Tier Detection](/advanced/tier-detection) - How namespace tier detection works
-- [Context Switching](/advanced/context-switching) - Accounts of a connection and how each chat switches between them
+- [Accounts and Context](/advanced/context-switching) - Accounts of a connection and how a call chooses one
 - [CLI Commands](/cli/instances) - Instance management commands

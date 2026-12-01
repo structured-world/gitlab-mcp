@@ -68,10 +68,13 @@ function linkedAccountId(sessionId: string, instance: string, userId: number): s
   return `linked:${sessionId}:${userId}@${instance}`;
 }
 
-/** The URL elicitation through which a chat's client opened a link. */
-export interface LinkElicitation {
+/**
+ * The chat that started a link, told of its new tool list once the account is linked; with
+ * `elicitationId`, also of the URL elicitation through which its client opened the link.
+ */
+export interface LinkOrigin {
   mcpSessionId: string;
-  elicitationId: string;
+  elicitationId?: string;
 }
 
 export interface AccountLinkStart {
@@ -160,12 +163,12 @@ async function storeLinkStep(
 
 /**
  * Start linking an account on `instance` (default: the session's own instance) to the
- * connection's session; returns the sign-in link for the user. With `elicitation`, the chat
- * whose client opens the link is told when the account is linked.
+ * connection's session; returns the sign-in link for the user. With `origin`, the chat that
+ * started the link is told when the account is linked.
  */
 export async function startAccountLink(
   instance: string | undefined,
-  elicitation?: LinkElicitation,
+  origin?: LinkOrigin,
 ): Promise<AccountLinkStart> {
   const config = loadOAuthConfig();
   if (!isOAuthEnabled() || !config) {
@@ -201,7 +204,7 @@ export async function startAccountLink(
     stage: 'verify',
     instance: target.baseUrl,
     instanceLabel: target.label,
-    ...elicitation,
+    ...origin,
   });
   logInfo('Account link started', {
     sessionId: truncateId(session.id),

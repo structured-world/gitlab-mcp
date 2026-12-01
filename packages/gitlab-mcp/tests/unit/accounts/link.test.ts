@@ -538,6 +538,19 @@ describe('account linking', () => {
       expect(mockToolsListChanged).toHaveBeenCalledWith(['chat-1']);
     });
 
+    // A chat whose client cannot open links still gets its new tool list, which now carries
+    // the `account` argument; there is no elicitation to complete.
+    it('tells the chat that started the link of its new tools without an elicitation', async () => {
+      const state = await verified({ mcpSessionId: 'chat-1' });
+      mockExchange.mockResolvedValueOnce(tokens('com-token'));
+      mockUser.mockResolvedValueOnce({ id: 99, username: 'alice-personal' });
+
+      await completeAccountLink(response(), state, await storedFlow(state), 'code', config);
+
+      expect(mockToolsListChanged).toHaveBeenCalledWith(['chat-1']);
+      expect(mockElicitationComplete).not.toHaveBeenCalled();
+    });
+
     // Nothing completed: a refused step tells the chat nothing, and a link the client did
     // not open has no elicitation to complete.
     it('announces no completion for a refused step or a link the client did not open', async () => {

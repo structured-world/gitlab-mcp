@@ -167,8 +167,9 @@ describe('manage_context account actions', () => {
         inChat('chat-1', server, () => handleLinkAccount({ action: 'link_account' })),
       );
 
-      // No elicitation to complete later.
-      expect(mockStart).toHaveBeenCalledWith(undefined, undefined);
+      // No elicitation to complete later, but the chat is still told of its new tool list:
+      // linking adds the `account` argument it would otherwise not know about.
+      expect(mockStart).toHaveBeenCalledWith(undefined, { mcpSessionId: 'chat-1' });
       expect(server.elicitInput).not.toHaveBeenCalled();
       expect(result).toMatchObject({ url: start.url, opened: false });
       expect(result.message).toContain('Open the link in the browser');

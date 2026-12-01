@@ -135,9 +135,10 @@ export async function handleLinkAccount(
   const opensLinks = server?.getClientCapabilities()?.elicitation?.url !== undefined;
   const elicitationId = opensLinks ? generateRandomString(16) : undefined;
   const mcpSessionId = chatSessionId();
+  // The chat is told of its new tool list whether or not its client opens the link.
   const link = await startAccountLink(
     input.instance,
-    elicitationId && mcpSessionId ? { mcpSessionId, elicitationId } : undefined,
+    mcpSessionId ? { mcpSessionId, ...(elicitationId ? { elicitationId } : {}) } : undefined,
   );
   const started: StartedLink = {
     url: link.url,

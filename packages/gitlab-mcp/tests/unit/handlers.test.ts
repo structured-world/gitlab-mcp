@@ -20,6 +20,7 @@ import { ConfigurationService } from '../../src/configuration/service';
 import { resolveCaller } from '../../src/configuration/caller';
 import { runWithTokenAccount } from '../../src/accounts/token-account';
 import * as chatAccounts from '../../src/accounts/chat-accounts';
+import * as projectPermissions from '../../src/configuration/project-permissions';
 import { compileProjection, ProjectionError } from '../../src/utils/jmespath-projection';
 import * as projectionWorker from '../../src/utils/jmespath-projection-worker';
 import {
@@ -764,6 +765,60 @@ describe('handlers', () => {
           );
         } finally {
           list.mockRestore();
+        }
+      });
+    });
+
+    // The account's rights narrow what is listed; reading them is visibility only, so a
+    // failed read lists what the settings allow.
+    describe('account rights', () => {
+      const tools = [
+        {
+          name: 'browse_projects',
+          description: '',
+          inputSchema: { type: 'object', properties: {} },
+        },
+        {
+          name: 'manage_project',
+          description: '',
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ];
+
+      beforeEach(() => {
+        mockRegistryManager.getAllToolDefinitions.mockReturnValue(tools);
+      });
+
+      it('lists with the policy narrowed by the rights', async () => {
+        mockRegistryManager.isReadOnlyTool.mockImplementation((name: string) =>
+          name.startsWith('browse_'),
+        );
+        const limits = jest
+          .spyOn(projectPermissions, 'withPermissionLimits')
+          .mockImplementation(async (policy) => ({ ...policy, readOnly: true }));
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(result.tools?.map((t) => t.name)).toEqual(['browse_projects']);
+          expect(limits).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ instanceUrl: 'https://gitlab.example.com' }),
+          );
+        } finally {
+          limits.mockRestore();
+        }
+      });
+
+      it('lists what the settings allow when the rights cannot be read', async () => {
+        const limits = jest
+          .spyOn(projectPermissions, 'withPermissionLimits')
+          .mockRejectedValue(new Error('graphql down'));
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(result.tools?.map((t) => t.name)).toEqual(['browse_projects', 'manage_project']);
+        } finally {
+          limits.mockRestore();
         }
       });
     });
@@ -3873,6 +3928,34 @@ describe('handlers', () => {
         );
       } finally {
         resolve.mockRestore();
+      }
+    });
+
+    // A right the account lacks is named before the call reaches GitLab.
+    it('refuses a call the account has no right for, without running it', async () => {
+      const check = jest
+        .spyOn(projectPermissions, 'permissionRejection')
+        .mockResolvedValue("'manage_ref create_branch' needs the pushCode permission");
+      try {
+        const result = await callToolHandler(
+          {
+            params: {
+              name: 'manage_ref',
+              arguments: { action: 'create_branch', project_id: 'team/app' },
+            },
+          },
+          { sessionId: 'sess-1' },
+        );
+
+        expect(result.isError).toBe(true);
+        expect(result.content?.[0].text).toContain('needs the pushCode permission');
+        expect(check).toHaveBeenCalledWith('manage_ref', {
+          action: 'create_branch',
+          project_id: 'team/app',
+        });
+        expect(mockRegistryManager.executeTool).not.toHaveBeenCalled();
+      } finally {
+        check.mockRestore();
       }
     });
 

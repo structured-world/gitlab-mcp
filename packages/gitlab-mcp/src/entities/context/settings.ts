@@ -169,7 +169,7 @@ async function settingsPage(): Promise<SettingsReadResult> {
       },
       {
         kind: 'group',
-        title: 'Defaults for all chats (a chat can choose otherwise)',
+        title: 'Where and how every chat of this account works',
         items: ['preset', 'readOnly', 'scope', 'scopeIncludeSubgroups'].map((property) => ({
           kind: 'property' as const,
           property,

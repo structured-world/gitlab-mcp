@@ -147,7 +147,7 @@ describe('native settings', () => {
 
       expect(page.layout.map((g) => g.title)).toEqual([
         'Connection: alice on gitlab.example.com',
-        'Defaults for all chats (a chat can choose otherwise)',
+        'Where and how every chat of this account works',
         'Tool groups (groups the server administrator turned off are not listed)',
       ]);
       const properties = page.layout.flatMap((g) =>

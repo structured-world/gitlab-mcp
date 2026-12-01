@@ -79,6 +79,7 @@ import {
   namespaceTargetsForArgs,
   needsNamespaceTier,
 } from './configuration/namespace-capabilities';
+import { permissionRejection, withPermissionLimits } from './configuration/project-permissions';
 import { canResolveNamespaceTier } from './services/NamespaceTierDetector';
 import { hasNamespaceSubscriptions } from './services/namespace-tier-context';
 
@@ -758,10 +759,17 @@ async function withoutRestrictedTools<
     }
     return withNamespaceCapabilities(caller.instanceUrl, targets, true, tools);
   });
+  // Rights are only visibility here too: a failed read lists what the settings allow.
+  const listing = await runWithCaller(caller, () => withPermissionLimits(policy, caller)).catch(
+    (error: unknown) => {
+      logWarn('Could not read the account rights for the tool list', { err: error as Error });
+      return policy;
+    },
+  );
   const listed: T[] = [];
   for (const tool of catalog) {
     const inputSchema = listedToolSchema(
-      policy,
+      listing,
       registryManager.getToolFacts(tool.name),
       tool.inputSchema,
     );
@@ -1424,6 +1432,18 @@ export async function setupHandlers(server: Server): Promise<void> {
         bootstrapState,
       });
       if (bootstrapFailure) return bootstrapFailure;
+
+      // A right the account lacks in the target project is named here, before GitLab
+      // answers with a bare 403 or 404.
+      const missingRight = await permissionRejection(toolName, toolArguments);
+      if (missingRight) {
+        recordEarlyReturnError(
+          toolName,
+          typeof toolArguments.action === 'string' ? toolArguments.action : undefined,
+          missingRight,
+        );
+        return errorToolResult({ error: missingRight });
+      }
 
       // Dynamic tool dispatch using the new registry manager
       const toolArgs = request.params.arguments;

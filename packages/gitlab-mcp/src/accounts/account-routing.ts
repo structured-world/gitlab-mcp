@@ -14,15 +14,12 @@ import { AccountUnavailableError, routableAccounts } from './chat-accounts';
 
 /**
  * Whether the scope contains every target. Checked without the enforcer's violation logs: a
- * target outside another account's scope is the expected answer here, not an attempt.
+ * target outside another account's scope is the expected answer here, not an attempt. Only
+ * numeric targets are of either kind, and routing never reaches here with one.
  */
 function containsAll(enforcer: ScopeEnforcer, targets: readonly NamespaceTarget[]): boolean {
   return targets.every(({ path, kind }) =>
-    kind === 'project'
-      ? enforcer.isAllowed(path)
-      : kind === 'group'
-        ? enforcer.isGroupAllowed(path)
-        : enforcer.isAllowed(path) || enforcer.isGroupAllowed(path),
+    kind === 'group' ? enforcer.isGroupAllowed(path) : enforcer.isAllowed(path),
   );
 }
 

@@ -744,6 +744,24 @@ describe('handlers', () => {
         }
       });
 
+      // A tool without parameters of its own still gets the choice of account.
+      it('offers the account argument to a tool that declares no properties', async () => {
+        mockRegistryManager.getAllToolDefinitions.mockReturnValue([
+          { name: 'get_profile', description: '', inputSchema: { type: 'object' } },
+        ]);
+        const list = jest.spyOn(chatAccounts, 'listChatAccounts').mockResolvedValue([
+          { id: 'own', label: 'own', instanceUrl: 'https://gitlab.example.com', primary: true },
+          { id: 'linked', label: 'linked', instanceUrl: 'https://gitlab.com', primary: false },
+        ]);
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(Object.keys(properties(result.tools?.[0]))).toEqual(['account']);
+        } finally {
+          list.mockRestore();
+        }
+      });
+
       it.each([
         [
           'a single account',
@@ -852,6 +870,30 @@ describe('handlers', () => {
           );
         },
       );
+
+      // An OAuth request lists for its token: the token's instance and the scopes it grants.
+      it("lists an OAuth request for its token's instance and scopes", async () => {
+        const oauth = require('../../src/oauth/index');
+        oauth.isOAuthEnabled.mockReturnValue(true);
+        oauth.getGitLabApiUrlFromContext.mockReturnValue('https://oauth.gitlab.example.com');
+        oauth.getTokenContext.mockReturnValue({
+          gitlabToken: 'fixture-only',
+          gitlabScopes: ['read_api'],
+        });
+        try {
+          await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(mockRegistryManager.getAllToolDefinitions).toHaveBeenCalledWith(
+            'https://oauth.gitlab.example.com',
+            'flat',
+            ['read_api'],
+          );
+        } finally {
+          oauth.isOAuthEnabled.mockReturnValue(false);
+          oauth.getGitLabApiUrlFromContext.mockReturnValue(undefined);
+          oauth.getTokenContext.mockReturnValue(null);
+        }
+      });
     });
   });
 
@@ -3945,9 +3987,10 @@ describe('handlers', () => {
 
     // A right the account lacks is named before the call reaches GitLab.
     it('refuses a call the account has no right for, without running it', async () => {
-      const check = jest
-        .spyOn(projectPermissions, 'permissionRejection')
-        .mockResolvedValue("'manage_ref create_branch' needs the pushCode permission");
+      const check = jest.spyOn(projectPermissions, 'permissionRejection').mockResolvedValue({
+        action: 'create_branch',
+        message: "'manage_ref create_branch' needs the pushCode permission",
+      });
       try {
         const result = await callToolHandler(
           {

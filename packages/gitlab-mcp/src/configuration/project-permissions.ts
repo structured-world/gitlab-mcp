@@ -181,21 +181,30 @@ export async function withPermissionLimits(
   return { ...policy, deniedActions: new Map([...policy.deniedActions, ...denied]) };
 }
 
+/** A call GitLab would refuse for lack of a right: its action and the reason to report. */
+export interface PermissionRefusal {
+  action: string;
+  message: string;
+}
+
 /** Why GitLab would refuse the call for lack of a right, or null when it would not. */
 export async function permissionRejection(
   tool: string,
   args: Record<string, unknown>,
-): Promise<string | null> {
-  const action = typeof args.action === 'string' ? args.action : undefined;
-  const entry = action === undefined ? undefined : ACTION_PERMISSIONS[tool]?.[action];
+): Promise<PermissionRefusal | null> {
+  const action = args.action;
+  if (typeof action !== 'string') return null;
+  const entry = ACTION_PERMISSIONS[tool]?.[action];
   if (!entry || (entry.applies && !entry.applies(args))) return null;
   const path = projectPath(args[entry.target]);
   const caller = currentCaller();
   if (path === undefined || caller === undefined) return null;
   const rights = await readPermissions(caller, path);
   if (rights?.[entry.permission] !== false) return null;
-  return (
-    `'${tool} ${action}' needs the ${entry.permission} permission in project "${path}", ` +
-    `which ${caller.accountLabel} does not have there.`
-  );
+  return {
+    action,
+    message:
+      `'${tool} ${action}' needs the ${entry.permission} permission in project "${path}", ` +
+      `which ${caller.accountLabel} does not have there.`,
+  };
 }

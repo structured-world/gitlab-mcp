@@ -10,6 +10,8 @@ import {
   getContextToolDefinitions,
   getFilteredContextTools,
 } from '../../../../src/entities/context/registry';
+import { inputRequired } from '@modelcontextprotocol/server';
+import * as contextHandlers from '../../../../src/entities/context/handlers';
 import { formatToolResult } from '../../../../src/utils/tool-result';
 import { structuredObject } from '../../helpers/structured-content';
 
@@ -116,6 +118,26 @@ describe('tool handler', () => {
     expect(result.content).toEqual([
       { type: 'text', text: JSON.stringify(structured.data, null, 2) },
     ]);
+  });
+
+  // A 2026-07-28 link_account round asks the client to open a page before it has a result;
+  // wrapping that request in a text result would hide it from the client.
+  it('returns an input request of a 2026-07-28 round as is', async () => {
+    const tool = contextToolRegistry.get('manage_context');
+    if (!tool) throw new Error('Missing context tool');
+    const request = inputRequired({
+      inputRequests: {
+        open: inputRequired.elicitUrl({ message: 'Sign in', url: 'https://gitlab.example.com' }),
+      },
+      requestState: 'state',
+    });
+    const spy = jest.spyOn(contextHandlers, 'handleManageContext').mockResolvedValue(request);
+
+    try {
+      await expect(tool.handler({ action: 'link_account' })).resolves.toBe(request);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('should throw error for invalid action', async () => {

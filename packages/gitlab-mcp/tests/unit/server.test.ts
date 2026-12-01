@@ -194,6 +194,7 @@ jest.mock('../../src/entities/container_registry/regex', () => ({
 import { STDIO_SESSION_ID, createMcpServer } from '../../src/session-manager';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { createMcpHandler } from '@modelcontextprotocol/server';
+import { getCurrentRequestId } from '../../src/logging/request-tracker';
 import {
   sessionStore as mockSessionStore,
   runWithTokenContext,
@@ -618,6 +619,34 @@ describe('server', () => {
           expect.any(Function),
         );
         expect(mockServeModern).toHaveBeenCalled();
+      });
+
+      // The access log entry of a modern request collects what its handlers report.
+      it('serves a modern request inside its access log request context', async () => {
+        await startServer();
+        mockIsLegacyRequest.mockResolvedValueOnce(false);
+        let seen: string | undefined;
+        mockServeModern.mockImplementationOnce(async () => {
+          seen = getCurrentRequestId();
+        });
+
+        await mcpHandler()(
+          { headers: {}, method: 'POST', path: '/mcp', body: {} },
+          respond({ accessLogRequestId: 'req-modern-1' }),
+        );
+
+        expect(seen).toBe('req-modern-1');
+      });
+
+      // A failed modern exchange is logged; the handler answers the client itself.
+      it('logs a failed modern request', async () => {
+        await startServer();
+        const options = jest.mocked(createMcpHandler).mock.calls[0][1];
+        const error = new Error('stream broke');
+
+        options?.onerror?.(error);
+
+        expect(mockLogWarn).toHaveBeenCalledWith('MCP 2026-07-28 request failed', { err: error });
       });
 
       // 2025 POSTs keep their session, and GET or DELETE of a session is never a modern
@@ -2620,6 +2649,27 @@ describe('server', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         expect(mockModernHandler.close).toHaveBeenCalled();
+        expect(mockExit).toHaveBeenCalledWith(0);
+      } finally {
+        mockExit.mockRestore();
+      }
+    });
+
+    // A serving entry that fails to close does not stop the rest of the shutdown.
+    it('shuts down the rest when the 2026-07-28 handler fails to close', async () => {
+      process.env.PORT = '3000';
+      await startServer();
+      const error = new Error('close failed');
+      mockModernHandler.close.mockRejectedValueOnce(error);
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      try {
+        process.emit('SIGTERM');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(mockLogError).toHaveBeenCalledWith('Error closing the MCP serving entries', {
+          err: error,
+        });
+        expect(mockSessionManager.shutdown).toHaveBeenCalled();
         expect(mockExit).toHaveBeenCalledWith(0);
       } finally {
         mockExit.mockRestore();

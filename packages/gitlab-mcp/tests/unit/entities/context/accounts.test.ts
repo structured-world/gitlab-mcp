@@ -249,6 +249,23 @@ describe('manage_context account actions', () => {
         expect(result).toMatchObject({ ...link, opened });
       });
 
+      it('names an instance without a label by its URL in the request to open the page', async () => {
+        mockStart.mockResolvedValueOnce({ ...start, instanceLabel: undefined });
+
+        const result = await inChat(
+          'stdio',
+          opensLinks(),
+          () => handleLinkAccount({ action: 'link_account' }),
+          { modern: true },
+        );
+
+        expect(result).toMatchObject({
+          inputRequests: {
+            open_link: { params: { message: expect.stringContaining('https://gitlab.com') } },
+          },
+        });
+      });
+
       it('returns the link at once to a client that cannot open pages', async () => {
         const result = await linked(
           inChat('stdio', fakeServer(), () => handleLinkAccount({ action: 'link_account' }), {
@@ -291,5 +308,14 @@ describe('manage_context account actions', () => {
     expect(result.message).toBe(
       "alice-personal @ GitLab.com is no longer linked; this server's access to it (its OAuth grant) was revoked.",
     );
+  });
+
+  // Without a chat the change still reaches the clients listening for tool list changes.
+  it('announces the change to no particular chat when the request has none', async () => {
+    mockUnlink.mockResolvedValue(personal);
+
+    await handleUnlinkAccount({ action: 'unlink_account', account: personal.id });
+
+    expect(mockToolsListChanged).toHaveBeenCalledWith([]);
   });
 });

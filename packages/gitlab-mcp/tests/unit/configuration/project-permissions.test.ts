@@ -20,6 +20,7 @@ import { buildPolicy, type EffectivePolicy } from '../../../src/configuration/po
 import {
   clearProjectPermissionCache,
   permissionRejection,
+  readPermissions,
   withPermissionLimits,
 } from '../../../src/configuration/project-permissions';
 import type { ScopeConfig } from '../../../src/profiles/types';
@@ -134,10 +135,12 @@ describe('project permissions', () => {
 
       await expect(
         call('manage_wiki', { action: 'delete', namespace: 'team/app', slug: 'home' }),
-      ).resolves.toBe(
-        `'manage_wiki delete' needs the adminWiki permission in project "team/app", ` +
+      ).resolves.toEqual({
+        action: 'delete',
+        message:
+          `'manage_wiki delete' needs the adminWiki permission in project "team/app", ` +
           'which dev@example does not have there.',
-      );
+      });
     });
 
     it('lets a call through when the account has the right', async () => {
@@ -158,12 +161,17 @@ describe('project permissions', () => {
       ).resolves.toBeNull();
       await expect(
         call('manage_pipeline', { action: 'create', project_id: 'team/app', ref: 'main' }),
-      ).resolves.toContain('createPipeline');
+      ).resolves.toMatchObject({
+        action: 'create',
+        message: expect.stringContaining('createPipeline'),
+      });
     });
 
     it.each([
       ['an unmapped action', 'manage_files', { action: 'single', project_id: 'team/app' }],
+      ['a call without an action', 'manage_ref', { project_id: 'team/app' }],
       ['a numeric project id', 'manage_ref', { action: 'create_branch', project_id: '42' }],
+      ['a project id given as a number', 'manage_ref', { action: 'create_branch', project_id: 42 }],
       ['a project it cannot see', 'manage_ref', { action: 'create_branch', project_id: 'x/y' }],
     ])('refuses nothing for %s', async (_case, tool, args) => {
       rights({ 'team/app': { pushCode: false } });
@@ -192,6 +200,21 @@ describe('project permissions', () => {
       );
 
       expect(mockRequest).toHaveBeenCalledTimes(2);
+    });
+
+    // The cache holds a bounded number of projects: past its capacity the oldest entry is
+    // dropped and read again, while the newest ones stay cached.
+    it('drops the oldest cached project past the capacity', async () => {
+      rights({});
+      const capacity = 1024;
+      for (let i = 0; i <= capacity; i++) await readPermissions(caller, `team/p${i}`);
+      expect(mockRequest).toHaveBeenCalledTimes(capacity + 1);
+
+      await readPermissions(caller, `team/p${capacity}`);
+      expect(mockRequest).toHaveBeenCalledTimes(capacity + 1);
+
+      await readPermissions(caller, 'team/p0');
+      expect(mockRequest).toHaveBeenCalledTimes(capacity + 2);
     });
   });
 });

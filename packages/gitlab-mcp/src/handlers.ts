@@ -1437,12 +1437,8 @@ export async function setupHandlers(server: Server): Promise<void> {
       // answers with a bare 403 or 404.
       const missingRight = await permissionRejection(toolName, toolArguments);
       if (missingRight) {
-        recordEarlyReturnError(
-          toolName,
-          typeof toolArguments.action === 'string' ? toolArguments.action : undefined,
-          missingRight,
-        );
-        return errorToolResult({ error: missingRight });
+        recordEarlyReturnError(toolName, missingRight.action, missingRight.message);
+        return errorToolResult({ error: missingRight.message });
       }
 
       // Dynamic tool dispatch using the new registry manager
@@ -1569,9 +1565,7 @@ export async function setupHandlers(server: Server): Promise<void> {
   // wait for another replica's refresh lease) counts against it like the handler does.
   server.setRequestHandler('tools/call', (request, ctx) => {
     const deadline = startCallDeadline();
-    const signal = ctx?.mcpReq.signal
-      ? AbortSignal.any([ctx.mcpReq.signal, deadline.signal])
-      : deadline.signal;
+    const signal = AbortSignal.any([ctx.mcpReq.signal, deadline.signal]);
     return runWithMcpServer(
       server,
       async () => {
@@ -1610,13 +1604,11 @@ export async function setupHandlers(server: Server): Promise<void> {
         }
       },
       signal,
-      ctx?.mcpReq
-        ? {
-            modern: ctx.mcpReq.envelope !== undefined,
-            inputResponses: ctx.mcpReq.inputResponses,
-            requestState: ctx.mcpReq.requestState<string>(),
-          }
-        : undefined,
+      {
+        modern: ctx.mcpReq.envelope !== undefined,
+        inputResponses: ctx.mcpReq.inputResponses,
+        requestState: ctx.mcpReq.requestState<string>(),
+      },
     );
   });
 }

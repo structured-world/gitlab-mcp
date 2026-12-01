@@ -10,6 +10,7 @@ import { ManageContextSchema } from './schema';
 import { handleManageContext } from './handlers';
 import { ContextOutputSchema } from './output-schema';
 import { ToolSchema } from '@modelcontextprotocol/core';
+import { isInputRequiredResult } from '@modelcontextprotocol/server';
 import { ACCOUNT_PROFILE_OUTPUT_SCHEMA, getAccountProfile } from './profile';
 import {
   CONNECTION_CHECK_TOOL,
@@ -51,6 +52,8 @@ export const contextToolRegistry: ToolRegistry = new Map<string, EnhancedToolDef
       handler: async (args: unknown) => {
         const input = ManageContextSchema.parse(args);
         const data = await handleManageContext(input);
+        // A 2026-07-28 round that asks the client for input before it has a result.
+        if (isInputRequiredResult(data)) return data;
         return {
           // Retain the documented Claude text payload. Context responses are small;
           // large entity/log results keep their existing single text representation.

@@ -4,6 +4,7 @@
  * Each handler corresponds to an action in ManageContextSchema.
  */
 
+import type { InputRequiredResult } from '@modelcontextprotocol/server';
 import { getContextManager } from './context-manager';
 import { ListPresetsInput, ManageContextInput, ShowContextInput, WhoamiInput } from './schema';
 import { PresetInfo, SessionContext, WhoamiResult } from './types';
@@ -52,6 +53,7 @@ export async function handleManageContext(
   | ChatAccount[]
   | AccountChangeResult
   | AccountLinkResult
+  | InputRequiredResult
 > {
   switch (input.action) {
     case 'show':

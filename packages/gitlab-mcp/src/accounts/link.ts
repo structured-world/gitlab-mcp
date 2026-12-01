@@ -664,15 +664,19 @@ async function connectAccount(
 }
 
 /**
- * Tell the chat whose client opened the link (MCP URL elicitation) that it completed. The
- * client's answer to the elicitation only meant consent to open it; this is how it learns
- * the outcome. Best effort: the callback may reach a replica that does not hold the chat.
+ * Tell the chat whose client opened the link (MCP URL elicitation) that it completed, and
+ * the clients that their tool list changed: a second account adds the `account` argument.
+ * The client's answer to the elicitation only meant consent to open it; this is how it
+ * learns the outcome. Best effort: the callback may reach a replica that does not hold the
+ * chat.
  */
 async function announceLinked(link: AccountLinkStep): Promise<void> {
-  if (!link.mcpSessionId || !link.elicitationId) return;
   try {
     const { getSessionManager } = await import('../session-manager');
-    await getSessionManager().notifyElicitationComplete(link.mcpSessionId, link.elicitationId);
+    const sessions = getSessionManager();
+    await sessions.notifyToolsListChanged(link.mcpSessionId ? [link.mcpSessionId] : []);
+    if (link.mcpSessionId && link.elicitationId)
+      await sessions.notifyElicitationComplete(link.mcpSessionId, link.elicitationId);
   } catch (error: unknown) {
     // The page is already sent: a failed announcement must not reach the error page.
     logWarn('Could not announce a completed account link', { err: error as Error });

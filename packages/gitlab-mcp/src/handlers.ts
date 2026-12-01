@@ -32,7 +32,7 @@ import {
   getEffectiveProjectId,
 } from './config';
 import { getSchemaMode } from './utils/schema-utils';
-import { formatToolResult, errorToolResult } from './utils/tool-result';
+import { formatToolOutcome, errorToolResult, type ToolCallOutcome } from './utils/tool-result';
 import {
   checkProjection,
   JMESPATH_ARGUMENT,
@@ -313,7 +313,7 @@ async function tryManageContextFastPath(
   healthMonitor: HealthMonitor,
   sessionId: string | undefined,
   requestScopes: readonly string[] | undefined,
-): Promise<CallToolResult | null> {
+): Promise<ToolCallOutcome | null> {
   if (
     !CONFIGURATION_TOOLS.has(toolName) ||
     healthMonitor.isInstanceReachable(effectiveInstanceUrl)
@@ -347,7 +347,7 @@ async function tryWithoutBootstrap(
   healthMonitor: HealthMonitor,
   sessionId: string | undefined,
   requestScopes: readonly string[] | undefined,
-): Promise<CallToolResult | null> {
+): Promise<ToolCallOutcome | null> {
   const toolName = request.params.name;
   const fastPath = await tryManageContextFastPath(
     toolName,
@@ -370,7 +370,7 @@ async function executeWithoutBootstrap(
   toolArguments: Record<string, unknown> | undefined,
   effectiveInstanceUrl: string,
   requestScopes: readonly string[] | undefined,
-): Promise<CallToolResult | null> {
+): Promise<ToolCallOutcome | null> {
   if (LOG_FORMAT === 'condensed') {
     const action =
       toolArguments && typeof toolArguments.action === 'string' ? toolArguments.action : undefined;
@@ -399,7 +399,7 @@ async function executeWithoutBootstrap(
   if (result === undefined) {
     return null;
   }
-  return formatToolResult(
+  return formatToolOutcome(
     result,
     registryManager.getTool(toolName, effectiveInstanceUrl, requestScopes),
   );
@@ -1308,7 +1308,7 @@ export async function setupHandlers(server: Server): Promise<void> {
     deadline: CallDeadline,
     /** Whether the call runs as the request's own account (not one it named or was routed to). */
     ownAccount: boolean,
-  ): Promise<CallToolResult> => {
+  ): Promise<ToolCallOutcome> => {
     // Capture instance URL early — used for both handlerWork and timeout reporting.
     // Must be resolved before Promise.race so timeout branch doesn't re-derive a
     // potentially different URL after a concurrent instance change.
@@ -1355,7 +1355,7 @@ export async function setupHandlers(server: Server): Promise<void> {
     const timedOut = deadline.isExpired;
 
     // The actual handler logic as a separate async function
-    const handlerWork = async (): Promise<CallToolResult> => {
+    const handlerWork = async (): Promise<ToolCallOutcome> => {
       // In condensed mode, tool/action is captured via request tracker for single-line log
       // In verbose mode, emit per-request INFO logs
       if (LOG_FORMAT === 'verbose') {
@@ -1516,7 +1516,7 @@ export async function setupHandlers(server: Server): Promise<void> {
           healthMonitor.reportSuccess(effectiveInstanceUrl);
         }
 
-        return formatToolResult(await withProjection(result, projection), definition);
+        return formatToolOutcome(await withProjection(result, projection), definition);
       } catch (error) {
         throwDispatchError(error, toolName, effectiveInstanceUrl, healthMonitor, timedOut());
       }
@@ -1610,6 +1610,13 @@ export async function setupHandlers(server: Server): Promise<void> {
         }
       },
       signal,
+      ctx?.mcpReq
+        ? {
+            modern: ctx.mcpReq.envelope !== undefined,
+            inputResponses: ctx.mcpReq.inputResponses,
+            requestState: ctx.mcpReq.requestState<string>(),
+          }
+        : undefined,
     );
   });
 }

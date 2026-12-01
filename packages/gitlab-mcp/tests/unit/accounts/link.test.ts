@@ -65,8 +65,12 @@ jest.mock('../../../src/oauth/code-exchange', () => ({
 jest.mock('../../../src/utils/fetch', () => ({ enhancedFetch: jest.fn() }));
 
 const mockElicitationComplete = jest.fn();
+const mockToolsListChanged = jest.fn();
 jest.mock('../../../src/session-manager', () => ({
-  getSessionManager: () => ({ notifyElicitationComplete: mockElicitationComplete }),
+  getSessionManager: () => ({
+    notifyElicitationComplete: mockElicitationComplete,
+    notifyToolsListChanged: mockToolsListChanged,
+  }),
 }));
 
 import type { Response } from 'express';
@@ -530,6 +534,8 @@ describe('account linking', () => {
 
       expect(mockElicitationComplete).toHaveBeenCalledTimes(1);
       expect(mockElicitationComplete).toHaveBeenCalledWith('chat-1', 'elicit-1');
+      // A second account adds the `account` argument to the tools of that chat.
+      expect(mockToolsListChanged).toHaveBeenCalledWith(['chat-1']);
     });
 
     // Nothing completed: a refused step tells the chat nothing, and a link the client did
@@ -545,6 +551,9 @@ describe('account linking', () => {
 
       expect(await sessionStore.getLinkedSessions('primary')).toHaveLength(1);
       expect(mockElicitationComplete).not.toHaveBeenCalled();
+      // Only the completed link changes the tools: a request without a chat tells the
+      // listen streams alone.
+      expect(mockToolsListChanged.mock.calls).toEqual([[[]]]);
     });
 
     it('replaces the grant of an account linked before and ends the old one', async () => {

@@ -212,12 +212,24 @@ function getRegisteredHandler(
   }
   const handler = call[1] as McpHandler;
   // The SDK always hands a handler its full context; tests name only what they vary
-  // (the session, an abort signal), and the rest takes the SDK's shape.
+  // (the session, an abort signal, a 2026-07-28 envelope and round), and the rest takes the
+  // SDK's shape.
   return (request, extra) => {
-    const { signal, ...rest } = (extra ?? {}) as { signal?: AbortSignal };
+    const { signal, envelope, inputResponses, requestState, ...rest } = (extra ?? {}) as {
+      signal?: AbortSignal;
+      envelope?: Record<string, unknown>;
+      inputResponses?: Record<string, unknown>;
+      requestState?: string;
+    };
     return handler(request, {
       ...rest,
-      mcpReq: { id: 1, signal: signal ?? new AbortController().signal },
+      mcpReq: {
+        id: 1,
+        signal: signal ?? new AbortController().signal,
+        envelope,
+        inputResponses,
+        requestState: () => requestState,
+      },
     });
   };
 }
@@ -4301,6 +4313,38 @@ describe('handlers', () => {
       );
 
       expect(seen).toMatchObject({ sessionKey: 'sess-1', oauth: false });
+    });
+
+    // A tool that asks for input on 2026-07-28 reads the round it runs in: the era comes
+    // from the request's envelope, the answers and its echoed state from the repeated call.
+    it.each([
+      [{}, { modern: false }],
+      [
+        {
+          envelope: { protocolVersion: '2026-07-28' },
+          inputResponses: { open_link: { action: 'accept' } },
+          requestState: '{"url":"x"}',
+        },
+        {
+          modern: true,
+          inputResponses: { open_link: { action: 'accept' } },
+          requestState: '{"url":"x"}',
+        },
+      ],
+    ])('runs the tool inside the round of its request %#', async (extra, round) => {
+      const { currentRequestRound } = jest.requireActual('../../src/mcp-server-context');
+      let seen: unknown;
+      mockRegistryManager.executeTool.mockImplementation(async () => {
+        seen = currentRequestRound();
+        return { ok: true };
+      });
+
+      await callToolHandler(
+        { params: { name: 'manage_context', arguments: { action: 'show' } } },
+        { sessionId: 'sess-1', ...extra },
+      );
+
+      expect(seen).toEqual(expect.objectContaining(round));
     });
 
     // A listing that names no target reads everything the account sees; in a scoped

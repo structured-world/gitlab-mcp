@@ -283,6 +283,49 @@ describe('SessionManager', () => {
     });
   });
 
+  // 2026-07-28 clients carry no session: they hear of changes on their listen streams,
+  // whichever account or instance changed, and re-read their own list.
+  describe('listen streams', () => {
+    it('tells the listen streams of every change the sessions hear of', async () => {
+      const listeners = { toolsChanged: jest.fn() };
+      manager.setListenNotifier(listeners);
+
+      await manager.notifyToolsListChanged([]);
+      await manager.broadcastToolsListChanged('https://gitlab.example.com');
+
+      expect(listeners.toolsChanged).toHaveBeenCalledTimes(2);
+    });
+
+    it('tells nothing once the notifier is removed', async () => {
+      const listeners = { toolsChanged: jest.fn() };
+      manager.setListenNotifier(listeners);
+      manager.setListenNotifier(undefined);
+
+      await manager.broadcastToolsListChanged();
+
+      expect(listeners.toolsChanged).not.toHaveBeenCalled();
+    });
+  });
+
+  // The stdio entry connects its own server; held as the stdio session, it hears changes.
+  describe('adoptSession', () => {
+    it('holds a server another entry connected without connecting it again', async () => {
+      const server = new Server({ name: 'stdio', version: '1' }) as unknown as Server & {
+        connect: jest.Mock;
+        notification: jest.Mock;
+      };
+
+      manager.adoptSession(STDIO_SESSION_ID, server);
+      await manager.broadcastToolsListChanged();
+
+      expect(manager.hasSession(STDIO_SESSION_ID)).toBe(true);
+      expect(server.connect).not.toHaveBeenCalled();
+      expect(server.notification).toHaveBeenCalledWith({
+        method: 'notifications/tools/list_changed',
+      });
+    });
+  });
+
   // A completed URL elicitation is announced only to the session that started it, and only
   // when this process holds that session.
   describe('notifyElicitationComplete', () => {

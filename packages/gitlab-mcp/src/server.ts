@@ -1,5 +1,14 @@
-import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
-import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import {
+  NodeStreamableHTTPServerTransport,
+  toNodeHandler,
+  toWebRequest,
+} from '@modelcontextprotocol/node';
+import {
+  createMcpHandler,
+  isLegacyRequest,
+  type McpHttpHandler,
+} from '@modelcontextprotocol/server';
+import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import express, { Express } from 'express';
 import * as crypto from 'crypto';
 import * as http from 'http';
@@ -35,7 +44,7 @@ import { closeLineGrepWorkers } from './entities/pipelines/line-grep-worker';
 import { closeProjectionWorkers } from './utils/jmespath-projection-worker';
 import { TransportMode } from './types';
 import { logInfo, logError, logDebug, logWarn } from './logger';
-import { getSessionManager, STDIO_SESSION_ID } from './session-manager';
+import { createMcpServer, getSessionManager, STDIO_SESSION_ID } from './session-manager';
 
 // OAuth imports
 import {
@@ -145,9 +154,22 @@ export async function sendToolsListChangedNotification(): Promise<void> {
   }
 }
 
-// Terminal colors for logging (currently unused)
-// const colorGreen = '\x1b[32m';
-// const colorReset = '\x1b[0m';
+/** The serving entries this process opened, closed on shutdown. */
+let modernHandler: McpHttpHandler | undefined;
+let stdioHandle: StdioServerHandle | undefined;
+
+/**
+ * Whether a POST speaks the 2026-07-28 protocol (a per-request envelope), decided by the
+ * SDK's own classification. Everything else (2025 POSTs, session GET and DELETE) is served
+ * by the session transport, which keeps the standalone notification stream 2025 clients
+ * rely on for tools/list_changed.
+ */
+async function isModernRequest(req: express.Request): Promise<boolean> {
+  if (req.method !== 'POST') return false;
+  const options = { maxRequestBodySize: MCP_REQUEST_BODY_LIMIT };
+  const request = await toWebRequest(req, req.body, options);
+  return !(await isLegacyRequest(request, req.body, options));
+}
 
 /**
  * Check if TLS/HTTPS is enabled via SSL certificate configuration
@@ -325,7 +347,6 @@ function startSseHeartbeat(res: express.Response, sessionId: string): () => void
           });
           clearInterval(interval);
           // Mark response so close handler can use "heartbeat_failed" reason
-          res.locals = res.locals ?? {};
           res.locals.heartbeatFailed = true;
           // Destroy the underlying socket to trigger 'close' event and cleanup
           if (!res.destroyed) {
@@ -442,8 +463,16 @@ export async function startServer(): Promise<void> {
 
   switch (transportMode) {
     case 'stdio': {
-      const transport = new StdioServerTransport();
-      await sessionManager.createSession(STDIO_SESSION_ID, transport);
+      // The opening exchange chooses the protocol era; the instance serving the connection
+      // is held as the stdio session so changes reach it on either era.
+      stdioHandle = serveStdio(
+        async () => {
+          const server = await createMcpServer();
+          sessionManager.adoptSession(STDIO_SESSION_ID, server);
+          return server;
+        },
+        { onerror: (error) => logWarn('stdio connection error', { err: error }) },
+      );
       logInfo('GitLab MCP Server running on stdio');
       break;
     }
@@ -597,6 +626,22 @@ export async function startServer(): Promise<void> {
       const parseMcpBody = mcpJsonBodyParser(MCP_REQUEST_BODY_LIMIT);
       app.route(['/', '/mcp']).post(parseMcpBody);
 
+      // 2026-07-28 requests: stateless, a fresh server per request; their clients hear of
+      // tool list changes on the subscriptions/listen streams they open.
+      const reportModernError = (error: Error) =>
+        logWarn('MCP 2026-07-28 request failed', { err: error });
+      modernHandler = createMcpHandler(() => createMcpServer(), {
+        legacy: 'reject',
+        maxRequestBodySize: MCP_REQUEST_BODY_LIMIT,
+        keepAliveMs: SSE_HEARTBEAT_MS,
+        onerror: reportModernError,
+      });
+      sessionManager.setListenNotifier(modernHandler.notify);
+      const serveModern = toNodeHandler(modernHandler, {
+        maxRequestBodySize: MCP_REQUEST_BODY_LIMIT,
+        onerror: reportModernError,
+      });
+
       // StreamableHTTP Transport Endpoint (GET opens the notification stream, POST carries JSON-RPC)
       // Also mounted at "/" for Claude.ai custom connector compatibility
       app.all(['/', '/mcp'], async (req, res) => {
@@ -645,6 +690,17 @@ export async function startServer(): Promise<void> {
         };
 
         try {
+          if (await isModernRequest(req)) {
+            const serve = () => serveModern(req, res, req.body);
+            const authenticated = async (): Promise<void> => {
+              await (tokenContext ? runWithTokenContext(tokenContext, serve) : serve());
+            };
+            if (accessLogRequestId)
+              await runWithRequestContextAsync(accessLogRequestId, authenticated);
+            else await authenticated();
+            return;
+          }
+
           let transport: NodeStreamableHTTPServerTransport;
           let effectiveSessionId: string;
 
@@ -865,6 +921,13 @@ export async function gracefulShutdown(signal: string): Promise<void> {
     logInfo('Health monitor shut down successfully');
   } catch (error) {
     logError('Error shutting down health monitor', { err: error as Error });
+  }
+
+  try {
+    await modernHandler?.close();
+    await stdioHandle?.close();
+  } catch (error) {
+    logError('Error closing the MCP serving entries', { err: error as Error });
   }
 
   try {

@@ -268,8 +268,7 @@ function exceedsSerializedSize(value: unknown, budget: number): boolean {
 /** Characters a string, number, boolean or null takes in JSON, counted up to `limit`. */
 function scalarSize(item: unknown, limit: number): number {
   if (typeof item === 'string') return quotedLength(item, limit);
-  // A non-finite number is written as null.
-  if (typeof item === 'number' && !Number.isFinite(item)) return 4;
+  // Numbers are finite here: the input is JSON and evaluation raises on overflow.
   return String(item).length;
 }
 

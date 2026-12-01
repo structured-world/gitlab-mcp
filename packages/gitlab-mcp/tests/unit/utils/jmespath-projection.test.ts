@@ -174,9 +174,16 @@ describe('errorMessage', () => {
   });
 });
 
-describe('result size of scalars', () => {
-  it('counts a non-finite number as the null it serializes to', () => {
-    expect(evaluateProjection('`1e308` * `10`', {})).toBe(Infinity);
+describe('arithmetic overflow', () => {
+  // A projection cannot yield a non-finite number: overflow is an evaluation error the agent
+  // sees, never an Infinity written into the result as null.
+  it('reports an overflowing expression as a projection error naming the overflow', () => {
+    expect(() => evaluateProjection('`1e308` * `10`', {})).toThrow(ProjectionError);
+    try {
+      evaluateProjection('`1e308` * `10`', {});
+    } catch (error) {
+      expect((error as ProjectionError).detail).toMatch(/arithmetic overflow/);
+    }
   });
 });
 

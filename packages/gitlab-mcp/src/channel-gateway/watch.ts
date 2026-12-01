@@ -32,11 +32,13 @@ export const TERMINAL: Record<CiResourceKind, ReadonlySet<string>> = {
   deployment: new Set(['success', 'failed', 'canceled', 'skipped']),
 };
 
-/** A resource to watch: kind + the project and id needed to re-query it. */
+/** A resource to watch: kind + the project, id and account needed to re-query it. */
 export interface WatchTarget {
   kind: CiResourceKind;
   projectId: string;
   id: number;
+  /** The account the originating call named; absent for the request's own account. */
+  account?: string;
 }
 
 /** One job's state as seen during a poll. */
@@ -163,7 +165,7 @@ export interface WatchOptions {
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Manages active watches, deduplicated by `${projectId}#${kind}#${id}`. Starting
+ * Manages active watches, deduplicated by account, project, kind and id. Starting
  * a watch that already exists is a no-op (the channel-gateway calls this on every
  * intercepted CI-status result; re-queries must not spawn duplicate timers).
  */
@@ -180,9 +182,9 @@ export class WatchManager {
     };
   }
 
-  /** Stable dedup key for a target. */
+  /** Stable dedup key for a target; the same ids on another account are another resource. */
   static key(t: WatchTarget): string {
-    return `${t.projectId}#${t.kind}#${t.id}`;
+    return `${t.account ?? ''}@${t.projectId}#${t.kind}#${t.id}`;
   }
 
   /** Number of currently active watches (for tests/introspection). */

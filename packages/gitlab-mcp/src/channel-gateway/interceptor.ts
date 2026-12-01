@@ -36,6 +36,13 @@ export function extractProjectId(args: unknown): string {
   return '';
 }
 
+/** The account a tool call named in its `account` argument, if any. */
+function extractAccount(args: unknown): string | undefined {
+  if (!args || typeof args !== 'object') return undefined;
+  const account = (args as Record<string, unknown>).account;
+  return typeof account === 'string' && account !== '' ? account : undefined;
+}
+
 export class Interceptor {
   private readonly watches: WatchManager;
   private readonly pollMs: number;
@@ -66,12 +73,15 @@ export class Interceptor {
    * and project the watched id into a single pseudo-job.
    */
   private async pollJobs(target: WatchTarget): Promise<JobState[]> {
+    // The poll reads the resource on the account the originating call worked with.
+    const account = target.account === undefined ? {} : { account: target.account };
     if (target.kind === 'deployment') {
       const result = await this.deps.forward('browse_environments', {
         action: 'list_deployments',
         project_id: target.projectId,
         order_by: 'id',
         sort: 'desc',
+        ...account,
       });
       return parseDeployments(result).filter((d) => d.id === target.id);
     }
@@ -79,6 +89,7 @@ export class Interceptor {
       action: 'jobs',
       project_id: target.projectId,
       pipeline_id: target.id,
+      ...account,
     });
     return parseJobs(result);
   }
@@ -90,7 +101,9 @@ export class Interceptor {
    */
   async handleCall(name: string, args: unknown): Promise<unknown> {
     const result = await this.deps.forward(name, args);
-    const target = detectWatchable(extractProjectId(args), parseToolResult(result));
+    const detected = detectWatchable(extractProjectId(args), parseToolResult(result));
+    const account = extractAccount(args);
+    const target = detected && account !== undefined ? { ...detected, account } : detected;
     if (target && !this.watches.has(target)) {
       // Detached: the watch outlives this call. Poll failures are already drained
       // through onError inside the watch; this .catch is the last-resort net for

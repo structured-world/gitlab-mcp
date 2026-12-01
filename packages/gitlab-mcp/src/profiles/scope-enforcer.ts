@@ -489,8 +489,24 @@ export function extractGroupsFromArgs(args: Record<string, unknown>): string[] {
   return groups;
 }
 
-/** What a numeric id argument may name. */
+/** What a target argument may name. */
 export type NumericTargetKind = 'project' | 'group' | 'either';
+
+/** Every argument naming a project or group, with what it may name, as the scope check reads it. */
+export function argumentTargets(
+  args: Record<string, unknown>,
+): Array<{ field: string; id: string; kind: NumericTargetKind }> {
+  const found: Array<{ field: string; id: string; kind: NumericTargetKind }> = [];
+  const add = (field: string, kind: NumericTargetKind): void => {
+    const id = identifierOf(args[field]);
+    if (id) found.push({ field, id, kind });
+  };
+  for (const field of PROJECT_FIELDS) {
+    add(field, PROJECT_OR_GROUP_FIELDS.has(field) ? 'either' : 'project');
+  }
+  for (const field of GROUP_FIELDS) add(field, 'group');
+  return found;
+}
 
 /**
  * Every argument naming its project or group by numeric id. A scope is saved as paths, so
@@ -499,16 +515,7 @@ export type NumericTargetKind = 'project' | 'group' | 'either';
 export function numericTargets(
   args: Record<string, unknown>,
 ): Array<{ field: string; id: string; kind: NumericTargetKind }> {
-  const found: Array<{ field: string; id: string; kind: NumericTargetKind }> = [];
-  const add = (field: string, kind: NumericTargetKind): void => {
-    const id = identifierOf(args[field]);
-    if (id && /^\d+$/.test(id)) found.push({ field, id, kind });
-  };
-  for (const field of PROJECT_FIELDS) {
-    add(field, PROJECT_OR_GROUP_FIELDS.has(field) ? 'either' : 'project');
-  }
-  for (const field of GROUP_FIELDS) add(field, 'group');
-  return found;
+  return argumentTargets(args).filter(({ id }) => /^\d+$/.test(id));
 }
 
 /**

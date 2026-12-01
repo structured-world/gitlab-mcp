@@ -6,28 +6,35 @@
 
 import { getConfigurationService } from '../configuration';
 import {
-  namespaceTargetsForArgs,
-  type NamespaceTarget,
-} from '../configuration/namespace-capabilities';
-import type { ScopeEnforcer } from '../profiles/scope-enforcer';
+  argumentTargets,
+  type NumericTargetKind,
+  type ScopeEnforcer,
+} from '../profiles/scope-enforcer';
 import { AccountUnavailableError, routableAccounts } from './chat-accounts';
 
 /**
- * Whether the scope contains every target. Checked without the enforcer's violation logs: a
- * target outside another account's scope is the expected answer here, not an attempt. Only
- * numeric targets are of either kind, and routing never reaches here with one.
+ * Whether the scope contains every target, read as the scope check reads it: `namespace`
+ * and its kin name a project or a group. Checked without the enforcer's violation logs: a
+ * target outside another account's scope is the expected answer here, not an attempt.
  */
-function containsAll(enforcer: ScopeEnforcer, targets: readonly NamespaceTarget[]): boolean {
-  return targets.every(({ path, kind }) =>
-    kind === 'group' ? enforcer.isGroupAllowed(path) : enforcer.isAllowed(path),
+function containsAll(
+  enforcer: ScopeEnforcer,
+  targets: ReadonlyArray<{ id: string; kind: NumericTargetKind }>,
+): boolean {
+  return targets.every(({ id, kind }) =>
+    kind === 'project'
+      ? enforcer.isAllowed(id)
+      : kind === 'group'
+        ? enforcer.isGroupAllowed(id)
+        : enforcer.isGroupAllowed(id) || enforcer.isAllowed(id),
   );
 }
 
 /** Id of the other account the call belongs to, or undefined for the request's own one. */
 export async function routedAccount(args: Record<string, unknown>): Promise<string | undefined> {
-  const targets = namespaceTargetsForArgs(args);
+  const targets = argumentTargets(args);
   // Nothing to route by; a numeric id is a path only after a GitLab lookup on some account.
-  if (targets.length === 0 || targets.some(({ path }) => /^\d+$/.test(path))) return undefined;
+  if (targets.length === 0 || targets.some(({ id }) => /^\d+$/.test(id))) return undefined;
   let accounts;
   try {
     accounts = await routableAccounts();

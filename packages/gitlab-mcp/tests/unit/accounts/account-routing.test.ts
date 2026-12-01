@@ -123,6 +123,16 @@ describe('routedAccount', () => {
     ).resolves.toBeUndefined();
   });
 
+  // `namespace` names a project or a group, as the scope check reads it: a group scope
+  // without subgroups contains the group itself.
+  it('routes a namespace that is the group of an account scope', async () => {
+    mockSettings.set('work', {
+      scope: { type: 'group', path: 'company', includeSubgroups: false },
+    });
+
+    await expect(routedAccount({ action: 'list', namespace: 'company' })).resolves.toBe('work');
+  });
+
   it('routes a group target too', async () => {
     scoped('hobby', 'me');
 

@@ -204,14 +204,11 @@ const SCRIPT = String.raw`
     var context = state.context;
     var settings = state.settings;
     if (!context || !settings) return;
-    text(el('chat-scope'), describeScope(context.scope));
-    var values = settings.values || {};
-    text(el('default-scope'), values.scope
-      ? values.scope + (values.scopeIncludeSubgroups ? '' : ' (not its subgroups)')
-      : 'Everywhere you have access');
+    // The effective scope: the account's own, else the one its preset defines.
+    text(el('account-scope'), describeScope(context.scope));
     text(el('access-preset'), context.presetName || 'None');
     text(el('access-readonly'), context.readOnly ? 'On: tools that change GitLab are off' : 'Off');
-    // What this chat has off: the account's choices and its preset's.
+    // What the account has off: its own choices and its preset's.
     var off = (context.disabledToolGroups || []).map(function (group) {
       return (settings.schema.properties['tools_' + group] || {}).title || group;
     });
@@ -288,8 +285,7 @@ const SCRIPT = String.raw`
     text(el('preview'), target
       ? 'Selected: ' + describeScope({ type: target.type, path: target.path, includeSubgroups: subgroups.checked })
       : 'Choose a project or group to work in.');
-    el('use-chat').disabled = !target || state.busy;
-    el('save-default').disabled = !target || state.busy;
+    el('save-scope').disabled = !target || state.busy;
     el('cancel').disabled = !target || state.busy;
   }
 
@@ -301,7 +297,7 @@ const SCRIPT = String.raw`
 
   function setBusy(busy) {
     state.busy = busy;
-    ['use-chat', 'save-default', 'work-everywhere', 'check-again'].forEach(function (id) {
+    ['save-scope', 'work-everywhere', 'check-again'].forEach(function (id) {
       el(id).disabled = busy;
     });
     renderSelection();
@@ -355,43 +351,35 @@ const SCRIPT = String.raw`
     }, 300);
   }
 
-  function save(where) {
+  function save() {
     var target = state.selected;
     if (!target) return;
     var includeSubgroups = target.type === 'group' && el('subgroups').checked;
     setBusy(true);
     announce('Saving…');
-    var action = where === 'chat'
-      ? callTool('manage_context', { action: 'set_scope', namespace: target.path, includeSubgroups: includeSubgroups })
-      : callTool('update_settings', { set: { scope: target.path, scopeIncludeSubgroups: includeSubgroups } });
-    action.then(reload).then(function () {
-      // Success is reported from what the server now holds, not from the request.
-      var applied = where === 'chat'
-        ? state.context.scope && state.context.scope.path === target.path
-        : state.settings.values.scope === target.path;
-      if (applied) {
-        announce(where === 'chat'
-          ? 'This chat now works in ' + describeScope(state.context.scope) + '.'
-          : 'Your chats now work in ' + target.path + ', except chats that chose otherwise.', 'ok');
-        state.selected = null;
-        renderResults();
-      } else {
-        announce('The server did not keep this change. Check the settings and try again.', 'error');
-      }
-    }).catch(function (error) {
-      announce(explain(error), 'error');
-    }).then(function () { setBusy(false); });
+    callTool('update_settings', { set: { scope: target.path, scopeIncludeSubgroups: includeSubgroups } })
+      .then(reload).then(function () {
+        // Success is reported from what the server now holds, not from the request.
+        if (state.settings.values.scope === target.path) {
+          announce('Your chats now work in ' + describeScope(state.context.scope) + '.', 'ok');
+          state.selected = null;
+          renderResults();
+        } else {
+          announce('The server did not keep this change. Check the settings and try again.', 'error');
+        }
+      }).catch(function (error) {
+        announce(explain(error), 'error');
+      }).then(function () { setBusy(false); });
   }
 
   function workEverywhere() {
     setBusy(true);
     announce('Saving…');
-    // Only this chat's scope changes; its preset, read-only mode and the account's default
-    // stay as they are.
-    callTool('manage_context', { action: 'clear_scope' })
+    // Only the account's scope is cleared; its preset and read-only mode stay as they are.
+    callTool('update_settings', { set: { scope: '' } })
       .then(reload)
       .then(function () {
-        announce(state.context.scope ? 'A preset still limits where this chat works.' : 'This chat works everywhere you have access.',
+        announce(state.context.scope ? 'A preset still limits where your chats work.' : 'Your chats work everywhere you have access.',
           state.context.scope ? 'warning' : 'ok');
       })
       .catch(function (error) { announce(explain(error), 'error'); })
@@ -401,8 +389,7 @@ const SCRIPT = String.raw`
   function start() {
     el('search').addEventListener('input', function (event) { search(event.target.value); });
     el('subgroups').addEventListener('change', renderSelection);
-    el('use-chat').addEventListener('click', function () { save('chat'); });
-    el('save-default').addEventListener('click', function () { save('default'); });
+    el('save-scope').addEventListener('click', save);
     el('cancel').addEventListener('click', function () { state.selected = null; renderResults(); renderSelection(); announce(''); });
     el('work-everywhere').addEventListener('click', workEverywhere);
     el('check-again').addEventListener('click', checkHealth);
@@ -445,15 +432,14 @@ const SCRIPT = String.raw`
 const BODY = `
 <header>
   <h1>GitLab connection</h1>
-  <p class="muted">Choose where this chat works and check what the connection can do.</p>
+  <p class="muted">Choose where your chats work and check what the connection can do.</p>
 </header>
 <p id="loading" class="muted" role="status">Loading…</p>
 <div id="main" hidden>
   <section aria-labelledby="where-title">
     <h2 id="where-title">Where to work</h2>
     <dl>
-      <dt>This chat</dt><dd id="chat-scope"></dd>
-      <dt>All chats</dt><dd id="default-scope"></dd>
+      <dt>Your chats</dt><dd id="account-scope"></dd>
     </dl>
     <div style="margin-top:12px">
       <label for="search">Find a project or group</label>
@@ -467,14 +453,13 @@ const BODY = `
       <label for="subgroups" style="display:inline;font-weight:normal">Include projects in subgroups</label>
     </div>
     <div class="row" style="margin-top:8px">
-      <button id="use-chat" class="primary" type="button">Use in this chat</button>
-      <button id="save-default" type="button">Save for all chats</button>
+      <button id="save-scope" class="primary" type="button">Work here</button>
       <button id="cancel" type="button">Cancel</button>
-      <button id="work-everywhere" type="button">Work everywhere in this chat</button>
+      <button id="work-everywhere" type="button">Work everywhere</button>
     </div>
   </section>
   <section aria-labelledby="access-title">
-    <h2 id="access-title">What this chat can do</h2>
+    <h2 id="access-title">What your chats can do</h2>
     <dl>
       <dt>Preset</dt><dd id="access-preset"></dd>
       <dt>Read-only</dt><dd id="access-readonly"></dd>

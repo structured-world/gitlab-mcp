@@ -1,11 +1,9 @@
 /**
- * Context types for runtime context management
- *
- * The manage_context tool allows AI agents to view and modify
- * the current session context at runtime.
+ * Context types of manage_context: the caller's effective configuration, its accounts and
+ * its token.
  */
 
-import { Preset, ScopeConfig } from '../../profiles/types';
+import { ScopeConfig } from '../../profiles/types';
 
 /**
  * Runtime scope information with detection metadata
@@ -19,16 +17,11 @@ export interface RuntimeScope {
   additionalPaths?: string[];
   /** Whether subgroups are included (for group scope) */
   includeSubgroups: boolean;
-  /** Whether this scope was auto-detected */
+  /** Whether the account settings chose this scope (false: the preset defines it) */
   detected: boolean;
 }
 
-/**
- * Current session context information
- *
- * This represents the runtime state of the MCP server session,
- * including authentication, preset, and scope information.
- */
+/** The caller's effective context: operator configuration narrowed by the account. */
 export interface SessionContext {
   /** GitLab hostname */
   host: string;
@@ -38,52 +31,12 @@ export interface SessionContext {
   presetName?: string;
   /** Read-only mode status */
   readOnly: boolean;
-  /** Tool groups off for this session, by the account or its preset */
+  /** Tool groups off, by the account or its preset */
   disabledToolGroups?: string[];
   /** Current scope restriction */
   scope?: RuntimeScope;
   /** OAuth mode indicator */
   oauthMode: boolean;
-  /** Initial context snapshot (for reset) */
-  initialContext?: Omit<SessionContext, 'initialContext'>;
-}
-
-/**
- * Result of a set_scope operation
- */
-export interface SetScopeResult {
-  /** Whether the operation succeeded */
-  success: boolean;
-  /** The detected/set scope */
-  scope: RuntimeScope;
-  /** Human-readable message */
-  message: string;
-}
-
-/**
- * Result of a preset switch
- */
-export interface SwitchResult {
-  /** Whether the operation succeeded */
-  success: boolean;
-  /** Previous value */
-  previous?: string;
-  /** New value */
-  current: string;
-  /** Human-readable message */
-  message: string;
-}
-
-/**
- * Result of a reset operation
- */
-export interface ResetResult {
-  /** Whether the operation succeeded */
-  success: boolean;
-  /** Human-readable message */
-  message: string;
-  /** The restored context */
-  context: SessionContext;
 }
 
 /**
@@ -96,20 +49,6 @@ export interface PresetInfo {
   isBuiltIn: boolean;
   scope?: ScopeConfig;
   features?: Record<string, boolean>;
-}
-
-/**
- * Context manager state for internal use
- */
-export interface ContextState {
-  /** Current preset (merged with scope) */
-  currentPreset?: Preset;
-  /** Current preset name */
-  currentPresetName?: string;
-  /** Current scope enforcer config */
-  currentScope?: ScopeConfig;
-  /** Initial state snapshot */
-  initialState?: ContextState;
 }
 
 // ============================================================================

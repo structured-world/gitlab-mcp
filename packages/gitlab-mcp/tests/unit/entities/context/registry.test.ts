@@ -22,9 +22,11 @@ describe('contextToolRegistry', () => {
     const tool = contextToolRegistry.get('manage_context');
     expect(tool).toBeDefined();
     expect(tool?.name).toBe('manage_context');
-    expect(tool?.description).toContain('session configuration');
     expect(tool?.description).toContain('show');
-    expect(tool?.description).toContain('switch_preset');
+    expect(tool?.description).toContain('list_accounts');
+    // The per-chat actions are gone: the description points at the account settings instead.
+    expect(tool?.description).toContain('update_settings');
+    expect(tool?.description).not.toMatch(/switch_preset|set_scope|clear_scope|switch_account/);
     expect(tool?.inputSchema).toBeDefined();
     expect(tool?.handler).toBeDefined();
     expect(typeof tool?.handler).toBe('function');

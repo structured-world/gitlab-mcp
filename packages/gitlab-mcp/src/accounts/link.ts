@@ -658,7 +658,7 @@ async function connectAccount(
     res,
     200,
     'Account linked',
-    `${label} is linked to your GitLab MCP connection. Return to the chat and switch to it with manage_context switch_account.`,
+    `${label} is linked to your GitLab MCP connection. Return to the chat: its tools now take an account argument to work with it.`,
   );
   await announceLinked(link);
 }

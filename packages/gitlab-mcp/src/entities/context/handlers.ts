@@ -5,30 +5,14 @@
  */
 
 import { getContextManager } from './context-manager';
-import {
-  ListPresetsInput,
-  ManageContextInput,
-  ResetContextInput,
-  SetScopeInput,
-  ShowContextInput,
-  SwitchPresetInput,
-  WhoamiInput,
-} from './schema';
-import {
-  PresetInfo,
-  ResetResult,
-  SessionContext,
-  SetScopeResult,
-  SwitchResult,
-  WhoamiResult,
-} from './types';
+import { ListPresetsInput, ManageContextInput, ShowContextInput, WhoamiInput } from './schema';
+import { PresetInfo, SessionContext, WhoamiResult } from './types';
 import { executeWhoami } from './whoami';
 import {
   AccountChangeResult,
   AccountLinkResult,
   handleLinkAccount,
   handleListAccounts,
-  handleSwitchAccount,
   handleUnlinkAccount,
 } from './accounts';
 import type { ChatAccount } from '../../accounts/chat-accounts';
@@ -50,30 +34,6 @@ export async function handleListPresets(_input: ListPresetsInput): Promise<Prese
 }
 
 /**
- * Handle switch_preset action - change active preset
- */
-export async function handleSwitchPreset(input: SwitchPresetInput): Promise<SwitchResult> {
-  const manager = getContextManager();
-  return manager.switchPreset(input.preset);
-}
-
-/**
- * Handle set_scope action - set namespace scope with auto-detection
- */
-export async function handleSetScope(input: SetScopeInput): Promise<SetScopeResult> {
-  const manager = getContextManager();
-  return manager.setScope(input.namespace, input.includeSubgroups);
-}
-
-/**
- * Handle reset action - restore initial context
- */
-export async function handleResetContext(_input: ResetContextInput): Promise<ResetResult> {
-  const manager = getContextManager();
-  return manager.reset();
-}
-
-/**
  * Handle whoami action - return authentication status and capabilities
  */
 export async function handleWhoami(_input: WhoamiInput): Promise<WhoamiResult> {
@@ -88,9 +48,6 @@ export async function handleManageContext(
 ): Promise<
   | SessionContext
   | PresetInfo[]
-  | SwitchResult
-  | SetScopeResult
-  | ResetResult
   | WhoamiResult
   | ChatAccount[]
   | AccountChangeResult
@@ -101,20 +58,10 @@ export async function handleManageContext(
       return handleShowContext(input);
     case 'list_presets':
       return handleListPresets(input);
-    case 'switch_preset':
-      return handleSwitchPreset(input);
-    case 'set_scope':
-      return handleSetScope(input);
-    case 'clear_scope':
-      return getContextManager().clearScope();
-    case 'reset':
-      return handleResetContext(input);
     case 'whoami':
       return handleWhoami(input);
     case 'list_accounts':
       return handleListAccounts();
-    case 'switch_account':
-      return handleSwitchAccount(input);
     case 'link_account':
       return handleLinkAccount(input);
     case 'unlink_account':

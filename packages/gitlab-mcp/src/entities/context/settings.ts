@@ -1,9 +1,9 @@
 /**
  * Native settings of the connection (OpenAI structured settings, `openai/settings`).
  *
- * The page shows the account's settings, which apply at once to every chat of the account
- * except where a chat chose otherwise: the working preset, read-only mode, the default
- * project or group, and which tool groups are on. Every value goes
+ * The page shows the account's settings, which apply at once to every chat of the account:
+ * the working preset, read-only mode, the working project or group, and which tool groups
+ * are on. Every value goes
  * through the configuration service, so the page, manage_context and tool execution agree.
  * Nothing here can loosen what the server's operator configured.
  */

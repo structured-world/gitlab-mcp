@@ -29,94 +29,30 @@ describe('ManageContextSchema', () => {
     });
   });
 
-  // A chat cannot change the account or instance its connection signed in with, so the
-  // profile actions, which only recorded a profile's name, are not offered.
-  it.each([{ action: 'list_profiles' }, { action: 'switch_profile', profile: 'production' }])(
-    'rejects the removed action %j',
-    (input) => {
-      expect(ManageContextSchema.safeParse(input).success).toBe(false);
-    },
-  );
-
-  describe('action: switch_preset', () => {
-    it('should parse valid switch_preset action with preset name', () => {
-      const input = { action: 'switch_preset', preset: 'readonly' };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(true);
-      if (result.success && result.data.action === 'switch_preset') {
-        expect(result.data.action).toBe('switch_preset');
-        expect(result.data.preset).toBe('readonly');
-      }
-    });
-
-    it('should reject switch_preset without preset name', () => {
-      const input = { action: 'switch_preset' };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(false);
-    });
-
-    it('should reject switch_preset with empty preset name', () => {
-      const input = { action: 'switch_preset', preset: '' };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(false);
-    });
+  // A request carries no chat identity, so nothing can be changed for one chat: preset,
+  // scope and account are account settings or call arguments, and the actions that changed
+  // them per chat are not offered. The profile actions only recorded a profile's name.
+  it.each([
+    { action: 'list_profiles' },
+    { action: 'switch_profile', profile: 'production' },
+    { action: 'switch_preset', preset: 'readonly' },
+    { action: 'set_scope', namespace: 'my-group' },
+    { action: 'clear_scope' },
+    { action: 'reset' },
+    { action: 'switch_account', account: 'gitlab:abc' },
+  ])('rejects the removed action %j', (input) => {
+    expect(ManageContextSchema.safeParse(input).success).toBe(false);
   });
 
-  describe('action: set_scope', () => {
-    it('should parse valid set_scope action with namespace', () => {
-      const input = { action: 'set_scope', namespace: 'my-group' };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(true);
-      if (result.success && result.data.action === 'set_scope') {
-        expect(result.data.action).toBe('set_scope');
-        expect(result.data.namespace).toBe('my-group');
-        // includeSubgroups defaults to true
-        expect(result.data.includeSubgroups).toBe(true);
-      }
-    });
-
-    it('should parse set_scope with includeSubgroups=false', () => {
-      const input = { action: 'set_scope', namespace: 'my-group', includeSubgroups: false };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(true);
-      if (result.success && result.data.action === 'set_scope') {
-        expect(result.data.action).toBe('set_scope');
-        expect(result.data.namespace).toBe('my-group');
-        expect(result.data.includeSubgroups).toBe(false);
-      }
-    });
-
-    it('should parse set_scope with project path', () => {
-      const input = { action: 'set_scope', namespace: 'group/project' };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(true);
-      if (result.success && result.data.action === 'set_scope') {
-        expect(result.data.action).toBe('set_scope');
-        expect(result.data.namespace).toBe('group/project');
-      }
-    });
-
-    it('should reject set_scope without namespace', () => {
-      const input = { action: 'set_scope' };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(false);
-    });
-
-    it('should reject set_scope with empty namespace', () => {
-      const input = { action: 'set_scope', namespace: '' };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(false);
-    });
-  });
-
-  describe('action: reset', () => {
-    it('should parse valid reset action', () => {
-      const input = { action: 'reset' };
-      const result = ManageContextSchema.safeParse(input);
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data.action).toBe('reset');
-      }
+  describe('action: unlink_account', () => {
+    it('requires the account to unlink', () => {
+      expect(ManageContextSchema.safeParse({ action: 'unlink_account' }).success).toBe(false);
+      expect(ManageContextSchema.safeParse({ action: 'unlink_account', account: '' }).success).toBe(
+        false,
+      );
+      expect(
+        ManageContextSchema.safeParse({ action: 'unlink_account', account: 'gitlab:abc' }).success,
+      ).toBe(true);
     });
   });
 

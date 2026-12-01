@@ -1,21 +1,16 @@
 /**
- * manage_context actions for the GitLab accounts of a connection: list them, switch the
- * chat to one, link another through the browser, unlink one.
+ * manage_context actions for the GitLab accounts of a connection: list them, link another
+ * through the browser, unlink one.
  */
 
-import {
-  ChatAccount,
-  listChatAccounts,
-  switchChatAccount,
-  unlinkChatAccount,
-} from '../../accounts/chat-accounts';
+import { ChatAccount, listChatAccounts, unlinkChatAccount } from '../../accounts/chat-accounts';
 import { startAccountLink } from '../../accounts/link';
 import { currentCaller } from '../../configuration/caller';
 import { HANDLER_TIMEOUT_MS } from '../../config';
 import { currentMcpServer } from '../../mcp-server-context';
 import { generateRandomString } from '../../oauth/token-utils';
 import { logDebug } from '../../logger';
-import type { LinkAccountInput, SwitchAccountInput, UnlinkAccountInput } from './schema';
+import type { LinkAccountInput, UnlinkAccountInput } from './schema';
 
 export interface AccountChangeResult {
   success: boolean;
@@ -33,39 +28,13 @@ export interface AccountLinkResult {
   message: string;
 }
 
+/** MCP session of the call, where a completed sign-in may be announced; none on stdio. */
 function chatSessionId(): string | undefined {
   return currentCaller()?.sessionKey;
 }
 
 export async function handleListAccounts(): Promise<ChatAccount[]> {
-  return listChatAccounts(chatSessionId());
-}
-
-export async function handleSwitchAccount(input: SwitchAccountInput): Promise<AccountChangeResult> {
-  const sessionId = chatSessionId();
-  const account = await switchChatAccount(sessionId, input.account);
-  // The chat's tools follow the account's instance, version and permissions. A session moved
-  // to another instance is told by the session manager; otherwise (same instance, other
-  // permissions, or the sessionless stdio chat) it is told here. An instance not initialized
-  // yet lists unfiltered tools now; the first call that initializes it announces the list
-  // again (the tool-call bootstrap), so the client then lists the filtered tools.
-  const { getSessionManager } = await import('../../session-manager');
-  const sessions = getSessionManager();
-  const previousUrl = sessionId ? sessions.getSessionInstanceUrl(sessionId) : undefined;
-  if (previousUrl !== undefined && previousUrl !== account.instanceUrl) {
-    sessions.setSessionInstanceUrl(sessionId as string, account.instanceUrl);
-  } else {
-    await currentMcpServer()
-      ?.sendToolListChanged()
-      .catch((error: unknown) =>
-        logDebug('Could not announce the tool list change', { err: error }),
-      );
-  }
-  return {
-    success: true,
-    account,
-    message: `This chat now works with ${account.label}; other chats keep their account.`,
-  };
+  return listChatAccounts();
 }
 
 /**
@@ -121,7 +90,7 @@ export async function handleLinkAccount(input: LinkAccountInput): Promise<Accoun
 }
 
 export async function handleUnlinkAccount(input: UnlinkAccountInput): Promise<AccountChangeResult> {
-  const account = await unlinkChatAccount(chatSessionId(), input.account);
+  const account = await unlinkChatAccount(input.account);
   return {
     success: true,
     account,

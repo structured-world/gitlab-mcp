@@ -51,26 +51,28 @@ const HEALTH = {
   recommendations: [],
 };
 
+/** Fake server tools: update_settings keeps the account's values, which show reports. */
 function defaultTools(): Record<string, ToolHandler> {
-  let scope: unknown;
-  return {
-    get_settings: () => SETTINGS,
-    manage_context: (args) => {
-      if (args.action === 'set_scope') {
-        scope = {
-          type: 'group',
-          path: args.namespace,
-          includeSubgroups: args.includeSubgroups,
+  let values: Record<string, unknown> = { ...SETTINGS.values };
+  const scope = () =>
+    values.scope
+      ? {
+          type: String(values.scope).includes('/') ? 'project' : 'group',
+          path: values.scope,
+          includeSubgroups: values.scopeIncludeSubgroups === true,
           detected: true,
-        };
-        return { action: 'set_scope', data: { success: true } };
-      }
-      if (args.action === 'clear_scope') {
-        scope = undefined;
-        return { action: 'clear_scope', data: { success: true } };
-      }
-      return { action: 'show', data: { readOnly: false, presetName: undefined, scope } };
+        }
+      : undefined;
+  return {
+    get_settings: () => ({ ...SETTINGS, values }),
+    update_settings: (args) => {
+      values = { ...values, ...(args.set as Record<string, unknown>) };
+      return { values };
     },
+    manage_context: () => ({
+      action: 'show',
+      data: { readOnly: false, presetName: undefined, scope: scope() },
+    }),
     check_connection: () => HEALTH,
     find_scope_targets: () => ({
       targets: [
@@ -78,7 +80,6 @@ function defaultTools(): Record<string, ToolHandler> {
         { type: 'project', path: 'team/app', name: 'Team / App' },
       ],
     }),
-    update_settings: (args) => ({ values: { ...SETTINGS.values, ...(args.set as object) } }),
   };
 }
 
@@ -206,14 +207,14 @@ describe('settings panel', () => {
     expect(initializedAt).toBeGreaterThan(0);
     expect(firstCallAt).toBeGreaterThan(initializedAt);
     expect(panel.byId('main').hidden).toBe(false);
-    expect(panel.byId('chat-scope').textContent).toBe('Everywhere you have access');
+    expect(panel.byId('account-scope').textContent).toBe('Everywhere you have access');
     expect(panel.byId('health-status').textContent).toBe('Connected');
     expect(panel.byId('health-tools').textContent).toBe('42');
   });
 
-  // A preset can turn groups off that the account left on: the preview shows what this
-  // chat actually has, not only the account's own choices.
-  it('shows the tool groups that are off in this chat, also by its preset', async () => {
+  // A preset can turn groups off that the account left on: the preview shows what the
+  // chats actually have, not only the account's own choices.
+  it('shows the tool groups that are off, also by the preset', async () => {
     const panel = startPanel({
       tools: {
         manage_context: () => ({
@@ -227,7 +228,7 @@ describe('settings panel', () => {
     expect(panel.byId('access-groups').textContent).toBe('Wiki, runners');
   });
 
-  it('says all groups are on when this chat has none off', async () => {
+  it('says all groups are on when none is off', async () => {
     const panel = startPanel();
     await panel.idle();
 
@@ -374,27 +375,32 @@ describe('settings panel', () => {
 
     expect(panel.byId('result-0').getAttribute('aria-selected')).toBe('true');
     expect(panel.byId('subgroups-row').hidden).toBe(false);
-    expect((panel.byId('use-chat') as HTMLButtonElement).disabled).toBe(false);
+    expect((panel.byId('save-scope') as HTMLButtonElement).disabled).toBe(false);
     expect(panel.byId('preview').textContent).toBe('Selected: Group team and its subgroups');
   });
 
-  it('applies a scope to this chat and confirms it from the server state', async () => {
+  // A request carries no chat identity: the place to work is the account's setting, saved
+  // with update_settings and confirmed from what the server then reports.
+  it("saves the account's scope and confirms it from the server state", async () => {
     const panel = startPanel();
     await panel.idle();
     await typeSearch(panel, 'te');
     panel.byId('result-0').click();
 
-    panel.byId('use-chat').click();
+    panel.byId('save-scope').click();
     await panel.idle();
 
     expect(panel.toolCalls).toContainEqual({
-      name: 'manage_context',
-      arguments: { action: 'set_scope', namespace: 'team', includeSubgroups: true },
+      name: 'update_settings',
+      arguments: { set: { scope: 'team', scopeIncludeSubgroups: true } },
     });
+    expect(
+      panel.toolCalls.some((c) => c.name === 'manage_context' && c.arguments.action !== 'show'),
+    ).toBe(false);
     expect(panel.byId('notice').textContent).toBe(
-      'This chat now works in Group team and its subgroups.',
+      'Your chats now work in Group team and its subgroups.',
     );
-    expect(panel.byId('chat-scope').textContent).toBe('Group team and its subgroups');
+    expect(panel.byId('account-scope').textContent).toBe('Group team and its subgroups');
   });
 
   // A search that ends, or is cleared, while a save is in flight must not re-enable the
@@ -405,12 +411,13 @@ describe('settings panel', () => {
     let finishSearch: () => void = () => {};
     const panel = startPanel({
       tools: {
-        manage_context: (args) =>
-          args.action === 'set_scope'
-            ? new Promise((resolve) => {
-                finishSave = () => resolve(tools.manage_context(args));
-              })
-            : tools.manage_context(args),
+        // One set of fakes: the delayed save lands in the state the panel reads back.
+        get_settings: tools.get_settings,
+        manage_context: tools.manage_context,
+        update_settings: (args) =>
+          new Promise((resolve) => {
+            finishSave = () => resolve(tools.update_settings(args));
+          }),
         find_scope_targets: (args) =>
           args.query === 'tea'
             ? new Promise((resolve) => {
@@ -429,40 +436,34 @@ describe('settings panel', () => {
       panel.toolCalls.some((c) => c.name === 'find_scope_targets' && c.arguments.query === 'tea'),
     );
 
-    panel.byId('use-chat').click();
-    await waitFor(() => panel.toolCalls.some((c) => c.arguments.action === 'set_scope'));
+    panel.byId('save-scope').click();
+    await waitFor(() => panel.toolCalls.some((c) => c.name === 'update_settings'));
     finishSearch();
     await waitFor(() => (panel.byId('results').textContent ?? '').includes('No project'));
-    expect((panel.byId('use-chat') as HTMLButtonElement).disabled).toBe(true);
-    expect((panel.byId('save-default') as HTMLButtonElement).disabled).toBe(true);
+    expect((panel.byId('save-scope') as HTMLButtonElement).disabled).toBe(true);
+    expect((panel.byId('work-everywhere') as HTMLButtonElement).disabled).toBe(true);
 
     input.value = 't';
     input.dispatchEvent(new panel.dom.window.Event('input'));
-    expect((panel.byId('use-chat') as HTMLButtonElement).disabled).toBe(true);
+    expect((panel.byId('save-scope') as HTMLButtonElement).disabled).toBe(true);
 
     finishSave();
     await panel.idle();
     expect(panel.byId('notice').textContent).toBe(
-      'This chat now works in Group team and its subgroups.',
+      'Your chats now work in Group team and its subgroups.',
     );
   });
 
   // The request "succeeded" but the server holds something else: no false success.
   it('reports a change the server did not keep', async () => {
-    const tools = defaultTools();
     const panel = startPanel({
-      tools: {
-        manage_context: (args) =>
-          args.action === 'set_scope'
-            ? { action: 'set_scope', data: { success: true } }
-            : tools.manage_context({ action: 'show' }),
-      },
+      tools: { update_settings: () => ({ values: SETTINGS.values }) },
     });
     await panel.idle();
     await typeSearch(panel, 'te');
     panel.byId('result-0').click();
 
-    panel.byId('use-chat').click();
+    panel.byId('save-scope').click();
     await panel.idle();
 
     expect(panel.byId('notice').textContent).toBe(
@@ -470,36 +471,24 @@ describe('settings panel', () => {
     );
   });
 
-  // The account's default applies at once to every chat that did not choose its own place,
-  // and the notice says so rather than promising it only for new chats.
-  it("saves the account's default for all chats as a settings patch", async () => {
-    let saved: Record<string, unknown> | undefined;
-    const panel = startPanel({
-      tools: {
-        update_settings: (args) => {
-          saved = args.set as Record<string, unknown>;
-          return { values: { ...SETTINGS.values, ...saved } };
-        },
-        get_settings: () =>
-          saved ? { ...SETTINGS, values: { ...SETTINGS.values, ...saved } } : SETTINGS,
-      },
-    });
+  it('saves a project scope without its subgroups choice', async () => {
+    const panel = startPanel();
     await panel.idle();
     await typeSearch(panel, 'te');
     panel.byId('result-1').click();
 
-    panel.byId('save-default').click();
+    panel.byId('save-scope').click();
     await panel.idle();
 
-    expect(saved).toEqual({ scope: 'team/app', scopeIncludeSubgroups: false });
-    expect(panel.byId('notice').textContent).toBe(
-      'Your chats now work in team/app, except chats that chose otherwise.',
-    );
+    expect(panel.toolCalls).toContainEqual({
+      name: 'update_settings',
+      arguments: { set: { scope: 'team/app', scopeIncludeSubgroups: false } },
+    });
+    expect(panel.byId('notice').textContent).toBe('Your chats now work in Project team/app.');
   });
 
-  // Working everywhere changes this chat's scope only: no reset of its preset or read-only
-  // mode, and no change of the account's default.
-  it('clears only the scope of this chat when working everywhere', async () => {
+  // Working everywhere clears the account's scope only: its preset and read-only mode stay.
+  it("clears only the account's scope when working everywhere", async () => {
     const panel = startPanel();
     await panel.idle();
 
@@ -511,8 +500,28 @@ describe('settings panel', () => {
         c.name === 'update_settings' ||
         (c.name === 'manage_context' && c.arguments.action !== 'show'),
     );
-    expect(writes).toEqual([{ name: 'manage_context', arguments: { action: 'clear_scope' } }]);
-    expect(panel.byId('notice').textContent).toBe('This chat works everywhere you have access.');
+    expect(writes).toEqual([{ name: 'update_settings', arguments: { set: { scope: '' } } }]);
+    expect(panel.byId('notice').textContent).toBe('Your chats work everywhere you have access.');
+  });
+
+  // A preset's own scope is not the account's to clear: the panel says it still applies.
+  it('warns when a preset still limits where the chats work', async () => {
+    const tools = defaultTools();
+    const panel = startPanel({
+      tools: {
+        manage_context: () => ({
+          action: 'show',
+          data: { readOnly: false, scope: { type: 'group', path: 'preset-team', detected: false } },
+        }),
+        update_settings: tools.update_settings,
+      },
+    });
+    await panel.idle();
+
+    panel.byId('work-everywhere').click();
+    await panel.idle();
+
+    expect(panel.byId('notice').textContent).toBe('A preset still limits where your chats work.');
   });
 
   it('cancels a selection without saving', async () => {

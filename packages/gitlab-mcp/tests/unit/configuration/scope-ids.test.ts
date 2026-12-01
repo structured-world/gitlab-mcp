@@ -94,11 +94,9 @@ describe('withTargetPaths', () => {
   });
 
   it('checks a numeric id as the path it stands for', async () => {
-    const policy = buildPolicy(
-      undefined,
-      { scope: { type: 'group', path: 'team', includeSubgroups: true } },
-      {},
-    );
+    const policy = buildPolicy(undefined, {
+      scope: { type: 'group', path: 'team', includeSubgroups: true },
+    });
     const tool = { name: 'browse_merge_requests', readOnly: true };
 
     expect(
@@ -112,7 +110,7 @@ describe('withTargetPaths', () => {
   // A preset may list a project by its numeric id. A call naming that id is checked as the
   // id, without asking GitLab: its path is not what the scope lists.
   it('keeps a numeric id the scope lists itself', async () => {
-    const policy = buildPolicy({ scope: { projects: ['7'] } }, {}, {});
+    const policy = buildPolicy({ scope: { projects: ['7'] } }, {});
     const tool = { name: 'browse_merge_requests', readOnly: true };
     const args = await withTargetPaths(
       { action: 'list', project_id: 7 },
@@ -128,7 +126,7 @@ describe('withTargetPaths', () => {
   // Project and group ID spaces overlap. Namespace resolution chooses the group first,
   // so a permitted project ID cannot authorize an unrelated group with the same number.
   it('resolves an ambiguous namespace even when its number is a listed project ID', async () => {
-    const policy = buildPolicy({ scope: { projects: ['7', 'team/app'] } }, {}, {});
+    const policy = buildPolicy({ scope: { projects: ['7', 'team/app'] } }, {});
     const readCollision = jest.fn().mockResolvedValue({ full_path: 'other-group' });
     const args = await withTargetPaths(
       { action: 'list', namespace: '7' },
@@ -148,7 +146,7 @@ describe('withScopePaths', () => {
   // A preset may name its group by numeric id, while GitLab lists projects by path: the
   // scope's ids are read as paths, so the group's projects are kept instead of none.
   it("keeps a numeric group scope's projects in a listing", async () => {
-    const policy = await withScopePaths(buildPolicy({ scope: { group: '4' } }, {}, {}), read);
+    const policy = await withScopePaths(buildPolicy({ scope: { group: '4' } }, {}), read);
 
     expect(policy.scope).toEqual({ group: 'team' });
     expect(
@@ -171,7 +169,6 @@ describe('withScopePaths', () => {
           },
         },
         {},
-        {},
       ),
       read,
     );
@@ -187,14 +184,14 @@ describe('withScopePaths', () => {
   });
 
   it('asks GitLab nothing when the scope names only paths', async () => {
-    const policy = buildPolicy({ scope: { group: 'team', projects: ['other/api'] } }, {}, {});
+    const policy = buildPolicy({ scope: { group: 'team', projects: ['other/api'] } }, {});
 
     expect(await withScopePaths(policy, read)).toBe(policy);
     expect(read).not.toHaveBeenCalled();
   });
 
   it('asks GitLab nothing without a scope', async () => {
-    const policy = buildPolicy(undefined, {}, {});
+    const policy = buildPolicy(undefined, {});
 
     expect(await withScopePaths(policy, read)).toBe(policy);
     expect(read).not.toHaveBeenCalled();
@@ -205,7 +202,7 @@ describe('withScopePaths', () => {
     const failing = jest.fn().mockRejectedValue(new Error('GitLab API error: 401 Unauthorized'));
 
     await expect(
-      withScopePaths(buildPolicy({ scope: { group: '4' } }, {}, {}), failing),
+      withScopePaths(buildPolicy({ scope: { group: '4' } }, {}), failing),
     ).rejects.toThrow('401');
   });
 });

@@ -1,17 +1,15 @@
 /**
  * Context Manager - the manage_context view of the caller's configuration
  *
- * Every action applies to the caller of the running tool call and to its current MCP
- * session: another user's or another chat's context never changes. Presets and scopes are
- * session overrides of the configuration service, so they take effect in tool execution;
- * the account defaults are changed through the settings tools.
+ * Shows what the caller of the running tool call works with: the operator configuration
+ * narrowed by the account's settings. A request carries no chat identity, so nothing is
+ * changed per chat; the account settings are changed through the settings tools.
  */
 
 import { GITLAB_BASE_URL, GITLAB_READ_ONLY_MODE } from '../../config';
-import { logInfo, logError } from '../../logger';
+import { logError } from '../../logger';
 import { ProfileLoader } from '../../profiles/loader';
 import { ScopeConfig } from '../../profiles/types';
-import { findNamespaceType } from '../../utils/namespace';
 import {
   currentCaller,
   getConfigurationService,
@@ -19,15 +17,7 @@ import {
   type Caller,
   type ResolvedConfiguration,
 } from '../../configuration';
-import { EVERYWHERE } from '../../configuration/policy';
-import {
-  PresetInfo,
-  ResetResult,
-  RuntimeScope,
-  SessionContext,
-  SetScopeResult,
-  SwitchResult,
-} from './types';
+import { PresetInfo, RuntimeScope, SessionContext } from './types';
 
 function isOAuthMode(): boolean {
   return process.env.OAUTH_ENABLED === 'true';
@@ -98,35 +88,20 @@ export class ContextManager {
     return currentCaller() ?? resolveCaller(undefined, GITLAB_BASE_URL);
   }
 
-  /** What the operator configured, before any account or session choice. */
-  private operatorContext(caller: Caller): Omit<SessionContext, 'initialContext'> {
+  private contextOf(caller: Caller, resolved: ResolvedConfiguration): SessionContext {
+    const scope = resolved.policy.scope;
     return {
       host: hostOf(caller.instanceUrl),
       apiUrl: caller.instanceUrl,
-      readOnly: GITLAB_READ_ONLY_MODE,
+      readOnly: GITLAB_READ_ONLY_MODE || resolved.policy.readOnly,
       oauthMode: isOAuthMode(),
-    };
-  }
-
-  private contextOf(caller: Caller, resolved: ResolvedConfiguration): SessionContext {
-    const operator = this.operatorContext(caller);
-    const scope = resolved.policy.scope;
-    return {
-      ...operator,
-      readOnly: operator.readOnly || resolved.policy.readOnly,
       presetName: resolved.policy.presetName,
       disabledToolGroups: [...resolved.policy.disabledGroups].sort((a, b) => a.localeCompare(b)),
-      scope: scope
-        ? runtimeScopeOf(
-            scope,
-            resolved.session.scope !== undefined && resolved.session.scope !== EVERYWHERE,
-          )
-        : undefined,
-      initialContext: operator,
+      scope: scope ? runtimeScopeOf(scope, resolved.account.scope !== undefined) : undefined,
     };
   }
 
-  /** The caller's current context: operator settings narrowed by account and session. */
+  /** The caller's current context: operator settings narrowed by the account. */
   async getContext(): Promise<SessionContext> {
     const caller = this.caller();
     return this.contextOf(caller, await getConfigurationService().resolve(caller));
@@ -142,86 +117,6 @@ export class ContextManager {
         readOnly: p.readOnly,
         isBuiltIn: p.isBuiltIn,
       }));
-  }
-
-  /** Use a preset in the current session; the account default stays as it is. */
-  async switchPreset(presetName: string): Promise<SwitchResult> {
-    const caller = this.caller();
-    const service = getConfigurationService();
-    const previous = (await service.resolve(caller)).policy.presetName;
-    try {
-      await service.updateSession(caller, { preset: presetName });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      logError('Failed to switch preset', { error: message, preset: presetName });
-      throw new Error(`Failed to switch to preset '${presetName}': ${message}`, { cause: error });
-    }
-    logInfo('Switched preset for session', { previous, current: presetName });
-    return {
-      success: true,
-      previous,
-      current: presetName,
-      message: `Switched this session to preset '${presetName}'`,
-    };
-  }
-
-  /** Limit the current session to a project or group, detecting which one it is. */
-  async setScope(namespace: string, includeSubgroups: boolean = true): Promise<SetScopeResult> {
-    try {
-      // Confirmed by GitLab, so a typo is reported instead of becoming a guessed scope.
-      let canonicalPath = namespace;
-      const type = await findNamespaceType(namespace, (path) => {
-        canonicalPath = path;
-      });
-      if (!type) {
-        throw new Error(
-          `No project or group '${namespace}' was found on GitLab, or GitLab could not be reached`,
-        );
-      }
-      const scope = {
-        type,
-        path: canonicalPath,
-        includeSubgroups: type === 'group' ? includeSubgroups : false,
-      };
-      await getConfigurationService().updateSession(this.caller(), { scope });
-      logInfo('Scope set with auto-detection', { namespace, type, includeSubgroups });
-      return {
-        success: true,
-        scope: { ...scope, detected: true },
-        message: `Scope set to ${type} '${canonicalPath}'${
-          type === 'group' && includeSubgroups ? ' (including subgroups)' : ''
-        }`,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      logError('Failed to set scope', { error: message, namespace });
-      throw new Error(`Failed to set scope for '${namespace}': ${message}`, { cause: error });
-    }
-  }
-
-  /**
-   * Let the current session work everywhere the account has access: its own scope and the
-   * account's default scope no longer apply to it. Its other overrides stay.
-   */
-  async clearScope(): Promise<ResetResult> {
-    await getConfigurationService().updateSession(this.caller(), { scope: EVERYWHERE });
-    logInfo('Session scope cleared');
-    return {
-      success: true,
-      message: 'This session now works everywhere the account has access',
-      context: await this.getContext(),
-    };
-  }
-
-  /** Drop the session's preset, scope and profile: the account settings apply again. */
-  async reset(): Promise<ResetResult> {
-    await getConfigurationService().resetSession(this.caller());
-    logInfo('Session context reset');
-    return {
-      success: true,
-      message: 'Session context reset to the account settings',
-      context: await this.getContext(),
-    };
   }
 }
 

@@ -21,11 +21,9 @@ jest.mock('../../../src/config', () => ({
   isActionDenied: jest.fn(() => false),
 }));
 
-const groupPolicy = buildPolicy(
-  undefined,
-  { scope: { type: 'group', path: 'team', includeSubgroups: true } },
-  {},
-);
+const groupPolicy = buildPolicy(undefined, {
+  scope: { type: 'group', path: 'team', includeSubgroups: true },
+});
 /** The answer of the search tool for a group search: its rows under `results`. */
 const searchAnswer = (scope: string, results: unknown[]) => ({
   group_id: 'team',
@@ -33,16 +31,12 @@ const searchAnswer = (scope: string, results: unknown[]) => ({
   count: results.length,
   results,
 });
-const groupOnlyPolicy = buildPolicy(
-  undefined,
-  { scope: { type: 'group', path: 'team', includeSubgroups: false } },
-  {},
-);
-const projectPolicy = buildPolicy(
-  undefined,
-  { scope: { type: 'project', path: 'team/app', includeSubgroups: false } },
-  {},
-);
+const groupOnlyPolicy = buildPolicy(undefined, {
+  scope: { type: 'group', path: 'team', includeSubgroups: false },
+});
+const projectPolicy = buildPolicy(undefined, {
+  scope: { type: 'project', path: 'team/app', includeSubgroups: false },
+});
 
 describe('executeScoped', () => {
   // Multiple targets must be combined and deduplicated before global sorting and pagination.
@@ -473,7 +467,7 @@ describe('executeScoped', () => {
     // The preset lists project 1 by id, so its events match the id itself, not a path.
     const read = jest.mocked(gitlab.get);
     read.mockImplementation(async () => ({ path_with_namespace: 'outside/app' }));
-    const policy = buildPolicy({ scope: { projects: ['1', 'team/other'] } }, {}, {});
+    const policy = buildPolicy({ scope: { projects: ['1', 'team/other'] } }, {});
     const run = jest.fn().mockResolvedValue([
       { id: 10, project_id: 1 },
       { id: 11, project_id: 2 },
@@ -487,11 +481,7 @@ describe('executeScoped', () => {
   it('searches projects across the groups and projects of the scope', async () => {
     // Each group answers with its own project search; a project of the scope is read and
     // kept when it matches. The merge is ordered newest created first, as GitLab orders it.
-    const policy = buildPolicy(
-      { scope: { project: 'other/app', groups: ['team', 'ops'] } },
-      {},
-      {},
-    );
+    const policy = buildPolicy({ scope: { project: 'other/app', groups: ['team', 'ops'] } }, {});
     const project = (path: string, created_at: string, id: number) => ({
       id,
       name: path.split('/').pop(),
@@ -530,7 +520,6 @@ describe('executeScoped', () => {
     // Preset order must not decide the contents of a sorted search page.
     const policy = buildPolicy(
       { scope: { projects: ['team/new', 'team/old', 'team/middle'] } },
-      {},
       {},
     );
     const rows: Record<string, unknown> = {
@@ -580,7 +569,7 @@ describe('executeScoped', () => {
       run,
       'browse_projects',
       { action: 'search' },
-      buildPolicy(undefined, {}, {}),
+      buildPolicy(undefined, {}),
     );
 
     expect(run).toHaveBeenCalledWith('browse_projects', { action: 'search' });
@@ -1324,7 +1313,7 @@ describe('executeScoped', () => {
   // projects comes from all of them ordered that way, read a few projects at a time.
   it('lists a project scope newest first, reading its projects a few at a time', async () => {
     const paths = Array.from({ length: 50 }, (_, i) => `team/p${i}`);
-    const many = buildPolicy(undefined, {}, {});
+    const many = buildPolicy(undefined, {});
     many.scope = { projects: paths };
     many.scopeEnforcer = new ScopeEnforcer(many.scope);
     let inFlight = 0;
@@ -1361,7 +1350,7 @@ describe('executeScoped', () => {
     ['browse_projects', { action: 'list' }],
     ['browse_search', { action: 'global', scope: 'projects', search: 'team' }],
   ])('leaves an archived scope project out of %s %j', async (tool, args) => {
-    const scoped = buildPolicy(undefined, {}, {});
+    const scoped = buildPolicy(undefined, {});
     scoped.scope = { projects: ['team/app', 'team/old'] };
     scoped.scopeEnforcer = new ScopeEnforcer(scoped.scope);
     const run = jest.fn(async (_tool: string, toolArgs: Record<string, unknown>) => ({
@@ -1382,7 +1371,7 @@ describe('executeScoped', () => {
 
   // GitLab matches a project search against the description too.
   it('finds a scope project by its description', async () => {
-    const scoped = buildPolicy(undefined, {}, {});
+    const scoped = buildPolicy(undefined, {});
     scoped.scope = { projects: ['team/app', 'team/api'] };
     scoped.scopeEnforcer = new ScopeEnforcer(scoped.scope);
     const run = jest.fn(async (_tool: string, toolArgs: Record<string, unknown>) => ({
@@ -1407,7 +1396,7 @@ describe('executeScoped', () => {
   // in one field: a listing in the project's path, name or description, ignoring terms under
   // three characters; a search of projects in its full path, full name or description.
   describe('matches scope projects term by term, as GitLab does', () => {
-    const scoped = buildPolicy(undefined, {}, {});
+    const scoped = buildPolicy(undefined, {});
     scoped.scope = { projects: ['team/alpha-middle-beta', 'team/alpha', 'beta/other'] };
     scoped.scopeEnforcer = new ScopeEnforcer(scoped.scope);
     const projectOf = (projectId: string) => {

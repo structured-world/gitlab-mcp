@@ -1,7 +1,7 @@
 /**
- * GitLab accounts of a connection: a chat lists them, switches to one and works with it,
- * while other chats keep theirs; an account that cannot be used refuses the call instead
- * of falling back to another account.
+ * GitLab accounts of a connection: they are listed, and a call naming one works with it;
+ * a call naming none works with the request's own. An account that cannot be used refuses
+ * the call instead of falling back to another account.
  */
 
 let mockOAuth = true;
@@ -56,12 +56,10 @@ import {
 } from '../../../src/accounts/instance-tokens';
 import {
   AccountUnavailableError,
-  forgetChat,
   listChatAccounts,
-  resetChatAccounts,
-  switchChatAccount,
+  routableAccounts,
   unlinkChatAccount,
-  withChatAccount,
+  withAccount,
 } from '../../../src/accounts/chat-accounts';
 import { currentTokenAccount } from '../../../src/accounts/token-account';
 import { sessionStore } from '../../../src/oauth/session-store';
@@ -73,6 +71,7 @@ import {
 import { liveGitLabAccessToken, revokeGitLabGrant } from '../../../src/oauth/grant-revocation';
 import { InstanceRegistry } from '../../../src/services/InstanceRegistry';
 import { accountProfileId } from '../../../src/entities/context/profile';
+import { resolveCaller } from '../../../src/configuration/caller';
 import type { OAuthSession, TokenContext } from '../../../src/oauth/types';
 
 const mockFresh = withFreshGitLabToken as jest.MockedFunction<typeof withFreshGitLabToken>;
@@ -129,34 +128,49 @@ function asSignedIn<T>(fn: () => Promise<T>): Promise<T> {
   return runWithTokenContext(signedIn, fn) as Promise<T>;
 }
 
-describe('chat accounts with OAuth', () => {
+describe('accounts with OAuth', () => {
   beforeEach(async () => {
     mockOAuth = true;
-    resetChatAccounts();
     sessionStore.clear();
     jest.clearAllMocks();
-    await sessionStore.createSession(primary);
-    await sessionStore.createSession(personal);
+    // Copies: the memory backend keeps the stored object, and a test that updates it must
+    // not change the fixture of the next one.
+    await sessionStore.createSession({ ...primary });
+    await sessionStore.createSession({ ...personal });
   });
 
   it('lists the signed-in account first and the linked ones after it', async () => {
-    const accounts = await asSignedIn(() => listChatAccounts('chat-1'));
+    const accounts = await asSignedIn(() => listChatAccounts());
 
     expect(accounts).toEqual([
-      expect.objectContaining({
+      {
         id: primaryId,
         label: 'alice @ Corporate GitLab',
+        instanceUrl: 'https://git.corp.example.com',
+        username: 'alice',
         primary: true,
-        active: true,
-      }),
-      expect.objectContaining({
+      },
+      {
         id: personalId,
         label: 'alice-personal @ GitLab.com',
         instanceUrl: 'https://gitlab.com',
+        username: 'alice-personal',
         primary: false,
-        active: false,
-      }),
+      },
     ]);
+  });
+
+  // Routing reads each account's settings: its key must be the one the account's own
+  // requests resolve to, or a linked account's scope would never be found.
+  it('keys each account by the settings key its own requests use', async () => {
+    const accounts = await asSignedIn(() => routableAccounts());
+    const ownKey = asSignedIn(async () => resolveCaller(undefined, '').accountKey);
+    const linkedKey = runWithTokenContext(
+      { ...signedIn, gitlabUserId: 99, apiUrl: 'https://gitlab.com' },
+      async () => resolveCaller(undefined, '').accountKey,
+    );
+
+    expect(accounts.map((account) => account.settingsKey)).toEqual([await ownKey, await linkedKey]);
   });
 
   // The stored instance of a session is optional (a nullable column): an account stored
@@ -190,7 +204,7 @@ describe('chat accounts with OAuth', () => {
       }),
     );
 
-    const accounts = await asSignedIn(() => listChatAccounts('chat-1'));
+    const accounts = await asSignedIn(() => listChatAccounts());
 
     expect(accounts).toEqual(
       expect.arrayContaining([
@@ -203,27 +217,11 @@ describe('chat accounts with OAuth', () => {
     );
   });
 
-  it('switches one chat to a linked account and leaves the other chats on theirs', async () => {
-    const switched = await asSignedIn(() => switchChatAccount('chat-1', personalId));
+  it('runs a call naming a linked account as that account, with its token and instance', async () => {
+    const named = await asSignedIn(() => withAccount(personalId, async () => getTokenContext()));
+    const unnamed = await asSignedIn(() => withAccount(undefined, async () => getTokenContext()));
 
-    expect(switched).toMatchObject({ id: personalId, active: true });
-    const chat1 = await asSignedIn(() => listChatAccounts('chat-1'));
-    const chat2 = await asSignedIn(() => listChatAccounts('chat-2'));
-    expect(chat1.find((a) => a.active)?.id).toBe(personalId);
-    expect(chat2.find((a) => a.active)?.id).toBe(primaryId);
-  });
-
-  it('runs a switched chat as the linked account, with its token and instance', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
-
-    const inChat1 = await asSignedIn(() =>
-      withChatAccount('chat-1', async () => getTokenContext()),
-    );
-    const inChat2 = await asSignedIn(() =>
-      withChatAccount('chat-2', async () => getTokenContext()),
-    );
-
-    expect(inChat1).toMatchObject({
+    expect(named).toMatchObject({
       gitlabToken: 'com-gitlab',
       gitlabUserId: 99,
       gitlabUsername: 'alice-personal',
@@ -231,139 +229,121 @@ describe('chat accounts with OAuth', () => {
       // The MCP session stays the one the connection signed in with.
       sessionId: 'primary',
     });
-    expect(inChat2).toMatchObject({
+    expect(unnamed).toMatchObject({
       gitlabToken: 'corp-gitlab',
       apiUrl: 'https://git.corp.example.com',
     });
   });
 
-  it('runs a chat switched back to the signed-in account as that account', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
-    await asSignedIn(() => switchChatAccount('chat-1', primaryId));
-
-    const context = await asSignedIn(() =>
-      withChatAccount('chat-1', async () => getTokenContext()),
-    );
+  // Naming the request's own account needs no other token and no refresh.
+  it('runs a call naming the signed-in account as that account', async () => {
+    const context = await asSignedIn(() => withAccount(primaryId, async () => getTokenContext()));
 
     expect(context).toMatchObject({ gitlabToken: 'corp-gitlab', gitlabUserId: 7 });
+    expect(mockFresh).not.toHaveBeenCalled();
   });
 
-  // No silent fallback: a chat that chose an account never acts as another one.
-  it('refuses a call when the chosen account is no longer linked', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
+  // No silent fallback: a call naming an account never acts as another one.
+  it('refuses a call naming an account that is no longer linked', async () => {
     await sessionStore.deleteSession('linked-com');
     const fn = jest.fn(async () => 'ran');
 
-    await expect(asSignedIn(() => withChatAccount('chat-1', fn))).rejects.toThrow(
+    await expect(asSignedIn(() => withAccount(personalId, fn))).rejects.toThrow(
       AccountUnavailableError,
     );
     expect(fn).not.toHaveBeenCalled();
   });
 
-  it('asks to link again when GitLab refuses the chosen account', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
+  it('refuses a call naming an account the connection does not have', async () => {
+    await expect(
+      asSignedIn(() => withAccount('gitlab:unknown', async () => 'ran')),
+    ).rejects.toThrow('No account "gitlab:unknown"');
+  });
+
+  it('asks to link again when GitLab refuses the named account', async () => {
     mockFresh.mockRejectedValueOnce(new GitLabGrantRevokedError('invalid_grant'));
 
-    await expect(asSignedIn(() => withChatAccount('chat-1', async () => 'ran'))).rejects.toThrow(
+    await expect(asSignedIn(() => withAccount(personalId, async () => 'ran'))).rejects.toThrow(
       'link the account again',
     );
   });
 
   it('refuses a call with a retry hint when the refresh fails for a temporary reason', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
     mockFresh.mockRejectedValueOnce(new Error('GitLab returned 502'));
 
-    await expect(asSignedIn(() => withChatAccount('chat-1', async () => 'ran'))).rejects.toThrow(
+    await expect(asSignedIn(() => withAccount(personalId, async () => 'ran'))).rejects.toThrow(
       /could not be refreshed now \(GitLab returned 502\); try again/,
     );
   });
 
   // The linked account was removed while its tokens were being refreshed.
-  it('refuses a call when the chosen account disappears during its refresh', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
+  it('refuses a call when the named account disappears during its refresh', async () => {
     mockFresh.mockResolvedValueOnce(undefined);
 
-    await expect(asSignedIn(() => withChatAccount('chat-1', async () => 'ran'))).rejects.toThrow(
-      'no longer linked',
+    await expect(asSignedIn(() => withAccount(personalId, async () => 'ran'))).rejects.toThrow(
+      `No account "${personalId}"`,
     );
   });
 
   it('names a non-error refresh failure in the retry hint', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
     mockFresh.mockRejectedValueOnce('socket hang up');
 
-    await expect(asSignedIn(() => withChatAccount('chat-1', async () => 'ran'))).rejects.toThrow(
+    await expect(asSignedIn(() => withAccount(personalId, async () => 'ran'))).rejects.toThrow(
       /could not be refreshed now \(socket hang up\)/,
     );
   });
 
-  // Without a request context (no signed-in caller) there is no account to switch to.
-  it('runs a call without a request context as is', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
+  // Without a signed-in request there is no authorization the named account belongs to.
+  it('refuses a call naming an account without a signed-in request', async () => {
+    const fn = jest.fn(async () => 'ran');
 
-    await expect(withChatAccount('chat-1', async () => getTokenContext())).resolves.toBeUndefined();
-    expect(mockFresh).not.toHaveBeenCalled();
-  });
-
-  // A request already made as the chosen account needs no switch and no refresh.
-  it('runs a request already made as the chosen account directly', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
-    const asPersonal = {
-      ...signedIn,
-      gitlabToken: 'com-gitlab',
-      gitlabUserId: 99,
-      apiUrl: 'https://gitlab.com',
-    };
-
-    const context = await runWithTokenContext(asPersonal, () =>
-      withChatAccount('chat-1', async () => getTokenContext()),
-    );
-
-    expect(context).toMatchObject({ gitlabToken: 'com-gitlab', gitlabUserId: 99 });
-    expect(mockFresh).not.toHaveBeenCalled();
+    await expect(withAccount(personalId, fn)).rejects.toThrow(AccountUnavailableError);
+    expect(fn).not.toHaveBeenCalled();
+    await expect(withAccount(undefined, async () => getTokenContext())).resolves.toBeUndefined();
   });
 
   // An account without an instance label is labelled with its instance's host.
   it('labels an account without an instance label by its host', async () => {
     await sessionStore.updateSession('linked-com', { instanceLabel: undefined });
 
-    const accounts = await asSignedIn(() => listChatAccounts('chat-1'));
+    const accounts = await asSignedIn(() => listChatAccounts());
 
     expect(accounts.find((a) => a.id === personalId)?.label).toBe('alice-personal @ gitlab.com');
   });
 
-  it('refuses to switch to an account the connection does not have', async () => {
-    await expect(asSignedIn(() => switchChatAccount('chat-1', 'gitlab:unknown'))).rejects.toThrow(
-      'No account "gitlab:unknown"',
-    );
-  });
-
-  it("never lists another session's linked accounts", async () => {
+  // Another person's linked account is never reachable by naming its id.
+  it("never lists or runs as another session's linked accounts", async () => {
     await sessionStore.createSession(
       session({ id: 'stranger', gitlabUserId: 50, linkedToSessionId: 'someone-else' }),
     );
+    const strangerId = accountProfileId('https://git.corp.example.com', 50);
 
-    const accounts = await asSignedIn(() => listChatAccounts('chat-1'));
+    const accounts = await asSignedIn(() => listChatAccounts());
 
-    expect(accounts.map((a) => a.id)).not.toContain(
-      accountProfileId('https://git.corp.example.com', 50),
+    expect(accounts.map((a) => a.id)).not.toContain(strangerId);
+    await expect(asSignedIn(() => withAccount(strangerId, async () => 'ran'))).rejects.toThrow(
+      AccountUnavailableError,
     );
   });
 
-  it('unlinks an account, ends its GitLab grant and refuses the chats that used it', async () => {
-    await asSignedIn(() => switchChatAccount('chat-2', personalId));
+  it('unlinks an account, ends its GitLab grant and refuses later calls naming it', async () => {
+    const removed = await asSignedIn(() => unlinkChatAccount(personalId));
 
-    const removed = await asSignedIn(() => unlinkChatAccount('chat-1', personalId));
-
-    expect(removed).toMatchObject({ id: personalId });
+    expect(removed).toEqual({
+      id: personalId,
+      label: 'alice-personal @ GitLab.com',
+      instanceUrl: 'https://gitlab.com',
+      username: 'alice-personal',
+      primary: false,
+    });
     expect(await sessionStore.getSession('linked-com')).toBeUndefined();
     expect(mockRevoke).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'linked-com' }),
       'com-gitlab',
       expect.anything(),
     );
-    await expect(asSignedIn(() => withChatAccount('chat-2', async () => 'ran'))).rejects.toThrow(
-      'no longer linked',
+    await expect(asSignedIn(() => withAccount(personalId, async () => 'ran'))).rejects.toThrow(
+      AccountUnavailableError,
     );
   });
 
@@ -380,7 +360,7 @@ describe('chat accounts with OAuth', () => {
       return read;
     });
 
-    await asSignedIn(() => unlinkChatAccount('chat-1', personalId));
+    await asSignedIn(() => unlinkChatAccount(personalId));
 
     expect(await sessionStore.getSession('linked-com')).toBeUndefined();
     expect(mockRevoke).toHaveBeenCalledWith(
@@ -399,7 +379,7 @@ describe('chat accounts with OAuth', () => {
       .mockImplementationOnce(getSession)
       .mockImplementationOnce(async () => undefined);
     try {
-      await asSignedIn(() => unlinkChatAccount('chat-1', personalId));
+      await asSignedIn(() => unlinkChatAccount(personalId));
     } finally {
       lookup.mockRestore();
     }
@@ -411,7 +391,7 @@ describe('chat accounts with OAuth', () => {
       await sessionStore.deleteSession('linked-com');
       return read;
     });
-    await asSignedIn(() => unlinkChatAccount('chat-1', personalId));
+    await asSignedIn(() => unlinkChatAccount(personalId));
 
     expect(mockRevoke).not.toHaveBeenCalled();
   });
@@ -422,7 +402,7 @@ describe('chat accounts with OAuth', () => {
       .spyOn(sessionStore, 'releaseGitLabRefresh')
       .mockRejectedValueOnce(new Error('database unavailable'));
     try {
-      await asSignedIn(() => unlinkChatAccount('chat-1', personalId));
+      await asSignedIn(() => unlinkChatAccount(personalId));
     } finally {
       release.mockRestore();
     }
@@ -442,7 +422,7 @@ describe('chat accounts with OAuth', () => {
         Date.now(),
         Date.now() + 60_000,
       );
-      const unlink = asSignedIn(() => unlinkChatAccount('chat-1', personalId));
+      const unlink = asSignedIn(() => unlinkChatAccount(personalId));
       const settled = expect(unlink).rejects.toThrow('being changed elsewhere');
       await jest.runAllTimersAsync();
       await settled;
@@ -454,17 +434,8 @@ describe('chat accounts with OAuth', () => {
     expect(mockRevoke).not.toHaveBeenCalled();
   });
 
-  it('refuses to unlink the account this chat works with', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
-
-    await expect(asSignedIn(() => unlinkChatAccount('chat-1', personalId))).rejects.toThrow(
-      'switch to another account first',
-    );
-    expect(await sessionStore.getSession('linked-com')).toBeDefined();
-  });
-
   it('refuses to unlink the account the connection signed in with', async () => {
-    await expect(asSignedIn(() => unlinkChatAccount('chat-1', primaryId))).rejects.toThrow(
+    await expect(asSignedIn(() => unlinkChatAccount(primaryId))).rejects.toThrow(
       'cannot be unlinked',
     );
   });
@@ -475,7 +446,7 @@ describe('chat accounts with OAuth', () => {
     const backend = (sessionStore as unknown as { backend: Record<string, unknown> }).backend;
     backend.getLinkedSessions = undefined;
     try {
-      const accounts = await asSignedIn(() => listChatAccounts('chat-1'));
+      const accounts = await asSignedIn(() => listChatAccounts());
 
       expect(accounts.map((a) => a.id)).toEqual([primaryId]);
     } finally {
@@ -489,7 +460,7 @@ describe('chat accounts with OAuth', () => {
     const backend = (sessionStore as unknown as { backend: Record<string, unknown> }).backend;
     backend.getLinkedSessions = undefined;
     try {
-      await expect(asSignedIn(() => unlinkChatAccount('chat-1', personalId))).rejects.toThrow(
+      await expect(asSignedIn(() => unlinkChatAccount(personalId))).rejects.toThrow(
         new AccountUnavailableError(
           'The session storage of this server cannot keep linked accounts; update the database package.',
         ),
@@ -499,21 +470,12 @@ describe('chat accounts with OAuth', () => {
     }
   });
 
-  it('forgets the choice of a closed chat', async () => {
-    await asSignedIn(() => switchChatAccount('chat-1', personalId));
-
-    forgetChat('chat-1');
-
-    const accounts = await asSignedIn(() => listChatAccounts('chat-1'));
-    expect(accounts.find((a) => a.active)?.id).toBe(primaryId);
-  });
-
   it('reports a connection that is not signed in', async () => {
-    await expect(listChatAccounts('chat-1')).rejects.toThrow('not signed in');
+    await expect(listChatAccounts()).rejects.toThrow('not signed in');
   });
 });
 
-describe('chat accounts with a static token', () => {
+describe('accounts with a static token', () => {
   const originalEnv = process.env;
 
   beforeAll(async () => {
@@ -523,7 +485,6 @@ describe('chat accounts with a static token', () => {
 
   beforeEach(() => {
     mockOAuth = false;
-    resetChatAccounts();
     process.env = { ...originalEnv, COM_TOKEN: 'com-pat' };
   });
 
@@ -533,17 +494,31 @@ describe('chat accounts with a static token', () => {
   });
 
   it('lists the server token first and each configured instance with a set token', async () => {
-    const accounts = await listChatAccounts(undefined);
+    const accounts = await listChatAccounts();
 
     expect(accounts).toEqual([
-      expect.objectContaining({
+      {
         id: 'https://git.corp.example.com',
         // The server's instance carries the label it is configured with.
         label: 'Corporate GitLab',
+        instanceUrl: 'https://git.corp.example.com',
         primary: true,
-        active: true,
-      }),
-      expect.objectContaining({ id: 'https://gitlab.com', label: 'GitLab.com', primary: false }),
+      },
+      {
+        id: 'https://gitlab.com',
+        label: 'GitLab.com',
+        instanceUrl: 'https://gitlab.com',
+        primary: false,
+      },
+    ]);
+  });
+
+  it('keys each instance by the settings key of its token', async () => {
+    const accounts = await routableAccounts();
+
+    expect(accounts.map((account) => account.settingsKey)).toEqual([
+      resolveCaller(undefined, 'https://git.corp.example.com').accountKey,
+      resolveCaller(undefined, 'https://gitlab.com').accountKey,
     ]);
   });
 
@@ -552,7 +527,7 @@ describe('chat accounts with a static token', () => {
   it('lists only the server token before the instances are configured', async () => {
     InstanceRegistry.getInstance().reset();
     try {
-      const accounts = await listChatAccounts(undefined);
+      const accounts = await listChatAccounts();
 
       expect(accounts).toEqual([
         expect.objectContaining({
@@ -566,22 +541,23 @@ describe('chat accounts with a static token', () => {
     }
   });
 
-  it('runs a switched chat with the configured instance and its token', async () => {
-    await switchChatAccount('chat-1', 'https://gitlab.com');
+  it('runs a call naming a configured instance with its token, and others with the server token', async () => {
+    const named = await withAccount('https://gitlab.com', async () => currentTokenAccount());
+    const own = await withAccount('https://git.corp.example.com', async () =>
+      currentTokenAccount(),
+    );
+    const unnamed = await withAccount(undefined, async () => currentTokenAccount());
 
-    const inChat1 = await withChatAccount('chat-1', async () => currentTokenAccount());
-    const inChat2 = await withChatAccount('chat-2', async () => currentTokenAccount());
-
-    expect(inChat1).toEqual({ instanceUrl: 'https://gitlab.com', token: 'com-pat' });
-    expect(inChat2).toBeUndefined();
+    expect(named).toEqual({ instanceUrl: 'https://gitlab.com', token: 'com-pat' });
+    expect(own).toBeUndefined();
+    expect(unnamed).toBeUndefined();
   });
 
-  it('refuses a call when the switched-to instance lost its token', async () => {
-    await switchChatAccount('chat-1', 'https://gitlab.com');
+  it('refuses a call naming an instance that lost its token', async () => {
     delete process.env.COM_TOKEN;
 
-    await expect(withChatAccount('chat-1', async () => 'ran')).rejects.toThrow(
-      'no longer configured with a token',
+    await expect(withAccount('https://gitlab.com', async () => 'ran')).rejects.toThrow(
+      'No account "https://gitlab.com"',
     );
   });
 
@@ -598,7 +574,7 @@ describe('chat accounts with a static token', () => {
     process.env.COM_TOKEN = '';
 
     expect(configuredInstanceToken('https://gitlab.com')).toBeUndefined();
-    const accounts = await listChatAccounts(undefined);
+    const accounts = await listChatAccounts();
     expect(accounts.map((account) => account.id)).toEqual(['https://git.corp.example.com']);
   });
 
@@ -616,7 +592,7 @@ describe('chat accounts with a static token', () => {
   });
 
   it('has no linked accounts to unlink', async () => {
-    await expect(unlinkChatAccount(undefined, 'https://gitlab.com')).rejects.toThrow(
+    await expect(unlinkChatAccount('https://gitlab.com')).rejects.toThrow(
       'static token has no linked accounts',
     );
   });

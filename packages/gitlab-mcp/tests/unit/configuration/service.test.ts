@@ -1,7 +1,7 @@
 /**
- * The configuration service keeps each account's settings and each session's overrides
- * apart, validates before it writes, merges concurrent edits of different fields, and
- * notifies only the sessions a change affects.
+ * The configuration service keeps each account's settings apart, validates before it
+ * writes, merges concurrent edits of different fields, and notifies only the sessions of the
+ * account a change affects.
  */
 
 import type { Caller } from '../../../src/configuration/caller';
@@ -105,19 +105,11 @@ describe('ConfigurationService', () => {
     expect((await service.resolve(caller('bob', 's2'))).policy.readOnly).toBe(false);
   });
 
-  // Two chats of one user: a session override stays in its session.
-  it('keeps a session override in its own session', async () => {
-    await service.updateSession(caller('alice', 's1'), { readOnly: true });
+  // A session id is not a capability: another account presenting it reads its own settings.
+  it('resolves the settings of the account, not of the session id it presents', async () => {
+    await service.updateAccount(caller('alice', 'shared'), { preset: 'readonly' });
 
-    expect((await service.resolve(caller('alice', 's1'))).policy.readOnly).toBe(true);
-    expect((await service.resolve(caller('alice', 's2'))).policy.readOnly).toBe(false);
-  });
-
-  // A session id is not a capability: another account presenting it gets nothing.
-  it('does not share a session override with another account using the same session id', async () => {
-    await service.updateSession(caller('alice', 'shared'), { preset: 'readonly' });
-
-    expect((await service.resolve(caller('bob', 'shared'))).session).toEqual({});
+    expect((await service.resolve(caller('bob', 'shared'))).policy.presetName).toBeUndefined();
   });
 
   it('keeps fields the patch leaves out and removes fields set to null', async () => {
@@ -231,12 +223,10 @@ describe('ConfigurationService', () => {
     expect(notified).toEqual([]);
   });
 
-  it('refuses an unknown preset for the session without changing it', async () => {
+  it('refuses an unknown preset as a configuration error', async () => {
     await expect(
-      service.updateSession(caller('alice', 's1'), { preset: 'nonexistent' }),
+      service.updateAccount(caller('alice', 's1'), { preset: 'nonexistent' }),
     ).rejects.toBeInstanceOf(ConfigurationError);
-
-    expect((await service.resolve(caller('alice', 's1'))).session).toEqual({});
   });
 
   // A failed write is reported, never as saved settings.
@@ -259,63 +249,47 @@ describe('ConfigurationService', () => {
     expect(notified).toEqual([['s1', 's2']]);
   });
 
-  it('notifies only the session a session change affects', async () => {
-    await service.resolve(caller('alice', 's2'));
-
-    await service.updateSession(caller('alice', 's1'), { readOnly: true });
-
-    expect(notified).toEqual([['s1']]);
-  });
-
-  it('drops the session overrides on reset', async () => {
-    await service.updateSession(caller('alice', 's1'), { preset: 'readonly' });
-
-    await service.resetSession(caller('alice', 's1'));
-
-    expect((await service.resolve(caller('alice', 's1'))).session).toEqual({});
-  });
-
-  it('forgets a closed session and its overrides', async () => {
-    await service.updateSession(caller('alice', 's1'), { readOnly: true });
+  it('stops announcing changes to a closed session', async () => {
+    await service.resolve(caller('alice', 's1'));
 
     service.forgetSession('s1');
     await service.updateAccount(caller('alice', 's2'), { preset: 'developer' });
 
     expect(notified.at(-1)).toEqual(['s2']);
-    expect((await service.resolve(caller('alice', 's1'))).session).toEqual({});
   });
 
-  // Closing one chat leaves the account's other chats tracked and their overrides intact.
+  // Closing one chat leaves the account's other chats announced to.
   it('keeps the other sessions of the account when one closes', async () => {
-    await service.updateSession(caller('alice', 's1'), { readOnly: true });
-    await service.updateSession(caller('alice', 's2'), { preset: 'readonly' });
+    await service.resolve(caller('alice', 's1'));
+    await service.resolve(caller('alice', 's2'));
 
     service.forgetSession('s1');
     await service.updateAccount(caller('alice', 's3'), { preset: 'developer' });
 
     expect(notified.at(-1)).toEqual(['s2', 's3']);
-    expect((await service.resolve(caller('alice', 's2'))).session).toEqual({ preset: 'readonly' });
   });
 
-  it('forgets a session whose last override is cleared', async () => {
-    await service.updateSession(caller('alice', 's1'), { readOnly: true });
+  // Routing reads another account's settings; that read must not make the request's session
+  // a target of that account's announcements.
+  it('resolves an account by key without tracking a session for it', async () => {
+    await service.updateAccount(caller('bob', 's9'), { readOnly: true });
 
-    const next = await service.updateSession(caller('alice', 's1'), { readOnly: null });
+    expect((await service.resolveAccount('bob')).policy.readOnly).toBe(true);
+    await service.updateAccount(caller('alice', 's1'), { preset: 'developer' });
 
-    expect(next).toEqual({});
-    expect((await service.resolve(caller('alice', 's1'))).session).toEqual({});
+    expect(notified.at(-1)).toEqual(['s1']);
   });
 
   // A patch field left undefined means "unchanged", unlike null which clears it.
   it('ignores patch fields that are undefined', async () => {
-    await service.updateSession(caller('alice', 's1'), { preset: 'readonly' });
+    await service.updateAccount(caller('alice', 's1'), { preset: 'readonly' });
 
-    const next = await service.updateSession(caller('alice', 's1'), {
+    const stored = await service.updateAccount(caller('alice', 's1'), {
       preset: undefined,
       readOnly: true,
     });
 
-    expect(next).toEqual({ preset: 'readonly', readOnly: true });
+    expect(stored.settings).toEqual({ preset: 'readonly', readOnly: true });
   });
 
   it('reports a preset loader failure that is not an Error', async () => {

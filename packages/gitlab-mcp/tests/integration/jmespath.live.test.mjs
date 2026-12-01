@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { Client } from '@modelcontextprotocol/client';
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
 // Jobs of a pipeline exist as soon as it is created, so no runner has to pick them up.
@@ -38,9 +38,12 @@ test(
 
     /** The parsed text payload of one call, with MCP application errors kept apart. */
     async function request(tool, args) {
-      const result = await client.callTool({ name: tool, arguments: args }, {
-        timeout: 30_000,
-      });
+      const result = await client.callTool(
+        { name: tool, arguments: args },
+        {
+          timeout: 30_000,
+        },
+      );
       const body = result.content.find((entry) => entry.type === 'text')?.text;
       assert.equal(typeof body, 'string', `${tool} returned no JSON text`);
       return { error: result.isError === true, data: JSON.parse(body) };

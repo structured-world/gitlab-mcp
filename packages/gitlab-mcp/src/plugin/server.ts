@@ -1,6 +1,21 @@
-import { ResultSchema, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema, ReadResourceRequestSchema, ListResourcesResultSchema, ListResourceTemplatesResultSchema, ResourceSchema, ResourceTemplateSchema } from "@modelcontextprotocol/core";
-import { Server, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import type { Request, Notification, Result, Tool, ServerContext } from "@modelcontextprotocol/server";
+import {
+  ListResourcesRequestSchema,
+  ListResourcesResultSchema,
+  ListResourceTemplatesRequestSchema,
+  ListResourceTemplatesResultSchema,
+  ReadResourceRequestSchema,
+  ResourceSchema,
+  ResourceTemplateSchema,
+  ResultSchema,
+} from '@modelcontextprotocol/core';
+// ResourceNotFoundError answers -32602 on every protocol revision (SEP-2164).
+import {
+  ProtocolError,
+  ProtocolErrorCode,
+  ResourceNotFoundError,
+  Server,
+} from '@modelcontextprotocol/server';
+import type { Request, Result, ServerContext, Tool } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { Connections, type Backend } from './connections';
 import {
@@ -16,8 +31,6 @@ const { protocol: LOCAL_RESOURCE_PROTOCOL, host: LOCAL_RESOURCE_AUTHORITY } = ne
   CONNECTION_PANEL_NAMESPACE,
 );
 const LOCAL_RESOURCE_SCHEME = LOCAL_RESOURCE_PROTOCOL + '//';
-// https://modelcontextprotocol.io/specification/2025-11-25/server/resources#error-handling
-const RESOURCE_NOT_FOUND = -32002;
 // Preserve provider extension fields while validating the resources merged into our catalog.
 const ResourceCatalogSchema = ListResourcesResultSchema.extend({
   resources: z.array(ResourceSchema.loose()),
@@ -78,7 +91,10 @@ const result = (value: Record<string, unknown>): Result => ({
 function resourceRequest<T extends Request>(schema: z.ZodType<T>, request: Request): T {
   const parsed = schema.safeParse(request);
   if (!parsed.success)
-    throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid resource request parameters.');
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      'Invalid resource request parameters.',
+    );
   return parsed.data;
 }
 
@@ -150,7 +166,7 @@ async function readResource(
       return response;
     }
   }
-  throw new ProtocolError(RESOURCE_NOT_FOUND, 'Resource not found', { uri });
+  throw new ResourceNotFoundError(uri);
 }
 
 async function resourceTemplates(
@@ -181,7 +197,8 @@ async function resourceTemplates(
       );
     return response;
   } catch (error) {
-    if (!(error instanceof ProtocolError) || error.code !== ProtocolErrorCode.MethodNotFound) throw error;
+    if (!(error instanceof ProtocolError) || error.code !== ProtocolErrorCode.MethodNotFound)
+      throw error;
     // Static-resource servers may omit templates; this is not an authorization failure.
     assertCurrentBackend(backend, connections);
     return { resourceTemplates: [] };
@@ -189,10 +206,8 @@ async function resourceTemplates(
 }
 
 /** Public MCP bridge; GitLab behavior and account authority stay at the selected backend. */
-export function createPluginServer(
-  connections: Connections,
-): Server<Request, Notification, Result> {
-  const server = new Server<Request, Notification, Result>(
+export function createPluginServer(connections: Connections): Server {
+  const server = new Server(
     { name: 'gitlab-mcp-plugin', version: '1.0.0' },
     {
       capabilities: {
@@ -220,7 +235,10 @@ export function createPluginServer(
   connections.wire = (backend) => {
     backend.client.fallbackRequestHandler = (request, ctx) => {
       if (connections.active !== backend)
-        throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'The connection is no longer active.');
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidRequest,
+          'The connection is no longer active.',
+        );
       return server.request(request, ResultSchema, { signal: ctx.mcpReq.signal });
     };
     backend.client.fallbackNotificationHandler = async (notification) => {
@@ -233,7 +251,6 @@ export function createPluginServer(
   server.setRequestHandler('logging/setLevel', async (request, ctx) => {
     const backend = await connections.ready();
     return backend?.client.getServerCapabilities()?.logging
-      /* @mcp-codemod-error The context object is forwarded to forward(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
       ? forward(backend, request, ctx, connections, ResultSchema)
       : {};
   });
@@ -243,17 +260,17 @@ export function createPluginServer(
   };
   server.fallbackRequestHandler = async (request, ctx) => {
     if (request.method === 'resources/subscribe' || request.method === 'resources/unsubscribe')
-      throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Resource subscriptions are not supported.');
+      throw new ProtocolError(
+        ProtocolErrorCode.MethodNotFound,
+        'Resource subscriptions are not supported.',
+      );
     if (request.method === 'resources/read')
-      /* @mcp-codemod-error The context object is forwarded to readResource(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
       return readResource(resourceRequest(ReadResourceRequestSchema, request), ctx, connections);
     if (request.method === 'resources/list') {
       const validated = resourceRequest(ListResourcesRequestSchema, request);
-      /* @mcp-codemod-error The context object is forwarded to resourceListing(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
       return resourceListing(await connections.ready(), validated, ctx, connections);
     }
     if (request.method === 'resources/templates/list')
-      /* @mcp-codemod-error The context object is forwarded to resourceTemplates(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
       return resourceTemplates(
         resourceRequest(ListResourceTemplatesRequestSchema, request),
         ctx,
@@ -265,11 +282,9 @@ export function createPluginServer(
       typeof params.name === 'string' &&
       params.name.startsWith(PREFIX)
     ) {
-      /* @mcp-codemod-error The context object is forwarded to localTool(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
       return localTool(params.name, params.arguments, connections, ctx);
     }
     const backend = await connections.ready();
-    /* @mcp-codemod-error The context object is forwarded to toolListing(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
     if (request.method === 'tools/list') return toolListing(backend, request, ctx, connections);
     if (request.method === 'prompts/list' && !backend?.client.getServerCapabilities()?.prompts)
       return { prompts: [] };
@@ -278,7 +293,6 @@ export function createPluginServer(
         ProtocolErrorCode.InvalidRequest,
         'Open GitLab connection settings to connect or reconnect.',
       );
-    /* @mcp-codemod-error The context object is forwarded to forward(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
     return forward(backend, request, ctx, connections, ResultSchema);
   };
   return server;
@@ -295,7 +309,10 @@ async function toolListing(
     : { tools: [] };
   const offered = response.tools as Tool[];
   if (offered.some((tool) => tool.name.startsWith(PREFIX)))
-    throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'Backend uses reserved plugin tool names.');
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidRequest,
+      'Backend uses reserved plugin tool names.',
+    );
   return {
     ...response,
     tools: request.params?.cursor !== undefined ? offered : [...tools, ...offered],
@@ -317,7 +334,10 @@ async function resourceListing(
       (resource) => localResourcePathOffset(resource.uri) !== null,
     )
   )
-    throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'Backend uses reserved plugin resource URIs.');
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidRequest,
+      'Backend uses reserved plugin resource URIs.',
+    );
   return {
     ...response,
     resources:
@@ -349,7 +369,8 @@ async function forward(
       ...(token !== undefined
         ? {
             onprogress: (progress) => {
-              void extra.mcpReq.notify({
+              void extra.mcpReq
+                .notify({
                   method: 'notifications/progress',
                   params: { ...progress, progressToken: token },
                 })
@@ -361,6 +382,9 @@ async function forward(
     .catch((error: unknown) => {
       // JSON-RPC errors belong to the backend contract. Transport errors can quote HTTP bodies or credentials.
       if (error instanceof ProtocolError) throw error;
+      // A backend closed by a connection change rejects its requests locally; that change is
+      // the reason to report.
+      assertCurrentBackend(backend, connections);
       throw new ProtocolError(
         ProtocolErrorCode.InternalError,
         'The connection request failed. Its outcome may be unknown. Check connection settings before retrying; do not repeat writes automatically.',
@@ -491,5 +515,8 @@ async function localTool(
       connections,
       ResultSchema,
     );
-  throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'Connect GitLab before changing account settings.');
+  throw new ProtocolError(
+    ProtocolErrorCode.InvalidRequest,
+    'Connect GitLab before changing account settings.',
+  );
 }

@@ -7,8 +7,8 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { gql } from 'graphql-tag';
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { Client } from '@modelcontextprotocol/client';
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -80,9 +80,12 @@ test(
 
     /** Keep MCP application errors separate from transport failures. */
     async function request(tool, args) {
-      const result = await client.callTool({ name: tool, arguments: args }, {
-        timeout: 30_000,
-      });
+      const result = await client.callTool(
+        { name: tool, arguments: args },
+        {
+          timeout: 30_000,
+        },
+      );
       const body = result.content.find((entry) => entry.type === 'text')?.text;
       assert.equal(typeof body, 'string', `${tool} returned no JSON text`);
       return { error: result.isError, data: JSON.parse(body) };

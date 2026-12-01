@@ -5,16 +5,22 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setImmediate } = require('node:timers');
 const { runtimeRequire } = require('./runtime.cjs');
-const { Client } = runtimeRequire('@modelcontextprotocol/sdk/client/index.js');
-const { Server } = runtimeRequire('@modelcontextprotocol/sdk/server/index.js');
-const { InMemoryTransport } = runtimeRequire('@modelcontextprotocol/sdk/inMemory.js');
-const { ErrorCode, McpError, ResourceListChangedNotificationSchema, ResultSchema } = runtimeRequire(
-  '@modelcontextprotocol/sdk/types.js',
-);
+// Both halves of a linked pair come from one package: each bundles its own copy.
+const { Client, InMemoryTransport } = runtimeRequire('@modelcontextprotocol/client');
+const { ProtocolError, ProtocolErrorCode, Server } = runtimeRequire('@modelcontextprotocol/server');
+const { ResultSchema } = runtimeRequire('@modelcontextprotocol/core');
 const { Connections } = runtimeRequire('./connections.js');
 const { ConnectionStore } = runtimeRequire('./connection-store.js');
 const { createPluginServer } = runtimeRequire('./server.js');
 const { CONNECTION_PANEL_URI, CONNECTION_PANEL_META } = runtimeRequire('./panel.js');
+
+/**
+ * A missing resource answers -32602 with the URI in `data` (SEP-2164); the URI is what tells
+ * it apart from an invalid parameter, which shares the code.
+ */
+function resourceNotFound(uri) {
+  return (error) => error.code === ProtocolErrorCode.InvalidParams && error.data?.uri === uri;
+}
 
 async function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'gitlab-plugin-resources-'));
@@ -86,7 +92,7 @@ test('local reads and missing-resource errors do not initialize a backend', asyn
   assert.equal((await frontend.readResource({ uri: CONNECTION_PANEL_URI })).contents.length, 1);
   const uri = 'ui://gitlab-mcp-local/missing.html';
   await assert.rejects(frontend.readResource({ uri }), (error) => {
-    assert.equal(error.code, -32002);
+    assert.equal(error.code, ProtocolErrorCode.InvalidParams);
     assert.deepEqual(error.data, { uri });
     return true;
   });
@@ -103,10 +109,8 @@ test('local resource ownership ignores scheme and authority case but preserves p
   assert.equal(panel.contents[0].uri, uri);
   assert.match(panel.contents[0].text, /Your GitLab connection/);
   for (const path of ['missing.html', 'Connection.html']) {
-    await assert.rejects(
-      f.frontend.readResource({ uri: 'UI://GITLAB-MCP-LOCAL/' + path }),
-      (error) => error.code === -32002,
-    );
+    const missing = 'UI://GITLAB-MCP-LOCAL/' + path;
+    await assert.rejects(f.frontend.readResource({ uri: missing }), resourceNotFound(missing));
   }
   assert.equal(ready.mock.callCount(), 0);
 });
@@ -122,7 +126,7 @@ test('resource catalogs reject case aliases of the local namespace', async (t) =
     for (const method of ['listResources', 'listResourceTemplates']) {
       await assert.rejects(
         f.frontend[method]({ cursor }),
-        (error) => error.code === ErrorCode.InvalidRequest,
+        (error) => error.code === ProtocolErrorCode.InvalidRequest,
       );
     }
   }
@@ -141,10 +145,8 @@ test('encoded local authorities stay local in reads, catalogs and backend conten
     const panel = await f.frontend.readResource({ uri });
     assert.equal(panel.contents[0].uri, uri);
     assert.match(panel.contents[0].text, /Your GitLab connection/);
-    await assert.rejects(
-      f.frontend.readResource({ uri: prefix + '%63onnection.html' }),
-      (error) => error.code === -32002,
-    );
+    const missing = prefix + '%63onnection.html';
+    await assert.rejects(f.frontend.readResource({ uri: missing }), resourceNotFound(missing));
     await f.select(async () => ({
       resources: [{ uri, name: 'Collision' }],
       resourceTemplates: [{ uriTemplate: prefix + '{name}', name: 'Collision' }],
@@ -154,13 +156,13 @@ test('encoded local authorities stay local in reads, catalogs and backend conten
       for (const method of ['listResources', 'listResourceTemplates']) {
         await assert.rejects(
           f.frontend[method]({ cursor }),
-          (error) => error.code === ErrorCode.InvalidRequest,
+          (error) => error.code === ProtocolErrorCode.InvalidRequest,
         );
       }
     }
     await assert.rejects(
       f.frontend.readResource({ uri: 'fixture://document' }),
-      (error) => error.code === ErrorCode.InvalidRequest,
+      (error) => error.code === ProtocolErrorCode.InvalidRequest,
     );
     await f.connections.disconnect(f.connections.store.revision());
   }
@@ -199,7 +201,7 @@ test('unconfigured reads distinguish missing resources from invalid parameters',
   const { frontend } = await fixture(t);
   await assert.rejects(
     frontend.readResource({ uri: 'fixture://missing' }),
-    (error) => error.code === -32002,
+    resourceNotFound('fixture://missing'),
   );
   await assert.rejects(
     frontend.request(
@@ -209,7 +211,7 @@ test('unconfigured reads distinguish missing resources from invalid parameters',
       },
       ResultSchema,
     ),
-    (error) => error.code === ErrorCode.InvalidParams,
+    (error) => error.code === ProtocolErrorCode.InvalidParams,
   );
 });
 
@@ -223,7 +225,7 @@ test('invalid resource cursors do not initialize a backend', async (t) => {
     ['listResources', 'listResourceTemplates'].map((method) =>
       assert.rejects(
         frontend[method]({ cursor: 42 }),
-        (error) => error.code === ErrorCode.InvalidParams,
+        (error) => error.code === ProtocolErrorCode.InvalidParams,
       ),
     ),
   );
@@ -246,7 +248,7 @@ test('subscriptions remain unsupported with a subscription-capable backend', asy
     ['subscribeResource', 'unsubscribeResource'].map((method) =>
       assert.rejects(
         f.frontend[method]({ uri: CONNECTION_PANEL_URI }),
-        (error) => error.code === ErrorCode.MethodNotFound,
+        (error) => error.code === ProtocolErrorCode.MethodNotFound,
       ),
     ),
   );
@@ -271,7 +273,8 @@ test('resource pages preserve metadata and include the local panel only once', a
       ? { resources: [], nextCursor: '', _meta: { page: 'first' } }
       : { resources: [resource], _meta: { page: 'last' } };
   });
-  const first = await f.frontend.listResources();
+  // A raw request observes the first page: the typed listResources() walks every page.
+  const first = await f.frontend.request({ method: 'resources/list' }, ResultSchema);
   assert.deepEqual(
     first.resources.map((r) => r.uri),
     [CONNECTION_PANEL_URI],
@@ -307,7 +310,7 @@ for (const cursor of [undefined, '']) {
     await f.select(async () => ({ resources: [{ uri: CONNECTION_PANEL_URI, name: 'Collision' }] }));
     await assert.rejects(
       f.frontend.listResources({ cursor }),
-      (error) => error.code === ErrorCode.InvalidRequest,
+      (error) => error.code === ProtocolErrorCode.InvalidRequest,
     );
   });
 }
@@ -320,7 +323,7 @@ test('backend resources cannot occupy the local UI namespace', async (t) => {
   }));
   await assert.rejects(
     f.frontend.listResources(),
-    (error) => error.code === ErrorCode.InvalidRequest,
+    (error) => error.code === ProtocolErrorCode.InvalidRequest,
   );
 });
 
@@ -339,7 +342,7 @@ test('a backend without resource capabilities leaves the local catalog available
   );
   await assert.rejects(
     f.frontend.readResource({ uri: 'fixture://missing' }),
-    (error) => error.code === -32002,
+    resourceNotFound('fixture://missing'),
   );
   assert.equal(calls, 0);
 });
@@ -348,7 +351,7 @@ test('a backend without resource capabilities leaves the local catalog available
 test('an unsupported backend template method produces an empty template catalog', async (t) => {
   const f = await fixture(t);
   await f.select(async () => {
-    throw new McpError(ErrorCode.MethodNotFound, 'No templates');
+    throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'No templates');
   });
   assert.deepEqual(await f.frontend.listResourceTemplates(), { resourceTemplates: [] });
 });
@@ -362,7 +365,7 @@ for (const cursor of [undefined, '']) {
     }));
     await assert.rejects(
       f.frontend.listResourceTemplates({ cursor }),
-      (error) => error.code === ErrorCode.InvalidRequest,
+      (error) => error.code === ProtocolErrorCode.InvalidRequest,
     );
   });
 }
@@ -381,11 +384,12 @@ test('general templates remain available while concrete local reads stay local',
     reads.push(request.params.uri);
     return { contents: [{ uri: request.params.uri, text: 'Provider data' }] };
   });
-  for (const cursor of [undefined, 'next']) {
-    assert.deepEqual(await f.frontend.listResourceTemplates({ cursor }), {
-      resourceTemplates: templates,
-      nextCursor: 'next',
-    });
+  // Raw requests observe single pages: the typed listing without a cursor walks every page.
+  for (const params of [undefined, { cursor: 'next' }]) {
+    assert.deepEqual(
+      await f.frontend.request({ method: 'resources/templates/list', params }, ResultSchema),
+      { resourceTemplates: templates, nextCursor: 'next' },
+    );
   }
   const uri = 'ui://fixture/document';
   assert.equal((await f.frontend.readResource({ uri })).contents[0].text, 'Provider data');
@@ -393,7 +397,7 @@ test('general templates remain available while concrete local reads stay local',
   assert.match(panel.contents[0].text, /Your GitLab connection/);
   await assert.rejects(
     f.frontend.readResource({ uri: 'ui://gitlab-mcp-local/document' }),
-    (error) => error.code === -32002,
+    resourceNotFound('ui://gitlab-mcp-local/document'),
   );
   assert.deepEqual(reads, [uri]);
 });
@@ -405,7 +409,7 @@ test('template catalogs require a valid template array', async (t) => {
     await f.select(async () => response);
     await assert.rejects(
       f.frontend.request({ method: 'resources/templates/list' }, ResultSchema),
-      (error) => error.code === ErrorCode.InternalError,
+      (error) => error.code === ProtocolErrorCode.InternalError,
     );
   }
 });
@@ -451,7 +455,8 @@ test('backend templates and binary resource contents pass through unchanged', as
         }
       : { contents, _meta: { fixture: 'read' } },
   );
-  const first = await f.frontend.listResourceTemplates();
+  // A raw request observes the first page: the typed listing walks every page.
+  const first = await f.frontend.request({ method: 'resources/templates/list' }, ResultSchema);
   assert.deepEqual(first.resourceTemplates, [template]);
   assert.equal(first.nextCursor, '');
   const next = await f.frontend.listResourceTemplates({ cursor: first.nextCursor });
@@ -476,7 +481,7 @@ test('backend read contents cannot claim the local resource namespace', async (t
     await f.select(async () => ({ contents }));
     await assert.rejects(
       f.frontend.readResource({ uri: 'fixture://document' }),
-      (error) => error.code === ErrorCode.InvalidRequest,
+      (error) => error.code === ProtocolErrorCode.InvalidRequest,
     );
   }
 });
@@ -504,14 +509,15 @@ test('backend read URI checks preserve unrelated response fields', async (t) => 
   }
 });
 
-// Not-found and permission errors must keep their JSON-RPC code and structured data.
+// Not-found and permission errors must keep their JSON-RPC code and structured data. A
+// missing resource is -32602 on every protocol revision (SEP-2164).
 for (const method of ['listResources', 'listResourceTemplates', 'readResource']) {
   test(`${method} preserves backend errors`, async (t) => {
     const f = await fixture(t);
-    const code = method === 'readResource' ? -32002 : -32003;
+    const code = method === 'readResource' ? ProtocolErrorCode.InvalidParams : -32003;
     const data = { fixture: 'permission', detail: { required: 'read' } };
     await f.select(async () => {
-      throw new McpError(code, 'Fixture denial', data);
+      throw new ProtocolError(code, 'Fixture denial', data);
     });
     await assert.rejects(f.frontend[method]({ uri: 'fixture://private' }), (error) => {
       assert.equal(error.code, code);
@@ -526,7 +532,7 @@ for (const method of ['listResources', 'listResourceTemplates', 'readResource'])
 test('catalogs and notifications follow connection changes and reconnection', async (t) => {
   const f = await fixture(t);
   let notifications = 0;
-  f.frontend.setNotificationHandler(ResourceListChangedNotificationSchema, () => {
+  f.frontend.setNotificationHandler('notifications/resources/list_changed', () => {
     notifications++;
   });
   const select = (uri) => f.select(async () => ({ resources: [{ uri, name: uri }] }));
@@ -561,7 +567,7 @@ test('an in-flight listing is rejected after switching backends', async (t) => {
   });
   const pending = assert.rejects(
     f.frontend.listResources(),
-    (error) => error.code === ErrorCode.InvalidRequest,
+    (error) => error.code === ProtocolErrorCode.InvalidRequest,
   );
   await started.promise;
   await f.select(async () => ({ resources: [] }));
@@ -580,10 +586,10 @@ test('template fallback rejects an obsolete backend result', async (t) => {
   });
   const pending = assert.rejects(
     f.frontend.listResourceTemplates(),
-    (error) => error.code === ErrorCode.InvalidRequest,
+    (error) => error.code === ProtocolErrorCode.InvalidRequest,
   );
   await started.promise;
   await f.select(async () => ({ resourceTemplates: [] }));
-  finish.reject(new McpError(ErrorCode.MethodNotFound, 'No old templates'));
+  finish.reject(new ProtocolError(ProtocolErrorCode.MethodNotFound, 'No old templates'));
   await pending;
 });

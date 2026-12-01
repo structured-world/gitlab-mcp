@@ -2,8 +2,8 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { Server } from "@modelcontextprotocol/server";
-import type { Transport } from "@modelcontextprotocol/server";
+import { Server } from '@modelcontextprotocol/server';
+import type { Transport } from '@modelcontextprotocol/server';
 import type { OAuthSession } from '../../src/oauth/types';
 import { createJWT } from '../../src/oauth/token-utils';
 
@@ -227,7 +227,9 @@ it('uses separate OAuth quotas rather than a common NAT or transport quota', asy
     (await request(a.mcpAccessToken, '/mcp', { headers: { 'Mcp-Session-Id': 'other-lost' } }))
       .status,
   ).toBe(404);
-  const limited = await request(a.mcpAccessToken, '/messages?sessionId=other-lost');
+  const limited = await request(a.mcpAccessToken, '/mcp', {
+    headers: { 'Mcp-Session-Id': 'third-lost' },
+  });
   expect(limited.status).toBe(429);
   expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
   expect((await request(b.mcpAccessToken)).status).toBe(404);

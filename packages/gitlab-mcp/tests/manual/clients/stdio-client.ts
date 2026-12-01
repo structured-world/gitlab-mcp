@@ -2,8 +2,8 @@
  * Stdio MCP Client for testing
  */
 
-import type { Transport } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { Transport } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { BaseTestClient } from './client.js';
 
 export class StdioTestClient extends BaseTestClient {

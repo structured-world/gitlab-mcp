@@ -44,7 +44,7 @@ import {
   resetSessionManager,
   STDIO_SESSION_ID,
 } from '../../src/session-manager';
-import { Server } from "@modelcontextprotocol/server";
+import { Server } from '@modelcontextprotocol/server';
 import { setupHandlers } from '../../src/handlers';
 import { logWarn } from '../../src/logger';
 

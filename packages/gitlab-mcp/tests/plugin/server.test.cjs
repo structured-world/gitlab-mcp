@@ -4,10 +4,10 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { runtimeRequire } = require('./runtime.cjs');
-const { Client } = runtimeRequire('@modelcontextprotocol/sdk/client/index.js');
-const { Server } = runtimeRequire('@modelcontextprotocol/sdk/server/index.js');
-const { InMemoryTransport } = runtimeRequire('@modelcontextprotocol/sdk/inMemory.js');
-const { ResultSchema, McpError, ErrorCode } = runtimeRequire('@modelcontextprotocol/sdk/types.js');
+// Both halves of a linked pair come from one package: each bundles its own copy.
+const { Client, InMemoryTransport } = runtimeRequire('@modelcontextprotocol/client');
+const { ProtocolError, ProtocolErrorCode, Server } = runtimeRequire('@modelcontextprotocol/server');
+const { ResultSchema } = runtimeRequire('@modelcontextprotocol/core');
 const { Connections } = runtimeRequire('./connections.js');
 const { ConnectionStore } = runtimeRequire('./connection-store.js');
 const { createPluginServer } = runtimeRequire('./server.js');
@@ -41,7 +41,7 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
     layout: [],
   };
   const failure = { content: [{ type: 'text', text: 'settings unavailable' }], isError: true };
-  backend.fallbackRequestHandler = async (request, extra) => {
+  backend.fallbackRequestHandler = async (request, ctx) => {
     if (request.method === 'tools/list')
       return {
         tools: [
@@ -66,15 +66,18 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
     if (request.method === 'prompts/get')
       return { messages: [{ role: 'user', content: { type: 'text', text: 'fixture prompt' } }] };
     if (request.params.name === 'get_settings') {
-      if (settingsError === 'rpc') throw new McpError(ErrorCode.InternalError, 'Fixture outage.');
+      if (settingsError === 'rpc')
+        throw new ProtocolError(ProtocolErrorCode.InternalError, 'Fixture outage.');
       return settingsError ? failure : { content: [], structuredContent: settings };
     }
     if (request.params.name === 'update_settings')
       return { content: [], structuredContent: request.params.arguments };
     if (request.params.name === 'rpc_error')
-      throw new McpError(ErrorCode.InvalidParams, 'Fixture validation.', { fixture: true });
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Fixture validation.', {
+        fixture: true,
+      });
     if (request.params.name === 'progress')
-      await extra.sendNotification({
+      await ctx.mcpReq.notify({
         method: 'notifications/progress',
         params: { progressToken: request.params._meta.progressToken, progress: 1, total: 1 },
       });
@@ -155,7 +158,7 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
       await assert.rejects(
         call('fixture'),
         (error) =>
-          error.code === ErrorCode.InternalError &&
+          error.code === ProtocolErrorCode.InternalError &&
           error.message.includes('outcome may be unknown') &&
           !error.message.includes('synthetic-transport-secret'),
       );
@@ -168,7 +171,8 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
       backendClient.request = request;
       connections.active = selected;
     }
-    const first = await frontend.listTools();
+    // Raw requests observe the first page: the typed listings walk every page.
+    const first = await frontend.request({ method: 'tools/list' }, ResultSchema);
     assert(first.tools.some((tool) => tool.name === 'gitlab_plugin_connection'));
     assert.equal(first.nextCursor, 'next-tools');
     const page = await frontend.listTools({ cursor: '' });
@@ -177,7 +181,10 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
       ['get_profile'],
     );
     assert.deepEqual(page._meta, { fixture: 'tools' });
-    assert.equal((await frontend.listResources()).resources.length, 2);
+    assert.equal(
+      (await frontend.request({ method: 'resources/list' }, ResultSchema)).resources.length,
+      2,
+    );
     assert.deepEqual(
       (await frontend.listResources({ cursor: '' })).resources.map((resource) => resource.uri),
       ['fixture://document'],
@@ -210,7 +217,7 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
     settingsError = false;
     await assert.rejects(
       call('rpc_error'),
-      (error) => error.code === ErrorCode.InvalidParams && error.data.fixture,
+      (error) => error.code === ProtocolErrorCode.InvalidParams && error.data.fixture,
     );
     const progress = [];
     await frontend.request(

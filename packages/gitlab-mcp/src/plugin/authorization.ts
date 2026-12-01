@@ -1,8 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { OAuthTokensSchema } from "@modelcontextprotocol/core";
-import { fetchWithinOrigin } from "@modelcontextprotocol/client";
-import type { OAuthClientProvider, OAuthDiscoveryState, OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens, FetchLike } from "@modelcontextprotocol/client";
+import { OAuthTokensSchema } from '@modelcontextprotocol/core';
+import type {
+  FetchLike,
+  OAuthClientInformationMixed,
+  OAuthClientMetadata,
+  OAuthClientProvider,
+  OAuthDiscoveryState,
+  OAuthTokens,
+} from '@modelcontextprotocol/client';
 import type { RemoteAuthorization } from './connection-store';
 import { SavedOAuthTokens } from './connection-store';
 import { RefreshGuard } from './refresh-guard';
@@ -19,7 +25,8 @@ export class ConnectionAuthorization implements OAuthClientProvider {
   private callback?: Server;
   private timer?: NodeJS.Timeout;
   authorizationUrl?: string;
-  onCode?: (code: string) => Promise<void>;
+  /** Receives the callback parameters: the SDK reads `code` and validates `iss` (RFC 9207). */
+  onCode?: (params: URLSearchParams) => Promise<void>;
   onFailure?: () => void;
   interactive = false;
   private readonly abort = new AbortController();
@@ -67,7 +74,10 @@ export class ConnectionAuthorization implements OAuthClientProvider {
     )
       return Response.json(tokens);
     const issuer = tokens.issuer;
-    const response = await fetchWithinOrigin(fetch)(url, init);
+    // The SDK calls this fetch with `redirect: 'manual'` and follows same-origin redirects
+    // itself, calling again with the target; a redirect goes back to it untouched.
+    const response = await fetch(url, init);
+    if (response.status >= 300 && response.status < 400) return response;
     const value: unknown = await response.json();
     this.abort.signal.throwIfAborted();
     if (!response.ok) return this.refreshError(response.status, value);
@@ -189,6 +199,9 @@ export class ConnectionAuthorization implements OAuthClientProvider {
         response.writeHead(400).end('Invalid authorization callback.');
         return;
       }
+      // A callback from another authorization server is refused here, before the one-shot
+      // listener is spent, so it cannot end a sign-in still waiting for the real one. The SDK
+      // checks `iss` again when the code is exchanged (RFC 9207).
       const issuer = this.data.discovery?.authorizationServerUrl;
       if (url.searchParams.has('iss') && url.searchParams.get('iss') !== String(issuer)) {
         response.writeHead(400).end('Invalid authorization issuer.');
@@ -208,7 +221,7 @@ export class ConnectionAuthorization implements OAuthClientProvider {
         this.onFailure?.();
         return;
       }
-      void this.onCode?.(code).catch(() => this.onFailure?.());
+      void this.onCode?.(url.searchParams).catch(() => this.onFailure?.());
     });
     this.callback = callback;
     await new Promise<void>((resolve, reject) => {

@@ -11,6 +11,7 @@ import {
   getFilteredContextTools,
 } from '../../../../src/entities/context/registry';
 import { formatToolResult } from '../../../../src/utils/tool-result';
+import { structuredObject } from '../../helpers/structured-content';
 
 describe('contextToolRegistry', () => {
   it('should export manage_context tool', () => {
@@ -92,10 +93,11 @@ describe('tool handler', () => {
 
     // Validate the declared native output and preserve the existing Claude JSON.
     const result = formatToolResult(await tool.handler({ action: 'show' }), tool);
-    expect(result.structuredContent?.action).toBe('show');
-    expect(result.structuredContent?.data).toHaveProperty('host');
+    const structured = structuredObject(result);
+    expect(structured.action).toBe('show');
+    expect(structured.data).toHaveProperty('host');
     expect(result.content).toEqual([
-      { type: 'text', text: JSON.stringify(result.structuredContent?.data, null, 2) },
+      { type: 'text', text: JSON.stringify(structured.data, null, 2) },
     ]);
   });
 
@@ -106,10 +108,11 @@ describe('tool handler', () => {
 
     const result = formatToolResult(await tool.handler({ action: 'list_presets' }), tool);
 
-    expect(result.structuredContent?.action).toBe('list_presets');
-    expect(Array.isArray(result.structuredContent?.data)).toBe(true);
+    const structured = structuredObject(result);
+    expect(structured.action).toBe('list_presets');
+    expect(Array.isArray(structured.data)).toBe(true);
     expect(result.content).toEqual([
-      { type: 'text', text: JSON.stringify(result.structuredContent?.data, null, 2) },
+      { type: 'text', text: JSON.stringify(structured.data, null, 2) },
     ]);
   });
 

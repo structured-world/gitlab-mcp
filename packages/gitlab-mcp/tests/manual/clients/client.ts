@@ -2,8 +2,8 @@
  * MCP Client Interface and error classes for testing
  */
 
-import { Client, CallToolResult, ListToolsResult } from "@modelcontextprotocol/client";
-import type { Transport } from "@modelcontextprotocol/client";
+import { Client, CallToolResult, ListToolsResult } from '@modelcontextprotocol/client';
+import type { Transport } from '@modelcontextprotocol/client';
 
 export interface MCPClientInterface {
   /**

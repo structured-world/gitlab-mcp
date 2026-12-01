@@ -158,7 +158,7 @@ jest.mock('../../src/session-manager', () => ({
   STDIO_SESSION_ID: '__TEST_STDIO__',
 }));
 
-import type { Server as _Server } from "@modelcontextprotocol/server";
+import type { Server as _Server } from '@modelcontextprotocol/server';
 import { startServer, sendToolsListChangedNotification } from '../../src/server';
 import {
   warmTagMatchers,

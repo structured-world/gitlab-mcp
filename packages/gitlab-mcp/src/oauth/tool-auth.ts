@@ -7,8 +7,8 @@
  * own reconnect flow instead of asking for a token in chat.
  */
 
-import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { loadOAuthConfig } from './config';
 import { getTokenContext } from './token-context';
 import { defaultResource, resourceMetadataUrl } from './resource';

@@ -1,5 +1,5 @@
-import { Server, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import type { CallToolRequest, CallToolResult } from "@modelcontextprotocol/server";
+import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
+import type { CallToolRequest, CallToolResult } from '@modelcontextprotocol/server';
 import {
   SETTINGS_PANEL_RESOURCE_META,
   SETTINGS_PANEL_URI,
@@ -1069,7 +1069,10 @@ export async function setupHandlers(server: Server): Promise<void> {
     const rejection = resourceScopeRejection();
     if (rejection) throw rejection;
     if (request.params.uri !== SETTINGS_PANEL_URI) {
-      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown resource: ${request.params.uri}`);
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Unknown resource: ${request.params.uri}`,
+      );
     }
     return {
       contents: [
@@ -1221,16 +1224,19 @@ export async function setupHandlers(server: Server): Promise<void> {
         inputSchema = cleanedSchema;
       }
 
+      // Every listed input schema is an object schema; the spec types require the literal.
+      const objectSchema = { ...inputSchema, type: 'object' as const };
+
       // A tool that declares its own schemes keeps them.
       if (!securitySchemes || tool._meta?.securitySchemes !== undefined) {
-        return { ...tool, inputSchema };
+        return { ...tool, inputSchema: objectSchema };
       }
       // A tool that opens an app panel also needs the panel resource read. Mirrored in _meta
       // for clients whose descriptor schema drops unknown top-level fields.
       const schemes = tool._meta?.ui ? APP_PANEL_SECURITY_SCHEMES : securitySchemes;
       return {
         ...tool,
-        inputSchema,
+        inputSchema: objectSchema,
         securitySchemes: schemes,
         _meta: { ...tool._meta, securitySchemes: schemes },
       };
@@ -1244,7 +1250,6 @@ export async function setupHandlers(server: Server): Promise<void> {
   // cannot be used now lists the connection's own; every call is refused until it switches.
   server.setRequestHandler('tools/list', async (_request, ctx) => {
     try {
-      /* @mcp-codemod-error The context object is forwarded to listTools(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
       return await withChatAccount(ctx?.sessionId, () => listTools(ctx));
     } catch (error) {
       if (!(error instanceof AccountUnavailableError)) throw error;
@@ -1515,7 +1520,6 @@ export async function setupHandlers(server: Server): Promise<void> {
       server,
       async () => {
         try {
-          /* @mcp-codemod-error The context object is forwarded to callTool(…) — its property shape changed in v2 (e.g. extra.signal is now ctx.mcpReq.signal, extra.sendRequest is ctx.mcpReq.send). Update the helper's parameter type and property accesses. */
           if (managesAccounts(request)) return await callTool(request, ctx, deadline);
           let running = false;
           const call = withChatAccount(ctx?.sessionId, async () => {

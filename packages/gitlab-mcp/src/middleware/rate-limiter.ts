@@ -98,11 +98,8 @@ function authenticatedSessionId(
   if (oauthEnabled) return undefined;
 
   // An MCP session ID counts only when it names a session this process holds: any client
-  // can send one, and a made-up one must not lift the per-IP limit. Streamable HTTP sends
-  // it in a header, the SSE transport in the query of POST /messages.
-  const headerSessionId = req.headers['mcp-session-id'];
-  const sseSessionId = req.path === '/messages' ? req.query?.sessionId : undefined;
-  const mcpSessionId = typeof headerSessionId === 'string' ? headerSessionId : sseSessionId;
+  // can send one, and a made-up one must not lift the per-IP limit.
+  const mcpSessionId = req.headers['mcp-session-id'];
   return typeof mcpSessionId === 'string' && getSessionManager().hasSession(mcpSessionId)
     ? mcpSessionId
     : undefined;

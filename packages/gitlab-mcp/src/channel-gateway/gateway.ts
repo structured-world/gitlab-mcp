@@ -1,8 +1,14 @@
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { Server, SdkErrorCode, SdkError } from "@modelcontextprotocol/server";
-import type { CallToolResult, ListResourcesResult, ListToolsResult, ReadResourceResult } from "@modelcontextprotocol/server";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { Client } from "@modelcontextprotocol/client";
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { Server } from '@modelcontextprotocol/server';
+import type {
+  CallToolResult,
+  ListResourcesResult,
+  ListToolsResult,
+  ReadResourceResult,
+} from '@modelcontextprotocol/server';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+// The downstream client raises ConnectionClosed: match it with the client package's class.
+import { Client, SdkError, SdkErrorCode } from '@modelcontextprotocol/client';
 import { MCP_APPS_EXTENSION } from '../mcp-apps';
 import { Interceptor } from './interceptor';
 import { formatEvent } from './format';

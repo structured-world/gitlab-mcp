@@ -1,6 +1,7 @@
 import { RegistryManager } from '../../../src/registry-manager';
 import { ConnectionManager } from '../../../src/services/ConnectionManager';
 import { formatToolResult } from '../../../src/utils/tool-result';
+import { structuredObject } from '../../unit/helpers/structured-content';
 
 /**
  * Integration Test Helper for RegistryManager
@@ -61,7 +62,7 @@ export class IntegrationTestHelper {
     const tool = this.registryManager.getTool(toolName);
     if (tool?.resultFormat === 'mcp') {
       // Run production validation, then return domain data to existing schema suites.
-      return formatToolResult(result, tool).structuredContent?.data;
+      return structuredObject(formatToolResult(result, tool)).data;
     }
     return result;
   }

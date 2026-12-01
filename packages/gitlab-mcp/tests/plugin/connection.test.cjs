@@ -6,14 +6,12 @@ const { mkdtempSync, rmSync, mkdirSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { runtimeRequire } = require('./runtime.cjs');
-const { Client } = runtimeRequire('@modelcontextprotocol/sdk/client/index.js');
-const { InMemoryTransport } = runtimeRequire('@modelcontextprotocol/sdk/inMemory.js');
-const { StdioClientTransport } = runtimeRequire('@modelcontextprotocol/sdk/client/stdio.js');
-const { ResultSchema } = runtimeRequire('@modelcontextprotocol/sdk/types.js');
-const { Server } = runtimeRequire('@modelcontextprotocol/sdk/server/index.js');
-const { StreamableHTTPServerTransport } = runtimeRequire(
-  '@modelcontextprotocol/sdk/server/streamableHttp.js',
-);
+// Both halves of a linked pair come from one package: each bundles its own copy.
+const { Client, InMemoryTransport } = runtimeRequire('@modelcontextprotocol/client');
+const { StdioClientTransport } = runtimeRequire('@modelcontextprotocol/client/stdio');
+const { ResultSchema } = runtimeRequire('@modelcontextprotocol/core');
+const { Server } = runtimeRequire('@modelcontextprotocol/server');
+const { NodeStreamableHTTPServerTransport } = runtimeRequire('@modelcontextprotocol/node');
 const { createServer } = require('node:http');
 const { DatabaseSync } = require('node:sqlite');
 const { ConnectionStore } = runtimeRequire('./connection-store.js');
@@ -70,9 +68,7 @@ test(
 
 test('one SDK deadline bounds paginated connection qualification', async (t) => {
   // Individually successful pages must not let a broken endpoint keep setup running forever.
-  const { DEFAULT_REQUEST_TIMEOUT_MSEC } = runtimeRequire(
-    '@modelcontextprotocol/sdk/shared/protocol.js',
-  );
+  const { DEFAULT_REQUEST_TIMEOUT_MSEC } = runtimeRequire('@modelcontextprotocol/client');
   const dir = mkdtempSync(join(tmpdir(), 'gitlab-plugin-deadline-'));
   const connections = new Connections(new ConnectionStore(dir));
   const controller = new AbortController();
@@ -469,7 +465,7 @@ test(
         }
         return payload;
       };
-      const transport = new StreamableHTTPServerTransport({
+      const transport = new NodeStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
       });
@@ -514,7 +510,8 @@ test(
         0,
       );
       assert.equal(status.state, 'connected', JSON.stringify(status));
-      const list = await client.listTools();
+      // A raw request observes the first page: the typed listTools() walks every page.
+      const list = await client.request({ method: 'tools/list' }, ResultSchema);
       assert.deepEqual(list.tools.find((t) => t.name === 'read_fixture')._meta, {
         custom: 'preserved',
       });

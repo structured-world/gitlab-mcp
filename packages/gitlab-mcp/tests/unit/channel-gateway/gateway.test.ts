@@ -7,8 +7,7 @@
  * watch -> channel-notification path, reconnect-with-backoff, and the bounded
  * request buffer (backpressure + connect timeout).
  */
-import { SdkErrorCode, SdkError } from "@modelcontextprotocol/server";
-import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, ToolListChangedNotificationSchema } from "@modelcontextprotocol/core";
+import { SdkError, SdkErrorCode } from '@modelcontextprotocol/client';
 
 // Shared mock surfaces (must be `mock`-prefixed to be usable in jest.mock factories).
 const mockClientConnect = jest.fn<Promise<void>, [unknown]>();
@@ -27,7 +26,9 @@ const mockTransportClose = jest.fn();
 // The most recently constructed downstream transport, so a test can fire onclose.
 let mockTransportInstance: { onclose?: () => void; close: jest.Mock; closed?: boolean };
 
+// Only the Client is replaced: the gateway matches errors against the real SdkError class.
 jest.mock('@modelcontextprotocol/client', () => ({
+  ...jest.requireActual<object>('@modelcontextprotocol/client'),
   Client: jest.fn().mockImplementation(() => {
     const transport = mockTransportInstance;
     return {
@@ -82,9 +83,9 @@ const baseConfig: GatewayConfig = {
 };
 
 const callTool = (name: string, args: Record<string, unknown> = {}): Promise<unknown> =>
-  mockServerHandlers.get(CallToolRequestSchema)!({ params: { name, arguments: args } });
+  mockServerHandlers.get('tools/call')!({ params: { name, arguments: args } });
 
-const listTools = (): Promise<unknown> => mockServerHandlers.get(ListToolsRequestSchema)!({});
+const listTools = (): Promise<unknown> => mockServerHandlers.get('tools/list')!({});
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -103,8 +104,8 @@ describe('ChannelGateway', () => {
   it('registers ListTools and CallTool handlers on construction', () => {
     const gw = new ChannelGateway(baseConfig);
     expect(gw).toBeInstanceOf(ChannelGateway);
-    expect(mockServerHandlers.has(ListToolsRequestSchema)).toBe(true);
-    expect(mockServerHandlers.has(CallToolRequestSchema)).toBe(true);
+    expect(mockServerHandlers.has('tools/list')).toBe(true);
+    expect(mockServerHandlers.has('tools/call')).toBe(true);
   });
 
   // MCP Apps is negotiated: a host renders the forwarded ui:// panel only when the server
@@ -129,7 +130,7 @@ describe('ChannelGateway', () => {
     const gw = new ChannelGateway(baseConfig);
     await gw.start();
 
-    const result = await mockServerHandlers.get(ListToolsRequestSchema)!({});
+    const result = await mockServerHandlers.get('tools/list')!({});
 
     expect(result).toEqual({ tools });
   });
@@ -148,14 +149,14 @@ describe('ChannelGateway', () => {
 
     expect(mockServerOptions?.capabilities).toHaveProperty('resources');
     const listParams = { cursor: 'c1' };
-    expect(
-      await mockServerHandlers.get(ListResourcesRequestSchema)!({ params: listParams }),
-    ).toEqual(listing);
+    expect(await mockServerHandlers.get('resources/list')!({ params: listParams })).toEqual(
+      listing,
+    );
     expect(mockClientListResources).toHaveBeenCalledWith(listParams);
     const readParams = { uri: 'ui://gitlab-mcp/panel.html' };
-    expect(
-      await mockServerHandlers.get(ReadResourceRequestSchema)!({ params: readParams }),
-    ).toEqual(content);
+    expect(await mockServerHandlers.get('resources/read')!({ params: readParams })).toEqual(
+      content,
+    );
     expect(mockClientReadResource).toHaveBeenCalledWith(readParams);
     await gw.stop();
   });
@@ -165,7 +166,7 @@ describe('ChannelGateway', () => {
     const gw = new ChannelGateway({ ...baseConfig, maxQueued: 0 });
     expect(gw).toBeInstanceOf(ChannelGateway);
     await expect(
-      mockServerHandlers.get(ReadResourceRequestSchema)!({ params: { uri: 'ui://x' } }),
+      mockServerHandlers.get('resources/read')!({ params: { uri: 'ui://x' } }),
     ).rejects.toThrow(/buffer full/);
     expect(mockClientReadResource).not.toHaveBeenCalled();
   });
@@ -246,7 +247,7 @@ describe('ChannelGateway', () => {
     const gw = new ChannelGateway(baseConfig);
     await gw.start();
     await listTools();
-    await mockServerHandlers.get(ListToolsRequestSchema)!({ params: cursor ? { cursor } : {} });
+    await mockServerHandlers.get('tools/list')!({ params: cursor ? { cursor } : {} });
     dropLinkOnNextCall();
 
     try {
@@ -362,7 +363,7 @@ describe('ChannelGateway', () => {
     await gw.start();
 
     expect(mockServerOptions?.capabilities).toMatchObject({ tools: { listChanged: true } });
-    mockClientNotificationHandlers.get(ToolListChangedNotificationSchema)!({
+    mockClientNotificationHandlers.get('notifications/tools/list_changed')!({
       method: 'notifications/tools/list_changed',
     });
 
@@ -381,7 +382,7 @@ describe('ChannelGateway', () => {
     const gw = new ChannelGateway(baseConfig);
     await gw.start();
     const params = { cursor: 'previous-page' };
-    const result = await mockServerHandlers.get(ListToolsRequestSchema)!({ params });
+    const result = await mockServerHandlers.get('tools/list')!({ params });
     expect(mockClientListTools).toHaveBeenCalledWith(params);
     expect(result).toEqual(catalog);
     await gw.stop();

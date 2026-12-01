@@ -1,5 +1,5 @@
-import { CallToolResultSchema } from "@modelcontextprotocol/core";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { CallToolResultSchema } from '@modelcontextprotocol/core';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';

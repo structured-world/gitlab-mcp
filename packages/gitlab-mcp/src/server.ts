@@ -1,6 +1,5 @@
-import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { SSEServerTransport } from "@modelcontextprotocol/server-legacy/sse";
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import express, { Express } from 'express';
 import * as crypto from 'crypto';
 import * as http from 'http';
@@ -112,8 +111,7 @@ function ownedBy(
   return owned.owner === (locals?.oauthSessionId as string | undefined);
 }
 
-/** Determine why an SSE/streaming connection closed.
- *  Shared between legacy SSE and StreamableHTTP GET close handlers. */
+/** Determine why a StreamableHTTP response stream closed. */
 function resolveCloseReason(
   socketError: string | undefined,
   res: express.Response,
@@ -378,12 +376,10 @@ function determineTransportMode(): TransportMode {
     return 'stdio';
   }
 
-  // If PORT environment variable is present, start in dual transport mode (SSE + StreamableHTTP)
+  // If PORT environment variable is present, serve Streamable HTTP
   if (process.env.PORT) {
-    logInfo(
-      'Selected dual transport mode (SSE + StreamableHTTP) - PORT environment variable detected',
-    );
-    return 'dual';
+    logInfo('Selected StreamableHTTP mode - PORT environment variable detected');
+    return 'http';
   }
 
   // Default to stdio mode when no PORT is specified
@@ -452,8 +448,8 @@ export async function startServer(): Promise<void> {
       break;
     }
 
-    case 'dual': {
-      logInfo('Setting up dual transport mode (SSE + StreamableHTTP)...');
+    case 'http': {
+      logInfo('Setting up StreamableHTTP transport...');
       const app = express();
 
       // Cover parser error responses as well as transport writes with the write timeout.
@@ -591,149 +587,17 @@ export async function startServer(): Promise<void> {
         authenticateMcpTransports(app, createOAuthMiddleware(rateLimit));
       }
 
-      // Transport storage for both SSE and StreamableHTTP
       // Each transport belongs to the OAuth session that opened it (none in static-token
       // mode); a request of another account never reaches it, even with a leaked id.
-      const sseTransports = new Map<string, OwnedTransport<SSEServerTransport>>();
-      const streamableTransports = new Map<string, OwnedTransport<NodeStreamableHTTPServerTransport>>();
+      const streamableTransports = new Map<
+        string,
+        OwnedTransport<NodeStreamableHTTPServerTransport>
+      >();
 
       const parseMcpBody = mcpJsonBodyParser(MCP_REQUEST_BODY_LIMIT);
       app.route(['/', '/mcp']).post(parseMcpBody);
-      app.route('/messages').post((req, res, next) => {
-        const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
-        const owned = sseTransports.get(sessionId);
-        // Refuse unknown or foreign sessions before accepting their message bodies.
-        if (!owned || !ownedBy(owned, res.locals)) {
-          res.status(404).json({ error: 'Session not found' });
-          return;
-        }
-        next();
-      }, parseMcpBody);
 
-      // SSE Transport Endpoints (backwards compatibility)
-      app.get('/sse', async (req, res) => {
-        logDebug('SSE endpoint hit!');
-        const transport = new SSEServerTransport('/messages', res);
-        const sessionId = transport.sessionId;
-        const clientIp = getIpAddress(req);
-
-        // Update request stack with SSE session ID (middleware has no session ID for initial GET)
-        const accessLogRequestId = res.locals?.accessLogRequestId as string | undefined;
-        if (accessLogRequestId) {
-          requestTracker.setSessionId(accessLogRequestId, sessionId);
-        }
-
-        try {
-          // Each SSE session gets its own Server instance
-          await sessionManager.createSession(sessionId, transport);
-          sseTransports.set(sessionId, {
-            transport,
-            owner: res.locals?.oauthSessionId as string | undefined,
-          });
-          logDebug('SSE transport created with session', { sessionId });
-
-          // Track connection for access logging
-          connectionTracker.openConnection(sessionId, clientIp);
-          // Count the initial GET /sse request that established this connection
-          connectionTracker.incrementRequests(sessionId);
-        } catch (error: unknown) {
-          logError('Failed to create SSE session', { err: error, sessionId });
-          if (!res.headersSent) {
-            res.status(500).end();
-          }
-          return;
-        }
-
-        // Start SSE heartbeat to keep connection alive through proxies
-        const stopHeartbeat = startSseHeartbeat(res, sessionId);
-
-        // Track socket errors for disconnect reason logging.
-        // The listener comes back off when the response closes: a keep-alive socket
-        // outlives the response it served, so an attached listener would survive into
-        // whatever request reuses that socket next.
-        let socketError: string | undefined;
-        const socket = res.socket;
-        const onSocketError = (err: NodeJS.ErrnoException) => {
-          socketError = err.code ?? err.message;
-          logWarn('SSE socket error', {
-            sessionId,
-            error: err.message,
-            code: err.code,
-            reason: 'socket_error',
-          });
-        };
-        if (socket) {
-          socket.on('error', onSocketError);
-        }
-
-        // Clean up session when client disconnects
-        res.on('close', () => {
-          stopHeartbeat();
-          socket?.removeListener('error', onSocketError);
-          sseTransports.delete(sessionId);
-
-          const reason = resolveCloseReason(socketError, res);
-
-          logInfo('SSE session disconnected', { sessionId, reason });
-          connectionTracker.closeConnection(sessionId, reason);
-
-          sessionManager.removeSession(sessionId).catch((error: unknown) => {
-            logDebug('Error removing SSE session on disconnect', { err: error, sessionId });
-          });
-        });
-      });
-
-      app.post('/messages', async (req, res): Promise<void> => {
-        logDebug('SSE messages endpoint hit!');
-        const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
-        const owned = sseTransports.get(sessionId);
-
-        if (!owned || !ownedBy(owned, res.locals)) {
-          res.status(404).json({ error: 'Session not found' });
-          return;
-        }
-
-        // Increment request count for connection tracking (SSE mode)
-        connectionTracker.incrementRequests(sessionId);
-
-        // Get access log request ID from middleware (res.locals may be undefined in tests)
-        const accessLogRequestId = res.locals?.accessLogRequestId as string | undefined;
-
-        // Update request stack with SSE session ID (middleware uses header, SSE uses query param)
-        if (accessLogRequestId) {
-          requestTracker.setSessionId(accessLogRequestId, sessionId);
-        }
-
-        try {
-          sessionManager.touchSession(sessionId);
-          const { transport } = owned;
-
-          // Wrap in request context for access logging so handlers can track tool calls,
-          // and in the account's token context when the request was authenticated
-          const tokenContext = tokenContextFromLocals(res.locals);
-          const doHandle = async () => {
-            const handle = () => transport.handlePostMessage(req, res, req.body);
-            if (tokenContext) {
-              await runWithTokenContext(tokenContext, handle);
-            } else {
-              await handle();
-            }
-          };
-
-          if (accessLogRequestId) {
-            await runWithRequestContextAsync(accessLogRequestId, doHandle);
-          } else {
-            await doHandle();
-          }
-        } catch (error: unknown) {
-          logError('Error handling SSE message', { err: error });
-          if (!res.headersSent) {
-            res.status(500).json({ error: 'Internal server error' });
-          }
-        }
-      });
-
-      // StreamableHTTP Transport Endpoint (modern, supports both GET SSE and POST JSON-RPC)
+      // StreamableHTTP Transport Endpoint (GET opens the notification stream, POST carries JSON-RPC)
       // Also mounted at "/" for Claude.ai custom connector compatibility
       app.all(['/', '/mcp'], async (req, res) => {
         const sessionId = req.headers['mcp-session-id'] as string;
@@ -944,12 +808,7 @@ export async function startServer(): Promise<void> {
         if (isTLSEnabled()) {
           logInfo('TLS/HTTPS enabled');
         }
-        logInfo('Dual Transport Mode Active');
-        logInfo('SSE endpoint', { endpoint: `${url}/sse`, note: 'backwards compatibility' });
-        logInfo('StreamableHTTP endpoint', {
-          endpoint: `${url}/mcp`,
-          note: 'modern, supports SSE + JSON-RPC',
-        });
+        logInfo('StreamableHTTP endpoint', { endpoint: `${url}/mcp` });
         if (isOAuthEnabled()) {
           logInfo('OAuth Mode Active');
           logInfo('OAuth metadata', { endpoint: `${url}/.well-known/oauth-authorization-server` });
@@ -965,7 +824,6 @@ export async function startServer(): Promise<void> {
             responseWriteTimeoutMs: RESPONSE_WRITE_TIMEOUT_MS,
           });
         }
-        logInfo('Clients can use either transport as needed');
       });
       break;
     }

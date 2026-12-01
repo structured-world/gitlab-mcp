@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
-import { CallToolRequestSchema, CallToolResultSchema } from "@modelcontextprotocol/core";
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/server/validators/ajv';
+import { CallToolRequestSchema, CallToolResultSchema } from '@modelcontextprotocol/core';
 
 /** Validate the envelope independently of the client's display representation. */
 export function validateEnvelope(result, tool) {

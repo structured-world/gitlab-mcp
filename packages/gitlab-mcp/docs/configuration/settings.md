@@ -194,6 +194,9 @@ Clients that support MCP Apps show the connection panel when the `open_settings_
 tool runs; the server declares the `io.modelcontextprotocol/ui` extension for it. In the
 panel you can:
 
+- with several linked accounts, choose the account to configure; the panel opens on the
+  connection's own account, or on the one named in the `open_settings_panel` call, and
+  everything below applies to the chosen account only;
 - search your projects and groups and choose where your chats work (**Work here**), or let
   them work everywhere you have access (the preset and read-only mode stay);
 - see what your chats can do: preset, read-only mode and tool groups that are off;

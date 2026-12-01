@@ -580,16 +580,17 @@ const ACCOUNT_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The account a call names and the call without that argument, which no tool schema
- * declares. manage_context declares its own `account` (the one to unlink) and is not
- * passed one, so its arguments stay as they are.
+ * The account a call names and the call without that argument, which the tool's handler
+ * never reads. The account actions of manage_context, whose `account` is the one to unlink,
+ * are dispatched before this (see managesAccounts); its other actions, such as show,
+ * describe the account they name.
  */
 function withoutAccountArgument(request: CallToolRequest): {
   account: string | undefined;
   request: CallToolRequest;
 } {
   const args = request.params.arguments;
-  if (request.params.name === 'manage_context' || !args || !(ACCOUNT_ARGUMENT in args)) {
+  if (!args || !(ACCOUNT_ARGUMENT in args)) {
     return { account: undefined, request };
   }
   const { [ACCOUNT_ARGUMENT]: account, ...rest } = args;

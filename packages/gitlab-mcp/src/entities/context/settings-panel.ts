@@ -66,7 +66,7 @@ section { border: 1px solid var(--border); border-radius: var(--radius); padding
 .muted { color: var(--text-muted); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 label { font-weight: 600; display: block; margin-bottom: 4px; }
-input[type="search"] { width: 100%; padding: 8px; border: 1px solid var(--border);
+input[type="search"], select { width: 100%; padding: 8px; border: 1px solid var(--border);
   border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; }
 button { padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--bg-muted); color: var(--text); font: inherit; cursor: pointer; }
@@ -100,7 +100,12 @@ const SCRIPT = String.raw`
   var nextId = 1;
   var pending = {};
   // busy: a save is in flight; searching: a search is. A search never ends a save.
-  var state = { settings: null, context: null, selected: null, query: '', results: [], busy: false, searching: false };
+  // accounts: the connection's accounts; account: the id of the one the panel configures,
+  // null with a single account; requested: the account the panel was opened for.
+  var state = { settings: null, context: null, selected: null, query: '', results: [], busy: false, searching: false,
+    accounts: [], account: null, requested: null };
+  // Bumped on every switch of account: an answer for the previous account is dropped.
+  var accountGeneration = 0;
 
   function el(id) { return document.getElementById(id); }
   function text(node, value) { node.textContent = value == null ? '' : String(value); }
@@ -139,6 +144,10 @@ const SCRIPT = String.raw`
       return;
     }
     if (message.method === 'ui/notifications/host-context-changed') applyHostContext(message.params);
+    if (message.method === 'ui/notifications/tool-input') {
+      var input = message.params && message.params.arguments;
+      if (input && typeof input.account === 'string') requestAccount(input.account);
+    }
     if (message.method === 'ui/resource-teardown' && message.id !== undefined) {
       post({ jsonrpc: '2.0', id: message.id, result: {} });
     }
@@ -165,8 +174,13 @@ const SCRIPT = String.raw`
       .map(function (p) { return p.text; }).join('\n');
   }
 
+  // A call for the account the panel configures; with a single account it names none.
   function callTool(name, args) {
-    return request('tools/call', { name: name, arguments: args || {} }).then(function (result) {
+    var named = args || {};
+    if (state.account !== null) {
+      named = Object.assign({}, named, { account: state.account });
+    }
+    return request('tools/call', { name: name, arguments: named }).then(function (result) {
       if (result && result.isError) {
         var error = new Error(toolText(result) || 'The tool failed');
         error.toolError = true;
@@ -297,7 +311,8 @@ const SCRIPT = String.raw`
 
   function setBusy(busy) {
     state.busy = busy;
-    ['save-scope', 'work-everywhere', 'check-again'].forEach(function (id) {
+    // The account cannot change under a save: its result is read back for the same account.
+    ['save-scope', 'work-everywhere', 'check-again', 'account'].forEach(function (id) {
       el(id).disabled = busy;
     });
     renderSelection();
@@ -306,10 +321,12 @@ const SCRIPT = String.raw`
 
   // ---- Data: always the server's authoritative state ----
   function reload() {
+    var generation = accountGeneration;
     return Promise.all([
       callTool('get_settings', {}),
       callTool('manage_context', { action: 'show' }),
     ]).then(function (results) {
+      if (generation !== accountGeneration) return;
       state.settings = results[0];
       state.context = results[1].data || results[1];
       renderContext();
@@ -317,12 +334,71 @@ const SCRIPT = String.raw`
   }
 
   function checkHealth() {
+    var generation = accountGeneration;
     text(el('health-status'), 'Checking…');
     el('health-status').className = 'muted';
-    return callTool('check_connection', {}).then(renderHealth).catch(function (error) {
+    return callTool('check_connection', {}).then(function (check) {
+      if (generation === accountGeneration) renderHealth(check);
+    }).catch(function (error) {
+      if (generation !== accountGeneration) return;
       el('health-status').className = 'status-error';
       text(el('health-status'), explain(error));
     });
+  }
+
+  // ---- Accounts: with several, the panel configures the one chosen in its selector ----
+  function loadAccounts() {
+    return callTool('manage_context', { action: 'list_accounts' }).then(function (listed) {
+      var accounts = listed && Array.isArray(listed.data) ? listed.data : [];
+      state.accounts = accounts.length > 1 ? accounts : [];
+    }).catch(function () {
+      // Without the list the panel still configures the connection's own account.
+      state.accounts = [];
+    }).then(function () {
+      var primary = state.accounts.filter(function (account) { return account.primary; })[0];
+      state.account = known(state.requested) ? state.requested
+        : primary ? primary.id
+        : state.accounts.length ? state.accounts[0].id : null;
+      renderAccounts();
+    });
+  }
+
+  function known(id) {
+    return id !== null && state.accounts.some(function (account) { return account.id === id; });
+  }
+
+  function renderAccounts() {
+    var picker = el('account');
+    clear(picker);
+    state.accounts.forEach(function (account) {
+      var option = document.createElement('option');
+      option.value = account.id;
+      text(option, account.label);
+      option.selected = account.id === state.account;
+      picker.appendChild(option);
+    });
+    el('account-row').hidden = state.accounts.length === 0;
+  }
+
+  // Everything shown belongs to one account: switching drops the search, the selection and
+  // the notice of the previous one, and reads the new account's state.
+  function switchAccount(id) {
+    if (!known(id) || id === state.account || state.busy) return;
+    state.account = id;
+    accountGeneration++;
+    renderAccounts();
+    el('search').value = '';
+    search('');
+    state.selected = null;
+    renderSelection();
+    announce('');
+    Promise.all([reload(), checkHealth()]).catch(function (error) { announce(explain(error), 'error'); });
+  }
+
+  // The account the host says the panel was opened for; applied once the accounts are known.
+  function requestAccount(id) {
+    state.requested = id;
+    if (state.accounts.length) switchAccount(id);
   }
 
   var searchTimer = null;
@@ -393,6 +469,7 @@ const SCRIPT = String.raw`
     el('cancel').addEventListener('click', function () { state.selected = null; renderResults(); renderSelection(); announce(''); });
     el('work-everywhere').addEventListener('click', workEverywhere);
     el('check-again').addEventListener('click', checkHealth);
+    el('account').addEventListener('change', function (event) { switchAccount(event.target.value); });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && !state.busy) reload().catch(function () {});
     });
@@ -417,7 +494,7 @@ const SCRIPT = String.raw`
       }
       el('loading').hidden = true;
       el('main').hidden = false;
-      return Promise.all([reload(), checkHealth()]);
+      return loadAccounts().then(function () { return Promise.all([reload(), checkHealth()]); });
     }).catch(function (error) {
       el('loading').hidden = true;
       announce(explain(error), 'error');
@@ -436,6 +513,11 @@ const BODY = `
 </header>
 <p id="loading" class="muted" role="status">Loading…</p>
 <div id="main" hidden>
+  <div id="account-row" hidden>
+    <label for="account">Account to configure</label>
+    <select id="account"></select>
+    <p class="muted">Each account has its own settings; the sections below are for this one.</p>
+  </div>
   <section aria-labelledby="where-title">
     <h2 id="where-title">Where to work</h2>
     <dl>

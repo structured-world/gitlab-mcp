@@ -141,7 +141,7 @@ export const contextToolRegistry: ToolRegistry = new Map<string, EnhancedToolDef
       name: SETTINGS_PANEL_TOOL,
       title: 'GitLab connection panel',
       description:
-        'Open the GitLab connection panel to search projects and groups, choose where the account works, and check the connection.',
+        'Open the GitLab connection panel to search projects and groups, choose where the account works, and check the connection. With several accounts the panel switches between them and opens on the one named.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
       _meta: {

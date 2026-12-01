@@ -3985,6 +3985,33 @@ describe('handlers', () => {
       }
     });
 
+    // The settings panel shows the context of the account it configures: show runs as the
+    // account it names, while unlink_account keeps `account` as the one to remove.
+    it('shows the context of the account a show call names', async () => {
+      const resolve = jest
+        .spyOn(chatAccounts, 'withAccount')
+        .mockImplementation(async (_account, fn) => fn());
+      mockRegistryManager.executeTool.mockResolvedValue({ success: true });
+
+      try {
+        await callToolHandler(
+          {
+            params: { name: 'manage_context', arguments: { action: 'show', account: 'gitlab:2' } },
+          },
+          { sessionId: 'sess-1' },
+        );
+
+        expect(resolve).toHaveBeenCalledWith('gitlab:2', expect.any(Function));
+        expect(mockRegistryManager.executeTool).toHaveBeenCalledWith(
+          'manage_context',
+          { action: 'show' },
+          expect.anything(),
+        );
+      } finally {
+        resolve.mockRestore();
+      }
+    });
+
     // A right the account lacks is named before the call reaches GitLab.
     it('refuses a call the account has no right for, without running it', async () => {
       const check = jest.spyOn(projectPermissions, 'permissionRejection').mockResolvedValue({

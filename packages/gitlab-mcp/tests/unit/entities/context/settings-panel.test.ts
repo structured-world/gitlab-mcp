@@ -51,6 +51,53 @@ const HEALTH = {
   recommendations: [],
 };
 
+const ACCOUNTS = [
+  {
+    id: 'own',
+    label: 'alice @ Corporate',
+    instanceUrl: 'https://gitlab.example.com',
+    primary: true,
+  },
+  { id: 'hobby', label: 'alice @ GitLab.com', instanceUrl: 'https://gitlab.com', primary: false },
+];
+
+/** Whether a call reads only, as opposed to changing settings or accounts. */
+const isRead = (call: { name: string; arguments: Record<string, unknown> }): boolean =>
+  call.name !== 'update_settings' &&
+  !(
+    call.name === 'manage_context' &&
+    !['show', 'list_accounts'].includes(String(call.arguments.action))
+  );
+
+/**
+ * Fake tools of a connection with two accounts, each with its own settings: every call
+ * must name the account, as the panel does once it knows there are several.
+ */
+function twoAccountTools(): Record<string, ToolHandler> {
+  const perAccount: Record<string, Record<string, ToolHandler>> = {
+    own: defaultTools(),
+    hobby: defaultTools(),
+  };
+  const routed =
+    (name: string): ToolHandler =>
+    (args) => {
+      const account = String(args.account);
+      if (!perAccount[account]) throw new Error(`no account ${account}`);
+      const { account: _named, ...rest } = args;
+      return perAccount[account][name](rest);
+    };
+  return {
+    get_settings: routed('get_settings'),
+    update_settings: routed('update_settings'),
+    check_connection: (args) => ({ ...HEALTH, account: `user-of-${String(args.account)}` }),
+    find_scope_targets: routed('find_scope_targets'),
+    manage_context: (args) =>
+      args.action === 'list_accounts'
+        ? { action: 'list_accounts', data: ACCOUNTS }
+        : routed('manage_context')(args),
+  };
+}
+
 /** Fake server tools: update_settings keeps the account's values, which show reports. */
 function defaultTools(): Record<string, ToolHandler> {
   let values: Record<string, unknown> = { ...SETTINGS.values };
@@ -69,10 +116,10 @@ function defaultTools(): Record<string, ToolHandler> {
       values = { ...values, ...(args.set as Record<string, unknown>) };
       return { values };
     },
-    manage_context: () => ({
-      action: 'show',
-      data: { readOnly: false, presetName: undefined, scope: scope() },
-    }),
+    manage_context: (args) =>
+      args.action === 'list_accounts'
+        ? { action: 'list_accounts', data: [ACCOUNTS[0]] }
+        : { action: 'show', data: { readOnly: false, presetName: undefined, scope: scope() } },
     check_connection: () => HEALTH,
     find_scope_targets: () => ({
       targets: [
@@ -394,9 +441,12 @@ describe('settings panel', () => {
       name: 'update_settings',
       arguments: { set: { scope: 'team', scopeIncludeSubgroups: true } },
     });
-    expect(
-      panel.toolCalls.some((c) => c.name === 'manage_context' && c.arguments.action !== 'show'),
-    ).toBe(false);
+    expect(panel.toolCalls.filter((c) => !isRead(c))).toEqual([
+      {
+        name: 'update_settings',
+        arguments: { set: { scope: 'team', scopeIncludeSubgroups: true } },
+      },
+    ]);
     expect(panel.byId('notice').textContent).toBe(
       'Your chats now work in Group team and its subgroups.',
     );
@@ -495,12 +545,9 @@ describe('settings panel', () => {
     panel.byId('work-everywhere').click();
     await panel.idle();
 
-    const writes = panel.toolCalls.filter(
-      (c) =>
-        c.name === 'update_settings' ||
-        (c.name === 'manage_context' && c.arguments.action !== 'show'),
-    );
-    expect(writes).toEqual([{ name: 'update_settings', arguments: { set: { scope: '' } } }]);
+    expect(panel.toolCalls.filter((c) => !isRead(c))).toEqual([
+      { name: 'update_settings', arguments: { set: { scope: '' } } },
+    ]);
     expect(panel.byId('notice').textContent).toBe('Your chats work everywhere you have access.');
   });
 
@@ -649,6 +696,174 @@ describe('settings panel', () => {
       jsonrpc: '2.0',
       method: 'ui/notifications/size-changed',
       params: { height: expect.any(Number) },
+    });
+  });
+
+  describe('several accounts', () => {
+    // With one account there is nothing to choose: no selector, and calls name no account.
+    it('shows no account choice for a single account', async () => {
+      const panel = startPanel();
+      await panel.idle();
+
+      expect(panel.byId('account-row').hidden).toBe(true);
+      expect(panel.toolCalls.some((c) => 'account' in c.arguments)).toBe(false);
+    });
+
+    // Each account has its own settings: every call of the panel names the one it shows,
+    // the connection's own by default.
+    it("configures the connection's own account first and names it in every call", async () => {
+      const panel = startPanel({ tools: twoAccountTools() });
+      await panel.idle();
+
+      expect(panel.byId('account-row').hidden).toBe(false);
+      const picker = panel.byId('account') as HTMLSelectElement;
+      expect([...picker.options].map((o) => o.textContent)).toEqual([
+        'alice @ Corporate',
+        'alice @ GitLab.com',
+      ]);
+      expect(picker.value).toBe('own');
+      const calls = panel.toolCalls.filter((c) => c.arguments.action !== 'list_accounts');
+      expect(calls.map((c) => c.name).sort()).toEqual([
+        'check_connection',
+        'get_settings',
+        'manage_context',
+      ]);
+      expect(calls.every((c) => c.arguments.account === 'own')).toBe(true);
+      expect(panel.byId('health-account').textContent).toBe('user-of-own');
+    });
+
+    // Switching shows and changes the other account only: its scope, its search, its check.
+    it('switches to another account and saves its scope, not the first one', async () => {
+      const panel = startPanel({ tools: twoAccountTools() });
+      await panel.idle();
+      await typeSearch(panel, 'te');
+      panel.byId('result-0').click();
+
+      const picker = panel.byId('account') as HTMLSelectElement;
+      picker.value = 'hobby';
+      picker.dispatchEvent(new panel.dom.window.Event('change'));
+      await panel.idle();
+
+      // The selection and results of the previous account are gone.
+      expect((panel.byId('search') as HTMLInputElement).value).toBe('');
+      expect(panel.byId('results').childNodes).toHaveLength(0);
+      expect((panel.byId('save-scope') as HTMLButtonElement).disabled).toBe(true);
+      expect(panel.byId('health-account').textContent).toBe('user-of-hobby');
+
+      await typeSearch(panel, 'te');
+      panel.byId('result-1').click();
+      panel.byId('save-scope').click();
+      await panel.idle();
+
+      expect(panel.toolCalls.filter((c) => !isRead(c))).toEqual([
+        {
+          name: 'update_settings',
+          arguments: { set: { scope: 'team/app', scopeIncludeSubgroups: false }, account: 'hobby' },
+        },
+      ]);
+      expect(panel.toolCalls).toContainEqual({
+        name: 'find_scope_targets',
+        arguments: { query: 'te', account: 'hobby' },
+      });
+      expect(panel.byId('account-scope').textContent).toBe('Project team/app');
+
+      // The first account kept its own settings.
+      picker.value = 'own';
+      picker.dispatchEvent(new panel.dom.window.Event('change'));
+      await panel.idle();
+      expect(panel.byId('account-scope').textContent).toBe('Everywhere you have access');
+    });
+
+    // A panel opened for a named account starts on it.
+    it('starts on the account the panel was opened for', async () => {
+      const panel = startPanel({ tools: twoAccountTools() });
+      panel.hostSends({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: { account: 'hobby' } },
+      });
+      await panel.idle();
+
+      expect((panel.byId('account') as HTMLSelectElement).value).toBe('hobby');
+      const calls = panel.toolCalls.filter((c) => c.arguments.action !== 'list_accounts');
+      expect(calls.every((c) => c.arguments.account === 'hobby')).toBe(true);
+    });
+
+    // The host may send the call's arguments after the panel loaded.
+    it('moves to the account named after the panel loaded', async () => {
+      const panel = startPanel({ tools: twoAccountTools() });
+      await panel.idle();
+
+      panel.hostSends({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: { account: 'hobby' } },
+      });
+      await panel.idle();
+
+      expect((panel.byId('account') as HTMLSelectElement).value).toBe('hobby');
+      expect(panel.byId('health-account').textContent).toBe('user-of-hobby');
+    });
+
+    // A name the connection does not have changes nothing.
+    it('ignores an account the connection does not have', async () => {
+      const panel = startPanel({ tools: twoAccountTools() });
+      panel.hostSends({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: { account: 'gone' } },
+      });
+      await panel.idle();
+
+      expect((panel.byId('account') as HTMLSelectElement).value).toBe('own');
+      expect(panel.toolCalls.some((c) => c.arguments.account === 'gone')).toBe(false);
+    });
+
+    // A slow answer for the account left behind must not overwrite the one now shown.
+    it('drops a late answer for the previous account', async () => {
+      const tools = twoAccountTools();
+      let finishOwnCheck: () => void = () => {};
+      const panel = startPanel({
+        tools: {
+          ...tools,
+          check_connection: (args) =>
+            args.account === 'own'
+              ? new Promise((resolve) => {
+                  finishOwnCheck = () => resolve(tools.check_connection(args));
+                })
+              : tools.check_connection(args),
+        },
+      });
+      await waitFor(() =>
+        panel.toolCalls.some((c) => c.name === 'check_connection' && c.arguments.account === 'own'),
+      );
+
+      const picker = panel.byId('account') as HTMLSelectElement;
+      picker.value = 'hobby';
+      picker.dispatchEvent(new panel.dom.window.Event('change'));
+      await waitFor(() => panel.byId('health-account').textContent === 'user-of-hobby');
+      finishOwnCheck();
+      await panel.idle();
+
+      expect(panel.byId('health-account').textContent).toBe('user-of-hobby');
+    });
+
+    // Without the account list the panel still configures the connection's own account.
+    it('works on the own account when the accounts cannot be listed', async () => {
+      const tools = defaultTools();
+      const panel = startPanel({
+        tools: {
+          manage_context: (args) => {
+            if (args.action === 'list_accounts') throw new Error('database down');
+            return tools.manage_context(args);
+          },
+        },
+      });
+      await panel.idle();
+
+      expect(panel.byId('account-row').hidden).toBe(true);
+      expect(panel.byId('account-scope').textContent).toBe('Everywhere you have access');
+      expect(panel.byId('notice').textContent).toBe('');
     });
   });
 

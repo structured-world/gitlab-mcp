@@ -23,6 +23,13 @@ const ShowContextSchema = z.object({
   action: z
     .literal('show')
     .describe('Display current context including host, preset, scope, and mode'),
+  account: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Account id from list_accounts whose context to show; default: the connection's own account",
+    ),
 });
 
 /**

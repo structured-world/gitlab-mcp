@@ -22,6 +22,7 @@ import { runWithTokenAccount } from '../../src/accounts/token-account';
 import * as chatAccounts from '../../src/accounts/chat-accounts';
 import { compileProjection, ProjectionError } from '../../src/utils/jmespath-projection';
 import * as projectionWorker from '../../src/utils/jmespath-projection-worker';
+import * as schemaUtils from '../../src/utils/schema-utils';
 import {
   applyProjection,
   closeProjectionWorkers,
@@ -213,10 +214,13 @@ function getRegisteredHandler(
   // The SDK always hands a handler its full context; tests name only what they vary
   // (the session, an abort signal), and the rest takes the SDK's shape.
   return (request, extra) => {
-    const { signal, ...rest } = (extra ?? {}) as { signal?: AbortSignal };
+    const { signal, mcpReq, ...rest } = (extra ?? {}) as {
+      signal?: AbortSignal;
+      mcpReq?: Record<string, unknown>;
+    };
     return handler(request, {
       ...rest,
-      mcpReq: { id: 1, signal: signal ?? new AbortController().signal },
+      mcpReq: { id: 1, signal: signal ?? new AbortController().signal, ...mcpReq },
     });
   };
 }
@@ -685,6 +689,38 @@ describe('handlers', () => {
       const result = await listToolsHandler({ method: 'tools/list' }, {});
 
       expect(result.tools![0].inputSchema.type).toBe('object');
+    });
+
+    // A 2026-07-28 request has no initialize handshake: in auto mode the schema mode
+    // follows the client named in the request's own envelope; a 2025 session keeps the
+    // name it initialized with.
+    it("chooses the schema mode by the client a 2026-07-28 request's envelope names", async () => {
+      const mode = jest.spyOn(schemaUtils, 'getSchemaMode');
+      try {
+        mockServer.getClientVersion.mockReturnValue(undefined);
+        await listToolsHandler(
+          { method: 'tools/list' },
+          {
+            mcpReq: {
+              envelope: { 'io.modelcontextprotocol/clientInfo': { name: 'mcp-inspector' } },
+            },
+          },
+        );
+        expect(mode).toHaveBeenLastCalledWith('mcp-inspector');
+
+        mockServer.getClientVersion.mockReturnValue({ name: 'claude-code', version: '1' });
+        await listToolsHandler(
+          { method: 'tools/list' },
+          {
+            mcpReq: {
+              envelope: { 'io.modelcontextprotocol/clientInfo': { name: 'mcp-inspector' } },
+            },
+          },
+        );
+        expect(mode).toHaveBeenLastCalledWith('claude-code');
+      } finally {
+        mode.mockRestore();
+      }
     });
 
     describe('per-session instance URL resolution (#398)', () => {

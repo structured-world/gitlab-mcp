@@ -257,9 +257,8 @@ export function shouldSkipAccessLogRequest(req: Request): boolean {
 // Schema mode configuration
 // - 'flat' (default): Flatten discriminated unions for AI clients that don't support oneOf well
 // - 'discriminated': Keep oneOf structure for clients that properly support JSON Schema
-// - 'auto': Detect schema mode from clientInfo during MCP initialize
-//   NOTE: 'auto' is only reliable for stdio mode (single client). For HTTP/SSE with multiple
-//   concurrent sessions, use explicit 'flat' or 'discriminated' mode instead.
+// - 'auto': Detect schema mode from the client's name: the initialize handshake of a 2025
+//   connection, or the envelope of each 2026-07-28 request
 export type SchemaMode = 'flat' | 'discriminated' | 'auto';
 
 function parseSchemaMode(value?: string): SchemaMode {

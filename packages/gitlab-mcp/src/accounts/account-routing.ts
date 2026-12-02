@@ -21,13 +21,18 @@ function containsAll(
   enforcer: ScopeEnforcer,
   targets: ReadonlyArray<{ id: string; kind: NumericTargetKind }>,
 ): boolean {
-  return targets.every(({ id, kind }) =>
-    kind === 'project'
-      ? enforcer.isAllowed(id)
-      : kind === 'group'
-        ? enforcer.isGroupAllowed(id)
-        : enforcer.isGroupAllowed(id) || enforcer.isAllowed(id),
-  );
+  return targets.every(({ id, kind }) => contains(enforcer, id, kind));
+}
+
+function contains(enforcer: ScopeEnforcer, id: string, kind: NumericTargetKind): boolean {
+  switch (kind) {
+    case 'project':
+      return enforcer.isAllowed(id);
+    case 'group':
+      return enforcer.isGroupAllowed(id);
+    default:
+      return enforcer.isGroupAllowed(id) || enforcer.isAllowed(id);
+  }
 }
 
 /** Id of the other account the call belongs to, or undefined for the request's own one. */

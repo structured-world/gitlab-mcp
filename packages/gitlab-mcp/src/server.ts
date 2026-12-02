@@ -664,40 +664,22 @@ export async function startServer(): Promise<void> {
           });
         }
 
-        // Helper to handle request with proper token and request contexts
-        const handleWithContext = async (
-          transport: NodeStreamableHTTPServerTransport,
-        ): Promise<void> => {
-          // Wrap in request context for access logging
-          const doHandle = async () => {
-            if (tokenContext) {
-              // Wrap transport.handleRequest in token context so MCP handlers have access
-              await runWithTokenContext(tokenContext, async () => {
-                await transport.handleRequest(req, res, req.body);
-              });
-            } else {
-              // No OAuth token - direct handling (static token mode or unauthenticated)
-              await transport.handleRequest(req, res, req.body);
-            }
+        // Serves the request inside its access-log context and, with an OAuth token, inside
+        // the token context the MCP handlers read; static-token requests carry none.
+        const inRequestContexts = async (serve: () => Promise<void>): Promise<void> => {
+          const authenticated = async (): Promise<void> => {
+            await (tokenContext ? runWithTokenContext(tokenContext, serve) : serve());
           };
-
-          // If we have a request ID for access logging, wrap with context
-          if (accessLogRequestId) {
-            await runWithRequestContextAsync(accessLogRequestId, doHandle);
-          } else {
-            await doHandle();
-          }
+          await (accessLogRequestId
+            ? runWithRequestContextAsync(accessLogRequestId, authenticated)
+            : authenticated());
         };
+        const handleWithContext = (transport: NodeStreamableHTTPServerTransport): Promise<void> =>
+          inRequestContexts(() => transport.handleRequest(req, res, req.body));
 
         try {
           if (await isModernRequest(req)) {
-            const serve = () => serveModern(req, res, req.body);
-            const authenticated = async (): Promise<void> => {
-              await (tokenContext ? runWithTokenContext(tokenContext, serve) : serve());
-            };
-            if (accessLogRequestId)
-              await runWithRequestContextAsync(accessLogRequestId, authenticated);
-            else await authenticated();
+            await inRequestContexts(() => serveModern(req, res, req.body));
             return;
           }
 

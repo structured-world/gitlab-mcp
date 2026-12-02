@@ -128,6 +128,19 @@ function extractActionFromError(error: unknown): string | undefined {
   return undefined;
 }
 
+/** Record a dispatched call's tool, action, scope and mode in the condensed access log. */
+function trackCall(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  policy: EffectivePolicy,
+): void {
+  // Verbose mode logs each step on its own line instead.
+  if (LOG_FORMAT !== 'condensed') return;
+  const action = typeof args?.action === 'string' ? args.action : undefined;
+  getRequestTracker().setToolForCurrentRequest(toolName, action);
+  recordCallContext(scopeLabel(policy.scope), GITLAB_READ_ONLY_MODE || policy.readOnly);
+}
+
 /** Record tool/error in condensed-mode access logs and connection stats.
  *  Used by early-return paths (disconnected, bootstrap failure, timeout). */
 function recordEarlyReturnError(
@@ -1451,19 +1464,7 @@ export async function setupHandlers(server: Server): Promise<void> {
         return errorToolResult({ error: missingRight.message });
       }
 
-      // Dynamic tool dispatch using the new registry manager
-      const toolArgs = request.params.arguments;
-      const action = toolArgs && typeof toolArgs.action === 'string' ? toolArgs.action : undefined;
-
-      // Access log tracking only runs in condensed mode (verbose mode uses per-line logs)
-      if (LOG_FORMAT === 'condensed') {
-        const requestTracker = getRequestTracker();
-        requestTracker.setToolForCurrentRequest(toolName, action);
-        recordCallContext(
-          scopeLabel(configuration.policy.scope),
-          GITLAB_READ_ONLY_MODE || configuration.policy.readOnly,
-        );
-      }
+      trackCall(toolName, request.params.arguments, configuration.policy);
 
       try {
         // Import the registry manager

@@ -264,6 +264,22 @@ describe('request bodies', () => {
     });
   });
 
+  // A body the JSON parser skips (not JSON) is still read to tell the protocol era apart:
+  // one above the limit is the client's error, never a server failure.
+  it('answers 413 for an oversized body that is not JSON', async () => {
+    await start(512);
+    const response = await post(await endpoint(), 'x'.repeat(513), {
+      'Content-Type': 'text/plain',
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: expect.stringMatching(/512.*MCP_REQUEST_BODY_LIMIT/) },
+    });
+    expect(mockToolCall).not.toHaveBeenCalled();
+  });
+
   // Parser errors other than size must keep their status rather than reaching the SDK.
   it('rejects malformed JSON with HTTP 400', async () => {
     await start();

@@ -64,7 +64,7 @@ import {
   responseWriteTimeoutMiddleware,
 } from './middleware/index';
 import { authenticateMcpTransports, isMcpTransportRequest } from './middleware/mcp-auth-routes';
-import { mcpJsonBodyParser } from './middleware/mcp-json-body';
+import { mcpJsonBodyParser, sendBodyTooLarge } from './middleware/mcp-json-body';
 
 // Dashboard imports
 import { dashboardHandler } from './dashboard/index.js';
@@ -159,16 +159,32 @@ let modernHandler: McpHttpHandler | undefined;
 let stdioHandle: StdioServerHandle | undefined;
 
 /**
- * Whether a POST speaks the 2026-07-28 protocol (a per-request envelope), decided by the
- * SDK's own classification. Everything else (2025 POSTs, session GET and DELETE) is served
- * by the session transport, which keeps the standalone notification stream 2025 clients
- * rely on for tools/list_changed.
+ * Serve a POST that speaks the 2026-07-28 protocol (a per-request envelope), as the SDK
+ * classifies it, and answer one whose body is above the limit; true when the request was
+ * answered here. Everything else (2025 POSTs, session GET and DELETE) is left to the
+ * session transport, which keeps the standalone notification stream 2025 clients rely on
+ * for tools/list_changed.
  */
-async function isModernRequest(req: express.Request): Promise<boolean> {
+async function servedWithoutSession(
+  req: express.Request,
+  res: express.Response,
+  serve: () => Promise<void>,
+): Promise<boolean> {
   if (req.method !== 'POST') return false;
   const options = { maxRequestBodySize: MCP_REQUEST_BODY_LIMIT };
-  const request = await toWebRequest(req, req.body, options);
-  return !(await isLegacyRequest(request, req.body, options));
+  let legacy: boolean;
+  try {
+    legacy = await isLegacyRequest(await toWebRequest(req, req.body, options), req.body, options);
+  } catch (error) {
+    // A body the JSON parser skipped (not JSON) is read here, and one above the limit is
+    // refused (the adapter's documented RequestBodyTooLargeError): the client's error.
+    if (!(error instanceof Error) || error.name !== 'RequestBodyTooLargeError') throw error;
+    sendBodyTooLarge(res, MCP_REQUEST_BODY_LIMIT);
+    return true;
+  }
+  if (legacy) return false;
+  await serve();
+  return true;
 }
 
 /**
@@ -681,10 +697,8 @@ export async function startServer(): Promise<void> {
           inRequestContexts(() => transport.handleRequest(req, res, req.body));
 
         try {
-          if (await isModernRequest(req)) {
-            await inRequestContexts(() => serveModern(req, res, req.body));
-            return;
-          }
+          const serveModernRequest = () => inRequestContexts(() => serveModern(req, res, req.body));
+          if (await servedWithoutSession(req, res, serveModernRequest)) return;
 
           let transport: NodeStreamableHTTPServerTransport;
           let effectiveSessionId: string;

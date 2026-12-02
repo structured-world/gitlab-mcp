@@ -30,6 +30,7 @@ const mockModernHandler = {
 };
 const mockServeModern = jest.fn().mockResolvedValue(undefined);
 const mockIsLegacyRequest = jest.fn().mockResolvedValue(true);
+const mockToWebRequest = jest.fn().mockResolvedValue({});
 const mockStdioHandle = { close: jest.fn().mockResolvedValue(undefined) };
 
 const mockHttpServer = {
@@ -109,7 +110,7 @@ jest.mock('@modelcontextprotocol/node', () => ({
     return mockTransport;
   }),
   toNodeHandler: jest.fn(() => mockServeModern),
-  toWebRequest: jest.fn().mockResolvedValue({}),
+  toWebRequest: (...args: unknown[]) => mockToWebRequest(...args),
 }));
 
 // Mock config
@@ -660,6 +661,20 @@ describe('server', () => {
         expect(mockIsLegacyRequest).toHaveBeenCalledTimes(1);
         expect(mockServeModern).not.toHaveBeenCalled();
         expect(mockSessionManager.createSession).toHaveBeenCalledTimes(2);
+      });
+
+      // Only the size refusal is the client's error; any other failure to read the request
+      // stays a server failure instead of passing as a 413.
+      it('reports a failure to read the request that is not its size as a server error', async () => {
+        await startServer();
+        mockToWebRequest.mockRejectedValueOnce(new Error('socket reset'));
+        const res = respond();
+
+        await mcpHandler()({ headers: {}, method: 'POST', path: '/mcp', body: {} }, res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.status).not.toHaveBeenCalledWith(413);
+        expect(mockServeModern).not.toHaveBeenCalled();
       });
     });
 

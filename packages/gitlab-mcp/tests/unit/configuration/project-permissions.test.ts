@@ -160,6 +160,18 @@ describe('project permissions', () => {
       expect(mockRequest.mock.lastCall?.[1]).toEqual({ path: slashes });
     });
 
+    // GitLab's answer is external data: a shape the schema does not accept reads as rights
+    // unknown, which refuses nothing.
+    it('refuses nothing when the rights answer has an unexpected shape', async () => {
+      const { logWarn } = jest.requireMock<{ logWarn: jest.Mock }>('../../../src/logger');
+      mockRequest.mockResolvedValue({ project: { userPermissions: { pushCode: 'false' } } });
+
+      await expect(
+        call('manage_ref', { action: 'create_branch', project_id: 'team/app', branch: 'x' }),
+      ).resolves.toBeNull();
+      expect(logWarn).toHaveBeenCalledWith('Project permissions answer has an unexpected shape');
+    });
+
     it('lets a call through when the account has the right', async () => {
       rights({ 'team/app': { pushCode: true } });
 

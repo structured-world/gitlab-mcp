@@ -12,6 +12,7 @@
  */
 
 import { gql } from 'graphql-tag';
+import { z } from 'zod';
 import { logWarn } from '../logger';
 import { ConnectionManager } from '../services/ConnectionManager';
 import { getGitLabBaseUrl } from '../utils/gitlab-base-url';
@@ -92,6 +93,22 @@ const ACTION_PERMISSIONS: Readonly<Record<string, Readonly<Record<string, Action
 
 type Permissions = Readonly<Partial<Record<ProjectPermission, boolean>>>;
 
+/** GitLab's answer; anything else reads as rights unknown, which refuses nothing. */
+const PermissionsResponseSchema = z.object({
+  project: z
+    .object({
+      userPermissions: z
+        .object(
+          Object.fromEntries(PERMISSIONS.map((name) => [name, z.boolean().optional()])) as Record<
+            ProjectPermission,
+            z.ZodOptional<z.ZodBoolean>
+          >,
+        )
+        .nullable(),
+    })
+    .nullable(),
+});
+
 const PERMISSIONS_QUERY = gql`
   query ProjectUserPermissions($path: ID!) {
     project(fullPath: $path) {
@@ -114,13 +131,13 @@ async function fetchPermissions(path: string): Promise<Permissions | null> {
   try {
     const result = await ConnectionManager.getInstance()
       .getClient(getGitLabBaseUrl())
-      .request<{ project: { userPermissions: Permissions | null } | null }>(
-        PERMISSIONS_QUERY,
-        { path },
-        undefined,
-        RESPONSE_BYTES,
-      );
-    return result.project?.userPermissions ?? null;
+      .request<unknown>(PERMISSIONS_QUERY, { path }, undefined, RESPONSE_BYTES);
+    const parsed = PermissionsResponseSchema.safeParse(result);
+    if (!parsed.success) {
+      logWarn('Project permissions answer has an unexpected shape');
+      return null;
+    }
+    return parsed.data.project?.userPermissions ?? null;
   } catch {
     // Provider bodies can carry secrets; the reason is not needed to decide nothing.
     logWarn('Project permissions could not be read');

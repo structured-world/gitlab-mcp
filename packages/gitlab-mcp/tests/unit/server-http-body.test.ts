@@ -3,6 +3,7 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { gzipSync } from 'zlib';
 import type { RequestHandler } from 'express';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { Server } from '@modelcontextprotocol/server';
 import type { Transport } from '@modelcontextprotocol/server';
 
@@ -86,30 +87,42 @@ jest.mock('../../src/middleware/index', () => ({
     next();
   }) satisfies RequestHandler,
 }));
-jest.mock('../../src/session-manager', () => ({
-  getSessionManager: () => ({
-    start: jest.fn(),
-    touchSession: jest.fn(),
-    removeSession: async (id: string) => {
-      const server = mockServers.get(id);
-      mockServers.delete(id);
-      await server?.close();
-    },
-    createSession: async (id: string, transport: Transport) => {
-      const server = new Server(
-        { name: 'body-test', version: '1.0.0' },
-        { capabilities: { tools: {} } },
-      );
-      server.setRequestHandler('tools/call', async (request) => {
-        mockToolCall(request.params.arguments);
-        return { content: [{ type: 'text', text: 'accepted' }] };
-      });
-      mockServers.set(id, server);
-      await server.connect(transport);
-      return server;
-    },
-  }),
-}));
+jest.mock('../../src/session-manager', () => {
+  // One tool that records what reached it, served on either protocol era.
+  const toolServer = (): Server => {
+    const server = new Server(
+      { name: 'body-test', version: '1.0.0' },
+      { capabilities: { tools: {} } },
+    );
+    server.setRequestHandler('tools/list', async () => ({
+      tools: [{ name: 'note', inputSchema: { type: 'object' } }],
+    }));
+    server.setRequestHandler('tools/call', async (request) => {
+      mockToolCall(request.params.arguments);
+      return { content: [{ type: 'text', text: 'accepted' }] };
+    });
+    return server;
+  };
+  return {
+    createMcpServer: async () => toolServer(),
+    getSessionManager: () => ({
+      start: jest.fn(),
+      setListenNotifier: jest.fn(),
+      touchSession: jest.fn(),
+      removeSession: async (id: string) => {
+        const server = mockServers.get(id);
+        mockServers.delete(id);
+        await server?.close();
+      },
+      createSession: async (id: string, transport: Transport) => {
+        const server = toolServer();
+        mockServers.set(id, server);
+        await server.connect(transport);
+        return server;
+      },
+    }),
+  };
+});
 
 import { startServer } from '../../src/server';
 
@@ -358,6 +371,31 @@ it('does not open an SSE stream at /sse', async () => {
   const response = await fetch(baseUrl + '/sse', { headers: { Authorization: 'Bearer owner' } });
   expect(response.status).toBe(404);
   await response.text();
+});
+
+// A 2026-07-28 client discovers the server, then calls a tool with no session: every request
+// is served by a fresh server from the factory, on the same endpoint as 2025 clients.
+it('serves a 2026-07-28 client without a session', async () => {
+  await start();
+  const client = new Client(
+    { name: 'modern', version: '1' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+  );
+  const transport = new StreamableHTTPClientTransport(new URL(baseUrl + '/mcp'), {
+    requestInit: { headers: { Authorization: 'Bearer owner' } },
+  });
+  await client.connect(transport);
+  try {
+    expect(client.getProtocolEra()).toBe('modern');
+    const result = await client.callTool({ name: 'note', arguments: { body: 'x' } });
+
+    expect(result.content).toEqual([{ type: 'text', text: 'accepted' }]);
+    expect(mockToolCall).toHaveBeenCalledWith({ body: 'x' });
+    expect(transport.sessionId).toBeUndefined();
+    expect(mockServers.size).toBe(0);
+  } finally {
+    await client.close();
+  }
 });
 
 // The root alias must retain the same successful large-request path in static mode.

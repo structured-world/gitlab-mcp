@@ -78,8 +78,10 @@ jest.mock('../../src/dashboard/index.js', () => ({
     res.json({ dashboard: true }),
 }));
 jest.mock('../../src/session-manager', () => ({
+  createMcpServer: async () => new Server({ name: 'rate-limit-fixture', version: '1' }),
   getSessionManager: () => ({
     start: jest.fn(),
+    setListenNotifier: jest.fn(),
     hasSession: (id: string) => mockTransports.has(id),
     touchSession: jest.fn(),
     removeSession: async (id: string) => {
@@ -165,7 +167,11 @@ async function request(token?: string, path = '/mcp', extra: RequestInit = {}): 
       ...(token && { Authorization: `Bearer ${token}` }),
       ...extra.headers,
     },
-    body: extra.method === 'GET' || extra.method === 'HEAD' ? undefined : '{}',
+    // What a 2025 client whose session was lost sends next: a JSON-RPC request on it.
+    body:
+      extra.method === 'GET' || extra.method === 'HEAD'
+        ? undefined
+        : JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   });
   await response.arrayBuffer();
   return response;

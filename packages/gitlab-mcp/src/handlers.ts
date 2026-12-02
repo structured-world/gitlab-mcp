@@ -557,19 +557,30 @@ function withAccountArgument<T extends Record<string, unknown>>(
   accounts: string[] | undefined,
 ): T {
   if (!accounts || tool === 'manage_context') return schema;
-  const properties = (schema.properties ?? {}) as Record<string, unknown>;
-  return {
-    ...schema,
-    properties: {
-      ...properties,
-      [ACCOUNT_ARGUMENT]: {
-        type: 'string',
-        enum: accounts,
-        description:
-          'GitLab account to work with, an id from manage_context list_accounts. Default: the account this connection signed in with, or the one whose working scope alone contains the project or group',
-      },
-    },
+  const property = {
+    type: 'string',
+    enum: accounts,
+    description:
+      'GitLab account to work with, an id from manage_context list_accounts. Default: the account this connection signed in with, or the one whose working scope alone contains the project or group',
   };
+  const withProperty = <S extends Record<string, unknown>>(target: S): S => ({
+    ...target,
+    properties: {
+      ...((target.properties ?? {}) as Record<string, unknown>),
+      [ACCOUNT_ARGUMENT]: { ...property },
+    },
+  });
+  // A discriminated schema closes each branch (additionalProperties: false), so the
+  // argument is declared in every branch; at the root no branch would accept it.
+  if (Array.isArray(schema.oneOf)) {
+    return {
+      ...schema,
+      oneOf: (schema.oneOf as Array<Record<string, unknown>>).map((branch) =>
+        withProperty(branch),
+      ),
+    };
+  }
+  return withProperty(schema);
 }
 
 /** manage_context actions that manage the connection's accounts. */

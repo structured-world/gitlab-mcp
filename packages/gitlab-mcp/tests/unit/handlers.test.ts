@@ -762,6 +762,45 @@ describe('handlers', () => {
         }
       });
 
+      // A discriminated schema closes each branch (additionalProperties: false): a property
+      // declared only at the root would let no branch accept a call naming its account.
+      it('offers the account argument in every branch of a discriminated schema', async () => {
+        const branch = (action: string) => ({
+          type: 'object',
+          properties: { action: { const: action }, project_id: { type: 'string' } },
+          required: ['action'],
+          additionalProperties: false,
+        });
+        mockRegistryManager.getAllToolDefinitions.mockReturnValue([
+          {
+            name: 'browse_refs',
+            description: '',
+            inputSchema: { type: 'object', oneOf: [branch('list'), branch('get')] },
+          },
+        ]);
+        const list = jest.spyOn(chatAccounts, 'listChatAccounts').mockResolvedValue([
+          { id: 'own', label: 'own', instanceUrl: 'https://gitlab.example.com', primary: true },
+          { id: 'linked', label: 'linked', instanceUrl: 'https://gitlab.com', primary: false },
+        ]);
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+          const schema = result.tools?.[0].inputSchema as {
+            oneOf: Array<{ properties: Record<string, unknown>; additionalProperties: boolean }>;
+          };
+
+          expect(schema.oneOf).toHaveLength(2);
+          for (const option of schema.oneOf) {
+            expect(option.properties.account).toMatchObject({
+              type: 'string',
+              enum: ['own', 'linked'],
+            });
+            expect(option.additionalProperties).toBe(false);
+          }
+        } finally {
+          list.mockRestore();
+        }
+      });
+
       it.each([
         [
           'a single account',

@@ -6,9 +6,9 @@ const { join } = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { runtimeRequire, runtimePath } = require('./runtime.cjs');
-const { Client } = runtimeRequire('@modelcontextprotocol/sdk/client/index.js');
-const { StdioClientTransport } = runtimeRequire('@modelcontextprotocol/sdk/client/stdio.js');
-const { ResultSchema } = runtimeRequire('@modelcontextprotocol/sdk/types.js');
+const { Client } = runtimeRequire('@modelcontextprotocol/client');
+const { StdioClientTransport } = runtimeRequire('@modelcontextprotocol/client/stdio');
+const { ResultSchema } = runtimeRequire('@modelcontextprotocol/core');
 
 for (const entry of ['main', 'core']) {
   test(

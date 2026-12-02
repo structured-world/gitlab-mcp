@@ -1,9 +1,9 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/core';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { structuredObject } from './helpers/structured-content';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { SessionManager } from '../../src/session-manager';
 import { RegistryManager } from '../../src/registry-manager';
 import { coreToolRegistry } from '../../src/entities/core/registry';
@@ -295,9 +295,10 @@ describe('simultaneous MCP client contracts', () => {
         ),
       );
       expect(shown.isError).toBeUndefined();
-      expect(shown.structuredContent?.action).toBe('show');
+      const structured = structuredObject(shown);
+      expect(structured.action).toBe('show');
       expect(shown.content).toEqual([
-        { type: 'text', text: JSON.stringify(shown.structuredContent?.data, null, 2) },
+        { type: 'text', text: JSON.stringify(structured.data, null, 2) },
       ]);
       // SDK clients validate present structuredContent even on isError envelopes.
       const invalid = await asAccount(['read_api'], 'https://new.example.com', () =>

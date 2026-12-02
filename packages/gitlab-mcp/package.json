@@ -636,7 +636,10 @@
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "@jmespath-community/jmespath": "^1.6.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/core": "^2.4.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "ajv": "^8.20.0",
     "bytes": "^3.1.2",
     "cross-spawn": "^7.1.0",

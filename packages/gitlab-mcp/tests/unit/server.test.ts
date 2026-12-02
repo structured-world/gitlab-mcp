@@ -66,15 +66,15 @@ jest.mock('http', () => ({
 }));
 
 // Mock SDK components
-jest.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+jest.mock('@modelcontextprotocol/server', () => ({
   Server: jest.fn(() => mockServer),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({
+jest.mock('@modelcontextprotocol/server-legacy/sse', () => ({
   SSEServerTransport: jest.fn(() => mockTransport),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
+jest.mock('@modelcontextprotocol/server/stdio', () => ({
   StdioServerTransport: jest.fn(() => mockTransport),
 }));
 
@@ -85,8 +85,8 @@ let lastStreamableOpts: {
   onsessionclosed?: (id: string) => void;
 } | null = null;
 
-jest.mock('@modelcontextprotocol/sdk/server/streamableHttp.js', () => ({
-  StreamableHTTPServerTransport: jest.fn((opts?: Record<string, unknown>) => {
+jest.mock('@modelcontextprotocol/node', () => ({
+  NodeStreamableHTTPServerTransport: jest.fn((opts?: Record<string, unknown>) => {
     lastStreamableOpts = opts as typeof lastStreamableOpts;
     return mockTransport;
   }),
@@ -158,7 +158,7 @@ jest.mock('../../src/session-manager', () => ({
   STDIO_SESSION_ID: '__TEST_STDIO__',
 }));
 
-import type { Server as _Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { Server as _Server } from '@modelcontextprotocol/server';
 import { startServer, sendToolsListChangedNotification } from '../../src/server';
 import {
   warmTagMatchers,

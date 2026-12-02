@@ -2,8 +2,8 @@
  * Streamable HTTP MCP Client for testing
  */
 
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import type { Transport } from '@modelcontextprotocol/client';
 import { BaseTestClient } from './client.js';
 
 export class StreamableHTTPTestClient extends BaseTestClient {

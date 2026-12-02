@@ -103,7 +103,7 @@ async function prepare(runtime, archive) {
   const installed = join(runtime, 'node_modules/@structured-world/gitlab-mcp');
   const installedPackage = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'));
   const installedSdk = JSON.parse(
-    await readFile(join(runtime, 'node_modules/@modelcontextprotocol/sdk/package.json'), 'utf8'),
+    await readFile(join(runtime, 'node_modules/@modelcontextprotocol/server/package.json'), 'utf8'),
   );
   return {
     command,

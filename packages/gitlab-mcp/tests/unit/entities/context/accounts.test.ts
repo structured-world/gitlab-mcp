@@ -17,7 +17,7 @@ const mockSessions = {
 };
 jest.mock('../../../../src/session-manager', () => ({ getSessionManager: () => mockSessions }));
 
-import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { Server } from '@modelcontextprotocol/server';
 import {
   handleLinkAccount,
   handleListAccounts,

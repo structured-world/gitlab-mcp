@@ -3,7 +3,7 @@
  * Verifies per-session Server isolation, cleanup, and broadcast behavior
  */
 
-jest.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+jest.mock('@modelcontextprotocol/server', () => ({
   Server: jest.fn().mockImplementation(() => ({
     connect: jest.fn().mockResolvedValue(undefined),
     close: jest.fn().mockResolvedValue(undefined),
@@ -44,7 +44,7 @@ import {
   resetSessionManager,
   STDIO_SESSION_ID,
 } from '../../src/session-manager';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { Server } from '@modelcontextprotocol/server';
 import { setupHandlers } from '../../src/handlers';
 import { logWarn } from '../../src/logger';
 

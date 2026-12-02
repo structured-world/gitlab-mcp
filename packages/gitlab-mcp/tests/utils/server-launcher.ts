@@ -10,7 +10,6 @@ export const HOST = process.env.HOST ?? '127.0.0.1';
 
 export enum TransportMode {
   STDIO = 'stdio',
-  SSE = 'sse',
   STREAMABLE_HTTP = 'streamable-http',
 }
 
@@ -61,10 +60,6 @@ export async function launchServer(config: ServerConfig): Promise<ServerInstance
 
   // Set transport-specific environment variables
   switch (mode) {
-    case TransportMode.SSE:
-      serverEnv.SSE = 'true';
-      serverEnv.PORT = port.toString();
-      break;
     case TransportMode.STREAMABLE_HTTP:
       serverEnv.STREAMABLE_HTTP = 'true';
       serverEnv.PORT = port.toString();
@@ -131,7 +126,6 @@ async function waitForServerStart(
       // Check for server start messages
       const startMessages = [
         'Starting GitLab MCP Server with stdio transport',
-        'Starting GitLab MCP Server with SSE transport',
         'Starting GitLab MCP Server with Streamable HTTP transport',
         'GitLab MCP Server running',
         `port ${port}`,

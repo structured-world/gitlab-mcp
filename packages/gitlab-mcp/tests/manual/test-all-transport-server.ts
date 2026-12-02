@@ -1,6 +1,6 @@
 /**
  * GitLab MCP Server Transport Tests
- * Tests all three transport modes: stdio, SSE, and streamable-http
+ * Tests both transport modes: stdio and streamable-http
  */
 
 import * as path from 'path';
@@ -16,10 +16,9 @@ import {
   HOST,
 } from '../utils/server-launcher.js';
 import { StdioTestClient } from './clients/stdio-client.js';
-import { SSETestClient } from './clients/sse-client.js';
 import { StreamableHTTPTestClient } from './clients/streamable-http-client.js';
 import { MCPClientInterface } from './clients/client.js';
-import { ListToolsResult } from '@modelcontextprotocol/sdk/types.js';
+import { ListToolsResult } from '@modelcontextprotocol/server';
 
 console.log('🚀 GitLab MCP Server Tests');
 console.log('');
@@ -165,84 +164,6 @@ void describe('GitLab MCP Server - Stdio Transport', () => {
     );
     assert.ok('id' in projectData, 'Project should have id');
     assert.ok('name' in projectData, 'Project should have name');
-  });
-});
-
-void describe('GitLab MCP Server - SSE Transport', () => {
-  let server: ServerInstance;
-  let client: MCPClientInterface;
-  let port: number;
-
-  before(async () => {
-    port = await findAvailablePort();
-    server = await launchServer({
-      mode: TransportMode.SSE,
-      port,
-      timeout: 3000,
-      env: {
-        SSE: 'true',
-        STREAMABLE_HTTP: 'false',
-      },
-    });
-    servers.push(server);
-
-    // Verify server started successfully
-    assert.ok(server.process.pid !== undefined, 'Server process should have PID');
-    assert.strictEqual(server.mode, TransportMode.SSE, 'Server mode should be SSE');
-    assert.strictEqual(server.port, port, 'Server should use correct port');
-
-    // Verify health check
-    const health = await checkHealthEndpoint(server.port);
-    assert.strictEqual(health.status, 'healthy', 'Health status should be healthy');
-    assert.strictEqual(health.transport, 'sse', 'Transport should be SSE');
-    assert.ok(health.version !== null && health.version !== undefined, 'Version should be defined');
-
-    // Create and connect client
-    client = new SSETestClient();
-    await client.connect(`http://${HOST}:${port}/sse`);
-    assert.ok(client.isConnected, 'Client should be connected');
-    assert.ok(await client.testConnection(), 'Connection test should pass');
-    console.log('Client connected to SSE server');
-  });
-
-  after(async () => {
-    if (client?.isConnected) {
-      await client.disconnect();
-    }
-    cleanup();
-    console.log('Client disconnected from SSE server');
-  });
-
-  void test('should list tools via SSE', async () => {
-    const tools = await client.listTools();
-    assert.ok(tools !== null && tools !== undefined, 'Tools response should be defined');
-    assert.ok('tools' in tools, 'Response should have tools property');
-    assert.ok(
-      Array.isArray(tools.tools) && tools.tools.length > 0,
-      'Tools array should not be empty',
-    );
-
-    // Check for specific GitLab tools
-    const toolNames = tools.tools.map((tool: { name: string }) => tool.name);
-    assert.ok(toolNames.includes('list_merge_requests'), 'Should have list_merge_requests tool');
-    assert.ok(toolNames.includes('get_project'), 'Should have get_project tool');
-  });
-
-  void test('should call list_merge_requests tool via SSE', async () => {
-    const result = await client.callTool('list_merge_requests', {
-      project_id: TEST_PROJECT_ID,
-    });
-
-    assert.ok(result !== null && result !== undefined, 'Tool call result should be defined');
-    assert.ok('content' in result, 'Result should have content property');
-  });
-
-  void test('should call get_project tool via SSE', async () => {
-    const result = await client.callTool('get_project', {
-      project_id: TEST_PROJECT_ID,
-    });
-    assert.ok(result !== null && result !== undefined, 'Tool call result should be defined');
-    assert.ok('content' in result, 'Result should have content property');
   });
 });
 

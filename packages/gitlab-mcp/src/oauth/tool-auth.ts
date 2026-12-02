@@ -7,7 +7,8 @@
  * own reconnect flow instead of asking for a token in chat.
  */
 
-import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { loadOAuthConfig } from './config';
 import { getTokenContext } from './token-context';
 import { defaultResource, resourceMetadataUrl } from './resource';
@@ -41,7 +42,7 @@ export const APP_PANEL_SECURITY_SCHEMES: readonly OAuthSecurityScheme[] = [
  * undefined when it may proceed. As for tools, calls without an OAuth token context are not
  * scope-checked.
  */
-export function resourceScopeRejection(): McpError | undefined {
+export function resourceScopeRejection(): ProtocolError | undefined {
   const config = loadOAuthConfig();
   const context = getTokenContext();
   if (!config || !context?.mcpScopes || context.mcpScopes.includes(RESOURCE_SCOPE)) {
@@ -52,8 +53,8 @@ export function resourceScopeRejection(): McpError | undefined {
     `Bearer resource_metadata="${resourceMetadataUrl(resource)}", ` +
     `error="insufficient_scope", scope="${RESOURCE_SCOPE}", ` +
     `error_description="This access token does not allow resource reads; reconnect to grant ${RESOURCE_SCOPE}"`;
-  return new McpError(
-    ErrorCode.InvalidRequest,
+  return new ProtocolError(
+    ProtocolErrorCode.InvalidRequest,
     `insufficient_scope: the access token was not granted ${RESOURCE_SCOPE}`,
     { 'mcp/www_authenticate': [challenge] },
   );

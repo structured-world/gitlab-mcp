@@ -5,14 +5,8 @@
 
 import { setImmediate } from 'node:timers';
 import { inspect } from 'node:util';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import {
-  CallToolRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  type CallToolResult,
-} from '@modelcontextprotocol/sdk/types.js';
+import { Server } from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import { setupHandlers, resetHandlersState } from '../../src/handlers';
 import * as scopeIds from '../../src/configuration/scope-ids';
 import * as runtimeConfig from '../../src/config';
@@ -32,6 +26,7 @@ import {
   applyProjection,
   closeProjectionWorkers,
 } from '../../src/utils/jmespath-projection-worker';
+import { structuredObject } from './helpers/structured-content';
 
 // Mock ConnectionManager
 const mockConnectionManager = {
@@ -202,23 +197,28 @@ type McpHandler = (
   extra?: Record<string, unknown>,
 ) => Promise<HandlerResult>;
 
-/** Resolve a registered MCP handler by its schema rather than by call index.
+/** Resolve a registered MCP handler by its method rather than by call index.
  *  This decouples tests from the registration order inside setupHandlers(). */
 function getRegisteredHandler(
   mockServer: jest.Mocked<Server>,
-  schema:
-    | typeof ListToolsRequestSchema
-    | typeof CallToolRequestSchema
-    | typeof ListResourcesRequestSchema
-    | typeof ReadResourceRequestSchema,
+  method: 'tools/list' | 'tools/call' | 'resources/list' | 'resources/read',
 ): McpHandler {
   // Use findLast to get the latest registered handler (not a stale pre-retry one)
   const calls = (mockServer.setRequestHandler as jest.Mock).mock.calls;
-  const call = [...calls].reverse().find(([s]: [unknown]) => s === schema);
+  const call = [...calls].reverse().find(([m]: [unknown]) => m === method);
   if (!call) {
-    throw new Error(`Handler for schema ${String(schema)} was not registered`);
+    throw new Error(`Handler for ${method} was not registered`);
   }
-  return call[1] as McpHandler;
+  const handler = call[1] as McpHandler;
+  // The SDK always hands a handler its full context; tests name only what they vary
+  // (the session, an abort signal), and the rest takes the SDK's shape.
+  return (request, extra) => {
+    const { signal, ...rest } = (extra ?? {}) as { signal?: AbortSignal };
+    return handler(request, {
+      ...rest,
+      mcpReq: { id: 1, signal: signal ?? new AbortController().signal },
+    });
+  };
 }
 
 describe('handlers', () => {
@@ -329,10 +329,7 @@ describe('handlers', () => {
         tiers.push(currentNamespaceTier(url)?.tier);
         return [];
       });
-      await getRegisteredHandler(mockServer, ListToolsRequestSchema)(
-        {},
-        { sessionId: 'namespace-chat' },
-      );
+      await getRegisteredHandler(mockServer, 'tools/list')({}, { sessionId: 'namespace-chat' });
       expect(lookup).toHaveBeenCalledWith('paid/project', 'project');
       expect(tiers).toEqual(['ultimate']);
       expect(currentNamespaceTier(url)).toBeUndefined();
@@ -359,7 +356,7 @@ describe('handlers', () => {
         await Promise.all(
           ['free', 'paid'].map((group_id) =>
             runWithTokenAccount({ instanceUrl: url, token: 'fixture' }, () =>
-              getRegisteredHandler(mockServer, CallToolRequestSchema)(
+              getRegisteredHandler(mockServer, 'tools/call')(
                 { params: { name: 'browse_iterations', arguments: { action: 'list', group_id } } },
                 { sessionId: `chat-${group_id}` },
               ),
@@ -390,7 +387,7 @@ describe('handlers', () => {
         settings: { scope: { type: 'project', path: 'outside/project', includeSubgroups: false } },
       });
       try {
-        const result = await getRegisteredHandler(mockServer, ListToolsRequestSchema)(
+        const result = await getRegisteredHandler(mockServer, 'tools/list')(
           {},
           { sessionId: 'namespace-chat' },
         );
@@ -424,7 +421,7 @@ describe('handlers', () => {
         ];
       });
       try {
-        const result = await getRegisteredHandler(mockServer, ListToolsRequestSchema)(
+        const result = await getRegisteredHandler(mockServer, 'tools/list')(
           {},
           { sessionId: 'namespace-chat' },
         );
@@ -449,7 +446,7 @@ describe('handlers', () => {
       });
       mockRegistryManager.executeTool.mockRejectedValueOnce(new Error('Action unavailable'));
       const result = await runWithTokenAccount({ instanceUrl: url, token: 'fixture' }, () =>
-        getRegisteredHandler(mockServer, CallToolRequestSchema)(
+        getRegisteredHandler(mockServer, 'tools/call')(
           {
             params: { name: 'browse_iterations', arguments: { action: 'list', group_id: 'team' } },
           },
@@ -467,7 +464,7 @@ describe('handlers', () => {
         requirements: { default: { tier: 'premium' } },
       });
       const result = await runWithTokenAccount({ instanceUrl: url, token: 'fixture' }, () =>
-        getRegisteredHandler(mockServer, CallToolRequestSchema)(
+        getRegisteredHandler(mockServer, 'tools/call')(
           { params: { name: 'browse_iterations', arguments: { action: 'list' } } },
           { sessionId: 'namespace-chat' },
         ),
@@ -496,7 +493,7 @@ describe('handlers', () => {
       });
       jest.useFakeTimers();
       const request = runWithTokenAccount({ instanceUrl: url, token: 'fixture' }, () =>
-        getRegisteredHandler(mockServer, CallToolRequestSchema)(
+        getRegisteredHandler(mockServer, 'tools/call')(
           {
             params: { name: 'browse_iterations', arguments: { action: 'list', group_id: 'paid' } },
           },
@@ -523,26 +520,13 @@ describe('handlers', () => {
 
       // Tools, plus the resources serving the settings panel
       expect(mockServer.setRequestHandler).toHaveBeenCalledTimes(4);
-      expect(mockServer.setRequestHandler).toHaveBeenCalledWith(
-        ListResourcesRequestSchema,
-        expect.any(Function),
-      );
-      expect(mockServer.setRequestHandler).toHaveBeenCalledWith(
-        ReadResourceRequestSchema,
-        expect.any(Function),
-      );
-      expect(mockServer.setRequestHandler).toHaveBeenCalledWith(
-        ListToolsRequestSchema,
-        expect.any(Function),
-      );
-      expect(mockServer.setRequestHandler).toHaveBeenCalledWith(
-        CallToolRequestSchema,
-        expect.any(Function),
-      );
+      for (const method of ['resources/list', 'resources/read', 'tools/list', 'tools/call']) {
+        expect(mockServer.setRequestHandler).toHaveBeenCalledWith(method, expect.any(Function));
+      }
 
       // Capture the handlers for further testing
-      listToolsHandler = getRegisteredHandler(mockServer, ListToolsRequestSchema);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      listToolsHandler = getRegisteredHandler(mockServer, 'tools/list');
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     it('should deduplicate concurrent setupHandlers calls', async () => {
@@ -603,7 +587,7 @@ describe('handlers', () => {
       // refreshCache was called during setup (applies disconnected-mode filter)
       expect(mockRegistryManager.refreshCache).toHaveBeenCalled();
 
-      const handler = getRegisteredHandler(mockServer, ListToolsRequestSchema);
+      const handler = getRegisteredHandler(mockServer, 'tools/list');
       const result = await handler({ method: 'tools/list' }, {});
 
       // Handler returns the filtered result from RegistryManager
@@ -622,7 +606,7 @@ describe('handlers', () => {
   describe('list tools handler', () => {
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      listToolsHandler = getRegisteredHandler(mockServer, ListToolsRequestSchema);
+      listToolsHandler = getRegisteredHandler(mockServer, 'tools/list');
     });
 
     it('should return list of tools from registry manager', async () => {
@@ -742,7 +726,7 @@ describe('handlers', () => {
   describe('call tool handler', () => {
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     it('preserves explicitly declared MCP result envelopes', async () => {
@@ -1297,7 +1281,7 @@ describe('handlers', () => {
   describe('connection health integration', () => {
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     it('should return CONNECTION_FAILED error when instance is unreachable', async () => {
@@ -1700,7 +1684,7 @@ describe('handlers', () => {
   describe('edge cases', () => {
     it('should handle empty arguments in tool call', async () => {
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
 
       const mockRequest = {
         params: {
@@ -1721,7 +1705,7 @@ describe('handlers', () => {
     it('should fall back to GITLAB_BASE_URL when getCurrentInstanceUrl returns null (non-OAuth mode)', async () => {
       // Exercises the `?? GITLAB_BASE_URL` fallback in the non-OAuth URL resolution path.
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
 
       mockConnectionManager.getCurrentInstanceUrl.mockReturnValueOnce(null);
 
@@ -1739,7 +1723,7 @@ describe('handlers', () => {
   describe('structured error handling', () => {
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     it('should parse GitLab API error and return structured error response', async () => {
@@ -1860,7 +1844,7 @@ describe('handlers', () => {
               retry_after_seconds: 0,
             },
           });
-          expect(JSON.parse(result.content![0].text)).toEqual(result.structuredContent!.error);
+          expect(JSON.parse(result.content![0].text)).toEqual(structuredObject(result).error);
           if (source === 'scope lookup') {
             expect(lookup).toHaveBeenCalledWith('projects/71');
             expect(mockRegistryManager.executeTool).not.toHaveBeenCalled();
@@ -2010,7 +1994,7 @@ describe('handlers', () => {
   describe('structured error handling - additional paths', () => {
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     it('should extract action from error cause via wrapper', async () => {
@@ -2087,7 +2071,7 @@ describe('handlers', () => {
     beforeEach(async () => {
       jest.clearAllMocks();
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
 
       // Default mocks needed by bootstrap + tool execution
       mockConnectionManager.isConnected.mockReturnValue(false); // triggers line 294 log
@@ -2137,7 +2121,7 @@ describe('handlers', () => {
 
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
       mockRegistryManager.acceptsProjection.mockImplementation(
         (tool: string, action: unknown) => tool === 'browse_pipelines' && action === 'jobs',
       );
@@ -2249,7 +2233,7 @@ describe('handlers', () => {
   describe('timeout error handling', () => {
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     it('honors an explicit non-idempotent declaration on a browse tool', async () => {
@@ -2392,7 +2376,7 @@ describe('handlers', () => {
       (isAuthenticationConfigured as jest.Mock).mockReturnValue(false);
 
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
 
       const mockRequest = {
         params: {
@@ -2418,7 +2402,7 @@ describe('handlers', () => {
 
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     it('should return structured timeout error when tool execution exceeds HANDLER_TIMEOUT_MS', async () => {
@@ -2618,7 +2602,7 @@ describe('handlers', () => {
   describe('list tools handler - resolveRefs edge cases', () => {
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      listToolsHandler = getRegisteredHandler(mockServer, ListToolsRequestSchema);
+      listToolsHandler = getRegisteredHandler(mockServer, 'tools/list');
     });
 
     it('should resolve $ref references in input schemas', () => {
@@ -2786,7 +2770,7 @@ describe('handlers', () => {
       mockHealthMonitor.isInstanceReachable.mockReturnValue(true);
 
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     afterEach(() => {
@@ -3028,7 +3012,7 @@ describe('handlers', () => {
       (isAuthenticationConfigured as jest.Mock).mockReturnValue(true);
 
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     afterEach(() => {
@@ -3130,7 +3114,7 @@ describe('handlers', () => {
       (isAuthenticationConfigured as jest.Mock).mockReturnValue(true);
 
       await setupHandlers(mockServer);
-      const handler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      const handler = getRegisteredHandler(mockServer, 'tools/call');
 
       const result = await handler({
         params: {
@@ -3168,7 +3152,7 @@ describe('handlers', () => {
       (isAuthenticationConfigured as jest.Mock).mockReturnValue(true);
 
       await setupHandlers(mockServer);
-      const handler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      const handler = getRegisteredHandler(mockServer, 'tools/call');
 
       const result = await handler({
         params: { name: 'browse_projects', arguments: { action: 'list' } },
@@ -3204,7 +3188,7 @@ describe('handlers', () => {
       (isAuthenticationConfigured as jest.Mock).mockReturnValue(true);
 
       await setupHandlers(mockServer);
-      const handler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      const handler = getRegisteredHandler(mockServer, 'tools/call');
 
       const result = await handler({
         params: { name: 'browse_projects', arguments: { action: 'list' } },
@@ -3246,7 +3230,7 @@ describe('handlers', () => {
       (isAuthenticationConfigured as jest.Mock).mockReturnValue(true);
 
       await setupHandlers(mockServer);
-      const handler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      const handler = getRegisteredHandler(mockServer, 'tools/call');
 
       const result = await handler({
         params: { name: 'browse_projects', arguments: { action: 'list' } },
@@ -3295,7 +3279,7 @@ describe('handlers', () => {
       (isAuthenticationConfigured as jest.Mock).mockReturnValue(true);
 
       await setupHandlers(mockServer);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
     });
 
     afterEach(() => {
@@ -3341,7 +3325,7 @@ describe('handlers', () => {
     });
 
     it('lists the panel as an MCP App document', async () => {
-      const list = getRegisteredHandler(mockServer, ListResourcesRequestSchema);
+      const list = getRegisteredHandler(mockServer, 'resources/list');
 
       const result = (await list({ method: 'resources/list', params: {} })) as {
         resources: Array<Record<string, unknown>>;
@@ -3363,7 +3347,7 @@ describe('handlers', () => {
     });
 
     it('reads the panel document with its CSP metadata', async () => {
-      const read = getRegisteredHandler(mockServer, ReadResourceRequestSchema);
+      const read = getRegisteredHandler(mockServer, 'resources/read');
 
       const result = (await read({ method: 'resources/read', params: { uri: PANEL_URI } })) as {
         contents: Array<{ uri: string; mimeType: string; text: string; _meta: unknown }>;
@@ -3384,7 +3368,7 @@ describe('handlers', () => {
     });
 
     it('rejects an unknown resource', async () => {
-      const read = getRegisteredHandler(mockServer, ReadResourceRequestSchema);
+      const read = getRegisteredHandler(mockServer, 'resources/read');
 
       // The SDK invokes handlers inside a promise chain, so a thrown error answers the request.
       await expect(
@@ -3403,8 +3387,8 @@ describe('handlers', () => {
 
     beforeEach(async () => {
       await setupHandlers(mockServer);
-      listToolsHandler = getRegisteredHandler(mockServer, ListToolsRequestSchema);
-      callToolHandler = getRegisteredHandler(mockServer, CallToolRequestSchema);
+      listToolsHandler = getRegisteredHandler(mockServer, 'tools/list');
+      callToolHandler = getRegisteredHandler(mockServer, 'tools/call');
       mockRegistryManager.getAllToolDefinitions.mockReturnValue([
         { name: 'browse_merge_requests', description: '', inputSchema: { type: 'object' } },
         { name: 'manage_merge_request', description: '', inputSchema: { type: 'object' } },

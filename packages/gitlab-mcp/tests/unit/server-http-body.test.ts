@@ -3,9 +3,8 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { gzipSync } from 'zlib';
 import type { RequestHandler } from 'express';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { Server } from '@modelcontextprotocol/server';
+import type { Transport } from '@modelcontextprotocol/server';
 
 let mockHttpServer: http.Server;
 let mockRateLimited = false;
@@ -101,7 +100,7 @@ jest.mock('../../src/session-manager', () => ({
         { name: 'body-test', version: '1.0.0' },
         { capabilities: { tools: {} } },
       );
-      server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      server.setRequestHandler('tools/call', async (request) => {
         mockToolCall(request.params.arguments);
         return { content: [{ type: 'text', text: 'accepted' }] };
       });
@@ -176,26 +175,6 @@ async function post(
   });
 }
 
-async function sseEndpoint(): Promise<string> {
-  const controller = new AbortController();
-  streams.push(controller);
-  const response = await fetch(baseUrl + '/sse', {
-    headers: { Authorization: 'Bearer owner' },
-    signal: controller.signal,
-  });
-  expect(response.status).toBe(200);
-  const reader = response.body!.getReader();
-  let received = '';
-  while (!received.includes('\n\n')) {
-    const part = await reader.read();
-    if (part.done) throw new Error('SSE closed before endpoint');
-    received += new TextDecoder().decode(part.value);
-  }
-  const endpoint = received.match(/data: (\/messages\?sessionId=[^\n]+)/)?.[1];
-  if (!endpoint) throw new Error('Missing SSE endpoint');
-  return endpoint;
-}
-
 function paddedInitialize(bytes: number): string {
   const body = JSON.stringify({ ...initialize, params: { ...initialize.params, padding: '' } });
   return body.replace('"padding":""', `"padding":"${'x'.repeat(bytes - Buffer.byteLength(body))}"`);
@@ -226,16 +205,16 @@ async function headersOnly(path: string, authorization = 'Bearer owner'): Promis
   });
 }
 
-describe.each(['streamable', 'sse'] as const)('%s request bodies', (mode) => {
+describe('request bodies', () => {
   async function endpoint(): Promise<string> {
-    return mode === 'sse' ? sseEndpoint() : '/mcp';
+    return '/mcp';
   }
 
   // Exact boundaries prevent regressions from either the Express or SDK fallback limit.
   it('accepts exactly the configured number of JSON bytes', async () => {
     await start(512);
     const response = await post(await endpoint(), paddedInitialize(512));
-    expect(response.status).toBe(mode === 'sse' ? 202 : 200);
+    expect(response.status).toBe(200);
     await response.text();
   });
 
@@ -323,7 +302,7 @@ describe.each(['streamable', 'sse'] as const)('%s request bodies', (mode) => {
   it('accepts 102401 JSON bytes with the default configuration', async () => {
     await start();
     const response = await post(await endpoint(), paddedInitialize(102401));
-    expect(response.status).toBe(mode === 'sse' ? 202 : 200);
+    expect(response.status).toBe(200);
     await response.text();
   });
 
@@ -343,48 +322,43 @@ describe.each(['streamable', 'sse'] as const)('%s request bodies', (mode) => {
       params: { name: 'note', arguments: { body } },
     });
     const response = await post(path, payload, sessionId ? { 'mcp-session-id': sessionId } : {});
-    expect(response.status).toBe(mode === 'sse' ? 202 : 200);
+    expect(response.status).toBe(200);
     await response.text();
-    // SSE dispatch is asynchronous; the handler resolves before its response is emitted.
     expect(mockToolCall).toHaveBeenCalledWith({ body });
   });
 });
 
-// Both Streamable paths and legacy messages must reject before reading any bytes.
-it.each(['/mcp', '/', '/messages?sessionId=unknown'])(
-  'authenticates %s before reading the body',
-  async (path) => {
-    await start();
-    expect(await headersOnly(path, '')).toBe(401);
-  },
-);
-
-// Rate admission applies ahead of body parsing and OAuth work on all MCP POST routes.
-it.each(['/mcp', '/', '/messages?sessionId=unknown'])(
-  'rate limits %s before reading the body',
-  async (path) => {
-    await start();
-    mockRateLimited = true;
-    expect(await headersOnly(path)).toBe(429);
-  },
-);
-
-// A leaked or nonexistent SSE session must never become a body parsing endpoint.
-it('rejects unknown and foreign SSE sessions before reading the body', async () => {
+// Both Streamable paths must reject before reading any bytes.
+it.each(['/mcp', '/'])('authenticates %s before reading the body', async (path) => {
   await start();
-  const path = await sseEndpoint();
-  expect(await headersOnly('/messages?sessionId=unknown')).toBe(404);
-  expect(await headersOnly(path, 'Bearer other')).toBe(404);
+  expect(await headersOnly(path, '')).toBe(401);
 });
 
-// Missing and repeated session IDs must take the same pre-parser rejection path.
-it.each(['/messages', '/messages?sessionId=first&sessionId=second'])(
-  'rejects a missing or ambiguous SSE session in %s before reading the body',
-  async (path) => {
-    await start();
-    expect(await headersOnly(path)).toBe(404);
-  },
-);
+// Rate admission applies ahead of body parsing and OAuth work on all MCP POST routes.
+it.each(['/mcp', '/'])('rate limits %s before reading the body', async (path) => {
+  await start();
+  mockRateLimited = true;
+  expect(await headersOnly(path)).toBe(429);
+});
+
+// The HTTP+SSE transport is not served: its message route is no MCP endpoint, whether the
+// caller is signed in or not.
+it.each(['/messages', '/messages?sessionId=unknown'])('does not serve %s', async (path) => {
+  await start();
+  for (const authorization of ['Bearer owner', '']) {
+    const response = await post(path, JSON.stringify(initialize), { Authorization: authorization });
+    expect(response.status).toBe(404);
+    await response.text();
+  }
+  expect(mockToolCall).not.toHaveBeenCalled();
+});
+
+it('does not open an SSE stream at /sse', async () => {
+  await start();
+  const response = await fetch(baseUrl + '/sse', { headers: { Authorization: 'Bearer owner' } });
+  expect(response.status).toBe(404);
+  await response.text();
+});
 
 // The root alias must retain the same successful large-request path in static mode.
 it('accepts a large request on the root alias without OAuth', async () => {

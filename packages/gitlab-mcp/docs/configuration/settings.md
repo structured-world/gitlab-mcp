@@ -225,8 +225,9 @@ panels, and the assistant itself, can use them:
 
 `update_settings` validates every value before saving anything; an invalid value saves
 nothing. To work in several repositories with different roles, either scope the account to
-their group (the list then shows what any of them allows, and each call is checked against
-its own project), or link another account and name it per call (see
+their group (the list then follows the settings, not the rights, and each call is checked
+against the rights in its own project), or scope it to those projects (the list then shows
+what any of them allows), or link another account and name it per call (see
 [Accounts](/advanced/context-switching)).
 
 `check_connection` reports the account, the instance, the restrictions in effect and

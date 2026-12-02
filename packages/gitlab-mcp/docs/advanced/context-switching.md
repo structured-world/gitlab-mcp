@@ -32,7 +32,7 @@ With one account nothing changes: tools take no extra argument. With more than o
 { "action": "list", "project_id": "me/side-project", "account": "gitlab:..." }
 ```
 
-A call without `account` runs as the account the connection signed in with, except when its project or group lies in the working scope of exactly one other account: then it runs as that one. A call runs on its account's instance, with its permissions, its [account settings](/configuration/settings) and the tools its instance's version and tier offer. An `account` that is not one of the connection's accounts, or that can no longer be used (unlinked, its token removed, its grant revoked), refuses the call with the reason; the call never falls back to another account on its own.
+A call without `account` runs as the account the connection signed in with, unless its project or group lies in the working scope of exactly one account and that account is not the signed-in one: then it runs as that account. When the signed-in account's scope contains the target too, or several accounts' scopes do, the call stays on the signed-in account. A call runs on its account's instance, with its permissions, its [account settings](/configuration/settings) and the tools its instance's version and tier offer. An `account` that is not one of the connection's accounts, or that can no longer be used (unlinked, its token removed, its grant revoked), refuses the call with the reason; the call never falls back to another account on its own.
 
 ### Linking another account (OAuth)
 

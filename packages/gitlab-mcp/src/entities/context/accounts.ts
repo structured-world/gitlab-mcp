@@ -84,6 +84,10 @@ function signInMessage(link: StartedLink): string {
  * first call starts it and returns the request, the repeated call carries the answer and the
  * link back. The echoed link only shapes the text returned to the same client; the link
  * itself is bound to the connection on the server, so an altered echo grants nothing.
+ *
+ * It needs no origin to be announced: only an HTTP request carries the OAuth session a link
+ * starts from (stdio has none, and startAccountLink refuses it), and on completion
+ * notifyToolsListChanged reaches every 2026-07-28 HTTP client through its listen stream.
  */
 async function linkThroughInputRequest(
   input: LinkAccountInput,

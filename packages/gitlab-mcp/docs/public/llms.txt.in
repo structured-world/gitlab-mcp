@@ -89,7 +89,8 @@ Optional: GITLAB_API_URL (defaults to https://gitlab.com)
 
 ## Users & Context
 - browse_users: Search users by name, email, username. Smart search with transliteration.
-- manage_context: Show/switch presets, profiles, set namespace scope.
+- manage_context: Show the context of an account, list presets, check the token (whoami), list, link and unlink the connection's GitLab accounts.
+- get_settings / update_settings: Read and change an account's preset, read-only mode, working scope and tool groups, for all of its chats.
 
 # Authentication Methods
 

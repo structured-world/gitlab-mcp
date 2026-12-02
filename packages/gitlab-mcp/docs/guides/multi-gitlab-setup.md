@@ -1,6 +1,6 @@
 ---
 title: Multi-GitLab Setup
-description: 'Connect GitLab MCP Server to multiple GitLab instances — profiles for work and personal accounts'
+description: 'Connect GitLab MCP Server to multiple GitLab instances with work and personal accounts'
 head:
   - - meta
     - name: keywords
@@ -9,22 +9,22 @@ head:
 
 # Multi-GitLab Instance Setup Guide
 
-Configure GitLab MCP to work with multiple GitLab instances using context management and profiles.
+Configure GitLab MCP to work with multiple GitLab instances through the accounts of a connection.
 
 ## Overview
 
-Many organizations use multiple GitLab instances — a self-hosted instance for internal projects and GitLab.com for open-source work. GitLab MCP supports switching between instances using the context management system.
+Many organizations use multiple GitLab instances: a self-hosted instance for internal projects and GitLab.com for open-source work. Each instance is reached through an account of the connection; a call chooses the account, and with it the instance, in its `account` argument.
 
-**Tools used:** `manage_context`
+**Tools used:** `manage_context`, `update_settings`
 
 ## Understanding Context
 
-The context system manages your current session configuration:
-
-- **Host** — Which GitLab instance you're connected to
-- **Preset** — Predefined configuration profiles
-- **Scope** — Restrict operations to a specific namespace
+- **Account** — Which GitLab user on which instance a call runs as
+- **Preset** — The account's tool configuration
+- **Scope** — Restrict the account's operations to a specific namespace
 - **Mode** — Authentication mode (PAT or OAuth)
+
+Preset and scope are settings of each account; they do not change which instance a call reaches.
 
 ### View Current Context
 
@@ -39,22 +39,29 @@ The context system manages your current session configuration:
 
 This returns your active host, preset, scope, and authentication mode.
 
-## Setting Up Presets
-
-Presets are predefined configurations you can switch between. They're configured via environment variables at startup.
+## Setting Up the Instances
 
 ### Example Configuration
 
 ```bash
-# .env file for multiple instances
-
-# Instance 1: Company GitLab (default)
+# .env file: the company instance, signed in with GITLAB_TOKEN
 GITLAB_API_URL=https://gitlab.company.com
 GITLAB_TOKEN=glpat-company-token
 
-# Instance 2: GitLab.com (via preset)
-# Presets are defined in the server configuration
+# GitLab.com: another instance in the instances configuration, with its own token
+GITLAB_COM_TOKEN=glpat-personal-token
 ```
+
+With a static token, every instance other than `GITLAB_API_URL` needs its own `tokenEnv` (here `GITLAB_COM_TOKEN`) in the [instances configuration](/configuration/instances); with OAuth, link the other account with `manage_context link_account`. Each one is then an account of the connection:
+
+```json
+// manage_context
+{ "action": "list_accounts" }
+```
+
+## Presets
+
+A preset is the tool configuration of one account, kept for all of its chats.
 
 ### List Available Presets
 
@@ -69,11 +76,11 @@ GITLAB_TOKEN=glpat-company-token
 
 ### Choose a Preset
 
-> "Use the `open-source` preset for GitLab.com work"
+> "Use the `open-source` preset for my GitLab.com account"
 
 ```json
-// update_settings: for every chat of this account
-{ "set": { "preset": "open-source" } }
+// update_settings, as the GitLab.com account: for every chat of that account
+{ "set": { "preset": "open-source" }, "account": "gitlab:..." }
 ```
 
 ## Scoping to a Namespace
@@ -122,7 +129,7 @@ account, shared by all its chats.
 ### Morning: Internal Work
 
 ```
-1. Context shows company GitLab (default)
+1. Calls run as the company account (the one the connection signed in with)
 2. "Show me my open MRs in the backend group"
 3. "Review MR !42 in internal/api"
 4. Work on internal projects...
@@ -131,16 +138,18 @@ account, shared by all its chats.
 ### Afternoon: Open Source
 
 ```
-1. "Switch to the open-source preset"
+1. "Use my GitLab.com account": calls name it in their `account` argument
 2. "List my todos on GitLab.com"
 3. "Check pipeline status for my-oss/library"
 4. Work on public projects...
 ```
 
+A call on a project that lies only in the GitLab.com account's working scope reaches that account without naming it.
+
 ### Back to Internal
 
 ```
-1. "Switch back to the default preset"
+1. "Back to the company account": calls leave out `account` again
 2. "Continue reviewing internal MRs"
 ```
 
@@ -191,8 +200,14 @@ See the [TLS/HTTPS guide](/advanced/tls) for self-hosted certificate configurati
 - Check if the namespace is a group vs project
 - Use `show` action to confirm current context
 
-### Can't switch presets
+### Can't choose a preset
 
 - Verify presets are configured in the server
 - Use `list_presets` to see available options
 - Check server startup logs for preset loading errors
+
+### The other instance is not offered
+
+- Use `list_accounts` to see the connection's accounts
+- With a static token, check the instance's `tokenEnv` and that the variable is set
+- With OAuth, link the account with `link_account`

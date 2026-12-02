@@ -1,7 +1,7 @@
 /**
  * The OAuth check runs exactly once per MCP transport request, on the request's own path,
- * and never on other routes. Mounted with `app.use`, the check saw `req.path` stripped to
- * `/` on `/mcp`, `/sse` and `/messages`, and derived the root resource for all of them.
+ * and never on other routes. Mounted with `app.use`, the check would see `req.path` stripped
+ * to `/` on `/mcp` and derive the root resource for it.
  */
 
 import * as http from 'node:http';

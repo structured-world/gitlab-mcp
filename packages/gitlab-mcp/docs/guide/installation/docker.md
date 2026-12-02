@@ -1,10 +1,10 @@
 ---
 title: Docker Installation Guide
-description: "Run GitLab MCP Server in Docker containers with stdio, SSE, or StreamableHTTP transport. Includes Docker Compose configuration for production deployments with feature flags and TLS."
+description: "Run GitLab MCP Server in Docker containers with stdio or StreamableHTTP transport. Includes Docker Compose configuration for production deployments with feature flags and TLS."
 head:
   - - meta
     - name: keywords
-      content: gitlab mcp docker, docker compose, container deployment, SSE, StreamableHTTP, gitlab mcp production, ghcr.io
+      content: gitlab mcp docker, docker compose, container deployment, StreamableHTTP, gitlab mcp production, ghcr.io
 ---
 
 # Docker Installation Guide
@@ -69,9 +69,9 @@ For direct MCP communication (CLI tools, Claude Desktop):
 }
 ```
 
-## HTTP Mode (SSE + StreamableHTTP)
+## HTTP Mode (StreamableHTTP)
 
-When `PORT` is set, the server starts in HTTP mode with dual transport endpoints:
+When `PORT` is set, the server starts in HTTP mode with its StreamableHTTP endpoint at `/mcp`:
 
 ```bash
 docker run -i --rm \
@@ -99,26 +99,13 @@ docker run -i --rm \
 }
 ```
 
-Other clients have [their own configuration formats](/clients/).
-
-### SSE Client (Legacy)
-
-```json
-{
-  "mcpServers": {
-    "gitlab": {
-      "type": "sse",
-      "url": "http://localhost:3333/sse"
-    }
-  }
-}
-```
+Other clients have [their own configuration formats](/clients/). The HTTP+SSE transport (`/sse`) is not served; see [Transport Modes](/guide/transport).
 
 ## Transport Mode Selection
 
 | Configuration | Mode | Endpoints |
 |--------------|------|-----------|
-| `PORT` env var present | HTTP (Dual) | `/sse` and `/mcp` |
+| `PORT` env var present | HTTP | `/mcp` (and `/`) |
 | No `PORT` env var | stdio | N/A |
 | `stdio` argument | stdio (forced) | N/A |
 

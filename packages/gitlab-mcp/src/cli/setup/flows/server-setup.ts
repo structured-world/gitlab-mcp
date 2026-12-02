@@ -1,5 +1,5 @@
 /**
- * Server (HTTP/SSE) setup flow.
+ * Server (StreamableHTTP) setup flow.
  * Handles Docker-based deployment configuration.
  */
 
@@ -13,7 +13,7 @@ import { promptOAuthIssuer } from '../../docker/oauth-issuer-prompt';
 import { runToolSelectionFlow, applyManualCategories } from './tool-selection';
 
 /**
- * Run the server (HTTP/SSE) setup flow.
+ * Run the server (StreamableHTTP) setup flow.
  * Guides user through Docker deployment configuration.
  */
 export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<SetupResult> {
@@ -68,7 +68,7 @@ export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<Se
 
   // Step 2: Port configuration
   const port = await p.text({
-    message: 'SSE port for MCP server:',
+    message: 'HTTP port for MCP server:',
     placeholder: '3333',
     initialValue: '3333',
     validate: (value) => {

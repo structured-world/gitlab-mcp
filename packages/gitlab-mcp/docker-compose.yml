@@ -3,12 +3,12 @@
 # This docker-compose.yml provides multiple deployment scenarios for the GitLab MCP Server.
 # Choose the appropriate service based on your needs:
 #
-# 1. gitlab-mcp-http: HTTP mode with dual transport (default, provides both /sse and /mcp endpoints)
+# 1. gitlab-mcp-http: HTTP mode (default, StreamableHTTP at /mcp)
 # 2. gitlab-mcp-stdio: Standard I/O mode (for command-line integration)
 # 3. gitlab-mcp-readonly: Read-only HTTP mode (for security-sensitive environments)
 #
 # Transport Mode Selection:
-# - PORT environment variable present: HTTP mode with both SSE and StreamableHTTP endpoints
+# - PORT environment variable present: HTTP mode with the StreamableHTTP endpoint at /mcp
 # - No PORT environment variable: stdio mode for direct MCP communication
 #
 # Quick Start:
@@ -30,10 +30,10 @@ version: '3.8'
 
 services:
   # ----------------------------------------------------------------------------
-  # HTTP Mode with Dual Transport (Default/Recommended)
+  # HTTP Mode (Default/Recommended)
   # ----------------------------------------------------------------------------
   # Best for: Web applications, API integrations, most MCP clients
-  # Port: 3000 (provides both /sse and /mcp endpoints simultaneously)
+  # Port: 3000 (StreamableHTTP at /mcp, for MCP 2025 and 2026-07-28 clients)
   gitlab-mcp-http:
     image: ghcr.io/structured-world/gitlab-mcp:latest
     container_name: gitlab-mcp-http

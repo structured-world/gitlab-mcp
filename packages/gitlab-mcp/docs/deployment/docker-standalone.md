@@ -4,7 +4,7 @@ description: "Deploy GitLab MCP Server as a standalone Docker container with HTT
 head:
   - - meta
     - name: keywords
-      content: gitlab mcp docker, standalone container, SSE transport, streamable http, docker run, mcp server container
+      content: gitlab mcp docker, standalone container, streamable http, docker run, mcp server container
 ---
 
 # Docker Standalone Deployment Guide
@@ -54,19 +54,6 @@ Select "standalone" when prompted for deployment type.
 
 For other clients, follow the corresponding [client guide](/clients/).
 
-### SSE (Legacy)
-
-```json
-{
-  "mcpServers": {
-    "gitlab": {
-      "type": "sse",
-      "url": "http://localhost:3333/sse"
-    }
-  }
-}
-```
-
 ## Environment Variables
 
 | Variable | Required | Description | Default |
@@ -103,7 +90,7 @@ gitlab-mcp docker upgrade
 ```
 ┌─────────────────┐     HTTP       ┌──────────────────┐
 │   MCP Client    │ ◄────────────► │  Docker Container │
-│  (any client)   │  /mcp or /sse  │  gitlab-mcp      │
+│  (any client)   │      /mcp      │  gitlab-mcp      │
 └─────────────────┘                └──────────────────┘
                                           │
                                           │ HTTPS

@@ -37,7 +37,7 @@ Based on discovery results, you choose a setup mode:
 |------|-------------|-------------|
 | Configure existing | Modify an existing setup | Already have gitlab-mcp configured |
 | New local (stdio) | Install to AI IDE clients | Personal use with Claude, Cursor, etc. |
-| New server (HTTP/SSE) | Docker-based deployment | Team access, shared instance |
+| New server (HTTP) | Docker-based deployment | Team access, shared instance |
 
 ### Phase 3: Flow Execution
 
@@ -54,7 +54,7 @@ Based on discovery results, you choose a setup mode:
 
 1. **Docker check** — Verify Docker and Compose are available
 2. **Deployment type** — Standalone, external PostgreSQL, or Compose bundle
-3. **Port configuration** — Choose the SSE/HTTP port
+3. **Port configuration** — Choose the HTTP port
 4. **OAuth setup** — Optional multi-user authentication
 5. **Tool configuration** — Select enabled tool groups
 6. **Docker config** — Generate docker-compose.yml and .env

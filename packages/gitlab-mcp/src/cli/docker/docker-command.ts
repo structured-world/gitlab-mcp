@@ -145,7 +145,7 @@ export async function initDocker(): Promise<void> {
 
   // Port configuration
   const port = await p.text({
-    message: 'SSE port for MCP server:',
+    message: 'HTTP port for MCP server:',
     placeholder: '3333',
     initialValue: '3333',
     validate: (value) => {

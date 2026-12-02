@@ -1,4 +1,9 @@
-import { Server, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
+import {
+  CLIENT_INFO_META_KEY,
+  Server,
+  ProtocolError,
+  ProtocolErrorCode,
+} from '@modelcontextprotocol/server';
 import type { CallToolRequest, CallToolResult } from '@modelcontextprotocol/server';
 import {
   SETTINGS_PANEL_RESOURCE_META,
@@ -98,6 +103,19 @@ type JsonSchema = JsonSchemaProperty & {
   $schema?: string;
   properties?: Record<string, JsonSchemaProperty>;
 };
+
+/**
+ * The client's name: the one a 2025 connection initialized with, else the one a 2026-07-28
+ * request names in its own envelope, which has no initialize handshake.
+ */
+function clientName(server: Server, envelope: object | undefined): string | undefined {
+  const initialized = server.getClientVersion()?.name;
+  if (initialized !== undefined) return initialized;
+  const info = (envelope as Record<string, unknown> | undefined)?.[CLIENT_INFO_META_KEY];
+  if (typeof info !== 'object' || info === null) return undefined;
+  const name = (info as { name?: unknown }).name;
+  return typeof name === 'string' ? name : undefined;
+}
 
 /**
  * Type guard for objects with an action property
@@ -1179,13 +1197,15 @@ export async function setupHandlers(server: Server): Promise<void> {
   // List tools handler. The list follows the request's authorization only (protocol
   // 2026-07-28 forbids varying it per connection): the instance, version, tier and token
   // scopes of the request's own account and that account's settings.
-  const listTools = async (extra: { sessionId?: string } | undefined) => {
+  const listTools = async (
+    extra: { sessionId?: string; mcpReq?: { envelope?: object } } | undefined,
+  ) => {
     logInfo('ListToolsRequest received');
 
     // Get tools from registry manager (already filtered by tier/version/scopes)
     const { RegistryManager } = await import('./registry-manager');
     const registryManager = RegistryManager.getInstance();
-    const mode = getSchemaMode(server.getClientVersion()?.name);
+    const mode = getSchemaMode(clientName(server, extra?.mcpReq?.envelope));
     const {
       getTokenContext: getCatalogContext,
       isOAuthEnabled: isCatalogOAuth,

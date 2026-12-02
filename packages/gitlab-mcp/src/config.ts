@@ -258,7 +258,7 @@ export function shouldSkipAccessLogRequest(req: Request): boolean {
 // - 'flat' (default): Flatten discriminated unions for AI clients that don't support oneOf well
 // - 'discriminated': Keep oneOf structure for clients that properly support JSON Schema
 // - 'auto': Detect schema mode from the client's name: the initialize handshake of a 2025
-//   session, or the envelope of each 2026-07-28 request
+//   connection, or the envelope of each 2026-07-28 request
 export type SchemaMode = 'flat' | 'discriminated' | 'auto';
 
 function parseSchemaMode(value?: string): SchemaMode {

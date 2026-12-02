@@ -33,7 +33,7 @@ services:
   # HTTP Mode (Default/Recommended)
   # ----------------------------------------------------------------------------
   # Best for: Web applications, API integrations, most MCP clients
-  # Port: 3000 (StreamableHTTP at /mcp, for MCP 2025 and 2026-07-28 clients)
+  # Port: 3000 (StreamableHTTP at /mcp)
   gitlab-mcp-http:
     image: ghcr.io/structured-world/gitlab-mcp:latest
     container_name: gitlab-mcp-http
@@ -67,7 +67,7 @@ services:
       HOST: "0.0.0.0"
 
       # Server port (default: 3000)
-      # When PORT is set, server runs in HTTP mode with both SSE and StreamableHTTP endpoints
+      # When PORT is set, server runs in HTTP mode with the StreamableHTTP endpoint at /mcp
       PORT: 3000
 
       # ========================================================================

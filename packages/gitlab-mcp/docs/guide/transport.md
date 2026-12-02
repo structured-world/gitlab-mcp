@@ -32,7 +32,7 @@ Features:
 - Supports TLS termination (direct or via reverse proxy)
 - Runs behind a load balancer with several replicas; 2026-07-28 requests need no session affinity
 
-The HTTP+SSE transport of the 2024-11-05 protocol (`/sse` and `/messages`) is not served. Point such clients at `/mcp`.
+The HTTP+SSE transport of the 2024-11-05 protocol (`/sse` and `/messages`) is not served. Changing the URL to `/mcp` is not enough for a client that speaks only HTTP+SSE: configure it to use StreamableHTTP, or upgrade it to a version that supports StreamableHTTP. Clients that support it connect to `/mcp`.
 
 ## stdio Mode
 

@@ -127,28 +127,14 @@ describe('Rate Limiter Middleware', () => {
       expect(getRateLimitStats().entries.map((e) => e.key)).toContain('ip:10.9.9.9');
     });
 
-    // The SSE transport names its session in the query of POST /messages.
-    it('treats SSE messages of a session this process holds as authenticated', () => {
-      const middleware = rateLimiterMiddleware();
-      const mockReq = createMockReq({
-        ip: '10.9.9.10',
-        path: '/messages',
-        query: { sessionId: 'mcp-session-456' },
-      });
-      const mockRes = createMockRes();
-
-      middleware(mockReq, mockRes, mockNext);
-
-      expect(mockNext).toHaveBeenCalled();
-      expect(getRateLimitStats().entries.map((e) => e.key)).not.toContain('ip:10.9.9.10');
-    });
-
-    it('limits SSE messages naming no session by IP', () => {
+    // Only the Streamable HTTP header names a session: a query parameter, even one naming a
+    // session this process holds, must not lift the per-IP limit.
+    it('limits a request naming its session only in the query by IP', () => {
       const middleware = rateLimiterMiddleware();
       const mockReq = createMockReq({
         ip: '10.9.9.11',
         path: '/messages',
-        query: { sessionId: 'made-up' },
+        query: { sessionId: 'mcp-session-456' },
       });
 
       middleware(mockReq, createMockRes(), mockNext);
@@ -296,9 +282,8 @@ describe('Rate Limiter with Session Rate Limiting Enabled', () => {
     freshStopCleanup();
   });
 
-  // SSE names its session in the query of POST /messages, not in a header; each SSE
-  // session must count against its own quota, never one bucket shared by every client.
-  it('counts SSE messages against the session named in the query', async () => {
+  // Each MCP session counts against its own quota, never one bucket shared by every client.
+  it('counts requests against the session named in the header', async () => {
     jest.doMock('../../../src/config', () => ({
       RATE_LIMIT_IP_ENABLED: true,
       RATE_LIMIT_IP_WINDOW_MS: 60000,
@@ -311,7 +296,7 @@ describe('Rate Limiter with Session Rate Limiting Enabled', () => {
     const middleware = fresh.rateLimiterMiddleware();
 
     middleware(
-      createMockReq({ path: '/messages', query: { sessionId: 'mcp-session-456' } }),
+      createMockReq({ headers: { 'mcp-session-id': 'mcp-session-456' } }),
       createMockRes(),
       mockNext,
     );

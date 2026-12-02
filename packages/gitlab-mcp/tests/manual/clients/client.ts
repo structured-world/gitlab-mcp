@@ -2,9 +2,8 @@
  * MCP Client Interface and error classes for testing
  */
 
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { CallToolResult, ListToolsResult } from '@modelcontextprotocol/sdk/types.js';
+import { Client, CallToolResult, ListToolsResult } from '@modelcontextprotocol/client';
+import type { Transport } from '@modelcontextprotocol/client';
 
 export interface MCPClientInterface {
   /**

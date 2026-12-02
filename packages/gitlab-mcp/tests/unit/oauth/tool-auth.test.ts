@@ -16,7 +16,7 @@ import {
 } from '../../../src/oauth/tool-auth';
 import { StructuredToolError } from '../../../src/utils/error-handler';
 import type { GitLabStructuredError } from '../../../src/utils/error-handler';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 
 jest.mock('../../../src/oauth/config', () => ({
   loadOAuthConfig: jest.fn(),

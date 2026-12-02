@@ -1,12 +1,10 @@
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { Tool } from '@modelcontextprotocol/server';
 import type { EffectivePolicy } from './configuration/policy';
 
-// Transport mode constants and type
+// Transport mode constants and type: stdio, or Streamable HTTP on PORT
 const TransportModeObj = {
   STDIO: 'stdio',
-  SSE: 'sse',
-  STREAMABLE_HTTP: 'streamable-http',
-  DUAL: 'dual',
+  HTTP: 'http',
 } as const;
 
 export { TransportModeObj as TransportMode };

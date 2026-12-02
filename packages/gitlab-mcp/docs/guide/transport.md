@@ -1,10 +1,10 @@
 ---
 title: MCP Transport Modes Guide
-description: "Choose the right transport mode for GitLab MCP Server. Compare stdio for CLI tools and desktop apps, SSE for legacy web clients, and StreamableHTTP for modern HTTP-based MCP communication."
+description: "Choose the right transport mode for GitLab MCP Server. Compare stdio for CLI tools and desktop apps with StreamableHTTP for remote and shared access."
 head:
   - - meta
     - name: keywords
-      content: gitlab mcp transport, stdio, SSE, StreamableHTTP, http mode, mcp server transport, server-sent events
+      content: gitlab mcp transport, stdio, StreamableHTTP, http mode, mcp server transport
 ---
 
 # MCP Transport Modes Guide
@@ -15,21 +15,21 @@ The server automatically selects the appropriate transport mode based on configu
 
 | Configuration | Transport Mode | Endpoints | Use Case |
 |--------------|----------------|-----------|----------|
-| `PORT` env var present | HTTP (Dual) | `/sse` and `/mcp` | Web clients, HTTP-based MCP |
+| `PORT` env var present | HTTP | `/mcp` (and `/`) | Web clients, HTTP-based MCP |
 | No `PORT` env var | stdio | N/A | CLI tools, direct MCP |
 | `stdio` argument | stdio (forced) | N/A | Override PORT when set |
 
-## HTTP Mode (Dual Transport)
+## HTTP Mode
 
-When `PORT` is set, the server starts an Express HTTP server providing both endpoints simultaneously:
+When `PORT` is set, the server starts an Express HTTP server with one StreamableHTTP endpoint at `/mcp`, also mounted at `/` for clients that connect to the server root (such as Claude custom connectors).
 
-- **`/mcp`** — StreamableHTTP (recommended for modern clients)
-- **`/sse`** — Server-Sent Events (backwards compatibility)
+A client opens a session with `initialize` and keeps it with the `Mcp-Session-Id` header. The session's GET stream carries `tools/list_changed` when the tools change.
 
 Features:
 - Session management and reconnection
-- Perfect for web-based MCP clients
 - Supports TLS termination (direct or via reverse proxy)
+
+The HTTP+SSE transport of the 2024-11-05 protocol (`/sse` and `/messages`) is not served. Changing the URL to `/mcp` is not enough for a client that speaks only HTTP+SSE: configure it to use StreamableHTTP, or upgrade it to a version that supports StreamableHTTP. Clients that support it connect to `/mcp`.
 
 ## stdio Mode
 
@@ -39,6 +39,8 @@ Direct stdin/stdout communication:
 - Optimal for command-line tools
 - Lower resource usage
 - Used by most desktop MCP clients (Claude Desktop, VS Code, Cursor)
+
+The first message of the connection decides the protocol generation: an `initialize` request opens an MCP 2025 connection, and a 2026-07-28 client starts with its own discovery request.
 
 ## Forcing stdio Mode
 

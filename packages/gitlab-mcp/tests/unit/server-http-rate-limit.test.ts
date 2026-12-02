@@ -2,8 +2,8 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { Server } from '@modelcontextprotocol/server';
+import type { Transport } from '@modelcontextprotocol/server';
 import type { OAuthSession } from '../../src/oauth/types';
 import { createJWT } from '../../src/oauth/token-utils';
 
@@ -78,6 +78,7 @@ jest.mock('../../src/dashboard/index.js', () => ({
     res.json({ dashboard: true }),
 }));
 jest.mock('../../src/session-manager', () => ({
+  createMcpServer: async () => new Server({ name: 'rate-limit-fixture', version: '1' }),
   getSessionManager: () => ({
     start: jest.fn(),
     hasSession: (id: string) => mockTransports.has(id),
@@ -165,7 +166,11 @@ async function request(token?: string, path = '/mcp', extra: RequestInit = {}): 
       ...(token && { Authorization: `Bearer ${token}` }),
       ...extra.headers,
     },
-    body: extra.method === 'GET' || extra.method === 'HEAD' ? undefined : '{}',
+    // What a 2025 client whose session was lost sends next: a JSON-RPC request on it.
+    body:
+      extra.method === 'GET' || extra.method === 'HEAD'
+        ? undefined
+        : JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   });
   await response.arrayBuffer();
   return response;
@@ -227,7 +232,9 @@ it('uses separate OAuth quotas rather than a common NAT or transport quota', asy
     (await request(a.mcpAccessToken, '/mcp', { headers: { 'Mcp-Session-Id': 'other-lost' } }))
       .status,
   ).toBe(404);
-  const limited = await request(a.mcpAccessToken, '/messages?sessionId=other-lost');
+  const limited = await request(a.mcpAccessToken, '/mcp', {
+    headers: { 'Mcp-Session-Id': 'third-lost' },
+  });
   expect(limited.status).toBe(429);
   expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
   expect((await request(b.mcpAccessToken)).status).toBe(404);

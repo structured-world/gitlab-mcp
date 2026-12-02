@@ -1,7 +1,6 @@
-import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import express, { Express } from 'express';
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
+import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
+import express, { Express, type Request, type Response } from 'express';
 import * as crypto from 'crypto';
 import * as http from 'http';
 import * as https from 'https';
@@ -36,7 +35,7 @@ import { closeLineGrepWorkers } from './entities/pipelines/line-grep-worker';
 import { closeProjectionWorkers } from './utils/jmespath-projection-worker';
 import { TransportMode } from './types';
 import { logInfo, logError, logDebug, logWarn } from './logger';
-import { getSessionManager, STDIO_SESSION_ID } from './session-manager';
+import { createMcpServer, getSessionManager, STDIO_SESSION_ID } from './session-manager';
 
 // OAuth imports
 import {
@@ -112,8 +111,7 @@ function ownedBy(
   return owned.owner === (locals?.oauthSessionId as string | undefined);
 }
 
-/** Determine why an SSE/streaming connection closed.
- *  Shared between legacy SSE and StreamableHTTP GET close handlers. */
+/** Determine why a StreamableHTTP response stream closed. */
 function resolveCloseReason(
   socketError: string | undefined,
   res: express.Response,
@@ -147,9 +145,8 @@ export async function sendToolsListChangedNotification(): Promise<void> {
   }
 }
 
-// Terminal colors for logging (currently unused)
-// const colorGreen = '\x1b[32m';
-// const colorReset = '\x1b[0m';
+/** The stdio serving entry this process opened, closed on shutdown. */
+let stdioHandle: StdioServerHandle | undefined;
 
 /**
  * Check if TLS/HTTPS is enabled via SSL certificate configuration
@@ -327,7 +324,6 @@ function startSseHeartbeat(res: express.Response, sessionId: string): () => void
           });
           clearInterval(interval);
           // Mark response so close handler can use "heartbeat_failed" reason
-          res.locals = res.locals ?? {};
           res.locals.heartbeatFailed = true;
           // Destroy the underlying socket to trigger 'close' event and cleanup
           if (!res.destroyed) {
@@ -378,12 +374,10 @@ function determineTransportMode(): TransportMode {
     return 'stdio';
   }
 
-  // If PORT environment variable is present, start in dual transport mode (SSE + StreamableHTTP)
+  // If PORT environment variable is present, serve Streamable HTTP
   if (process.env.PORT) {
-    logInfo(
-      'Selected dual transport mode (SSE + StreamableHTTP) - PORT environment variable detected',
-    );
-    return 'dual';
+    logInfo('Selected StreamableHTTP mode - PORT environment variable detected');
+    return 'http';
   }
 
   // Default to stdio mode when no PORT is specified
@@ -446,14 +440,22 @@ export async function startServer(): Promise<void> {
 
   switch (transportMode) {
     case 'stdio': {
-      const transport = new StdioServerTransport();
-      await sessionManager.createSession(STDIO_SESSION_ID, transport);
+      // The opening exchange chooses the protocol era; the instance serving the connection
+      // is held as the stdio session so changes reach it on either era.
+      stdioHandle = serveStdio(
+        async () => {
+          const server = await createMcpServer();
+          sessionManager.adoptSession(STDIO_SESSION_ID, server);
+          return server;
+        },
+        { onerror: (error) => logWarn('stdio connection error', { err: error }) },
+      );
       logInfo('GitLab MCP Server running on stdio');
       break;
     }
 
-    case 'dual': {
-      logInfo('Setting up dual transport mode (SSE + StreamableHTTP)...');
+    case 'http': {
+      logInfo('Setting up StreamableHTTP transport...');
       const app = express();
 
       // Cover parser error responses as well as transport writes with the write timeout.
@@ -591,149 +593,28 @@ export async function startServer(): Promise<void> {
         authenticateMcpTransports(app, createOAuthMiddleware(rateLimit));
       }
 
-      // Transport storage for both SSE and StreamableHTTP
       // Each transport belongs to the OAuth session that opened it (none in static-token
       // mode); a request of another account never reaches it, even with a leaked id.
-      const sseTransports = new Map<string, OwnedTransport<SSEServerTransport>>();
-      const streamableTransports = new Map<string, OwnedTransport<StreamableHTTPServerTransport>>();
+      const streamableTransports = new Map<
+        string,
+        OwnedTransport<NodeStreamableHTTPServerTransport>
+      >();
 
       const parseMcpBody = mcpJsonBodyParser(MCP_REQUEST_BODY_LIMIT);
       app.route(['/', '/mcp']).post(parseMcpBody);
-      app.route('/messages').post((req, res, next) => {
-        const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
-        const owned = sseTransports.get(sessionId);
-        // Refuse unknown or foreign sessions before accepting their message bodies.
-        if (!owned || !ownedBy(owned, res.locals)) {
-          res.status(404).json({ error: 'Session not found' });
-          return;
-        }
-        next();
-      }, parseMcpBody);
 
-      // SSE Transport Endpoints (backwards compatibility)
-      app.get('/sse', async (req, res) => {
-        logDebug('SSE endpoint hit!');
-        const transport = new SSEServerTransport('/messages', res);
-        const sessionId = transport.sessionId;
-        const clientIp = getIpAddress(req);
-
-        // Update request stack with SSE session ID (middleware has no session ID for initial GET)
-        const accessLogRequestId = res.locals?.accessLogRequestId as string | undefined;
-        if (accessLogRequestId) {
-          requestTracker.setSessionId(accessLogRequestId, sessionId);
-        }
-
-        try {
-          // Each SSE session gets its own Server instance
-          await sessionManager.createSession(sessionId, transport);
-          sseTransports.set(sessionId, {
-            transport,
-            owner: res.locals?.oauthSessionId as string | undefined,
-          });
-          logDebug('SSE transport created with session', { sessionId });
-
-          // Track connection for access logging
-          connectionTracker.openConnection(sessionId, clientIp);
-          // Count the initial GET /sse request that established this connection
-          connectionTracker.incrementRequests(sessionId);
-        } catch (error: unknown) {
-          logError('Failed to create SSE session', { err: error, sessionId });
-          if (!res.headersSent) {
-            res.status(500).end();
-          }
-          return;
-        }
-
-        // Start SSE heartbeat to keep connection alive through proxies
-        const stopHeartbeat = startSseHeartbeat(res, sessionId);
-
-        // Track socket errors for disconnect reason logging.
-        // The listener comes back off when the response closes: a keep-alive socket
-        // outlives the response it served, so an attached listener would survive into
-        // whatever request reuses that socket next.
-        let socketError: string | undefined;
-        const socket = res.socket;
-        const onSocketError = (err: NodeJS.ErrnoException) => {
-          socketError = err.code ?? err.message;
-          logWarn('SSE socket error', {
-            sessionId,
-            error: err.message,
-            code: err.code,
-            reason: 'socket_error',
-          });
-        };
-        if (socket) {
-          socket.on('error', onSocketError);
-        }
-
-        // Clean up session when client disconnects
-        res.on('close', () => {
-          stopHeartbeat();
-          socket?.removeListener('error', onSocketError);
-          sseTransports.delete(sessionId);
-
-          const reason = resolveCloseReason(socketError, res);
-
-          logInfo('SSE session disconnected', { sessionId, reason });
-          connectionTracker.closeConnection(sessionId, reason);
-
-          sessionManager.removeSession(sessionId).catch((error: unknown) => {
-            logDebug('Error removing SSE session on disconnect', { err: error, sessionId });
-          });
+      // Verbose mode logs every MCP request with its full context; condensed mode logs it
+      // once in the access log instead.
+      const logMcpRequest = (req: Request, res: Response, hasToken: boolean): void => {
+        if (useCondensedLogging) return;
+        logInfo('MCP endpoint request received', {
+          event: 'mcp_request',
+          ...getRequestContext(req, res),
+          hasToken,
         });
-      });
+      };
 
-      app.post('/messages', async (req, res): Promise<void> => {
-        logDebug('SSE messages endpoint hit!');
-        const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
-        const owned = sseTransports.get(sessionId);
-
-        if (!owned || !ownedBy(owned, res.locals)) {
-          res.status(404).json({ error: 'Session not found' });
-          return;
-        }
-
-        // Increment request count for connection tracking (SSE mode)
-        connectionTracker.incrementRequests(sessionId);
-
-        // Get access log request ID from middleware (res.locals may be undefined in tests)
-        const accessLogRequestId = res.locals?.accessLogRequestId as string | undefined;
-
-        // Update request stack with SSE session ID (middleware uses header, SSE uses query param)
-        if (accessLogRequestId) {
-          requestTracker.setSessionId(accessLogRequestId, sessionId);
-        }
-
-        try {
-          sessionManager.touchSession(sessionId);
-          const { transport } = owned;
-
-          // Wrap in request context for access logging so handlers can track tool calls,
-          // and in the account's token context when the request was authenticated
-          const tokenContext = tokenContextFromLocals(res.locals);
-          const doHandle = async () => {
-            const handle = () => transport.handlePostMessage(req, res, req.body);
-            if (tokenContext) {
-              await runWithTokenContext(tokenContext, handle);
-            } else {
-              await handle();
-            }
-          };
-
-          if (accessLogRequestId) {
-            await runWithRequestContextAsync(accessLogRequestId, doHandle);
-          } else {
-            await doHandle();
-          }
-        } catch (error: unknown) {
-          logError('Error handling SSE message', { err: error });
-          if (!res.headersSent) {
-            res.status(500).json({ error: 'Internal server error' });
-          }
-        }
-      });
-
-      // StreamableHTTP Transport Endpoint (modern, supports both GET SSE and POST JSON-RPC)
+      // StreamableHTTP Transport Endpoint (GET opens the notification stream, POST carries JSON-RPC)
       // Also mounted at "/" for Claude.ai custom connector compatibility
       app.all(['/', '/mcp'], async (req, res) => {
         const sessionId = req.headers['mcp-session-id'] as string;
@@ -745,43 +626,23 @@ export async function startServer(): Promise<void> {
         const gitlabToken = res.locals.gitlabToken as string | undefined;
         const tokenContext = tokenContextFromLocals(res.locals);
 
-        // Get full request context for logging (verbose mode)
-        if (!useCondensedLogging) {
-          const requestContext = getRequestContext(req, res);
-          logInfo('MCP endpoint request received', {
-            event: 'mcp_request',
-            ...requestContext,
-            hasToken: !!gitlabToken,
-          });
-        }
+        logMcpRequest(req, res, Boolean(gitlabToken));
 
-        // Helper to handle request with proper token and request contexts
-        const handleWithContext = async (
-          transport: StreamableHTTPServerTransport,
-        ): Promise<void> => {
-          // Wrap in request context for access logging
-          const doHandle = async () => {
-            if (tokenContext) {
-              // Wrap transport.handleRequest in token context so MCP handlers have access
-              await runWithTokenContext(tokenContext, async () => {
-                await transport.handleRequest(req, res, req.body);
-              });
-            } else {
-              // No OAuth token - direct handling (static token mode or unauthenticated)
-              await transport.handleRequest(req, res, req.body);
-            }
+        // Serves the request inside its access-log context and, with an OAuth token, inside
+        // the token context the MCP handlers read; static-token requests carry none.
+        const inRequestContexts = async (serve: () => Promise<void>): Promise<void> => {
+          const authenticated = async (): Promise<void> => {
+            await (tokenContext ? runWithTokenContext(tokenContext, serve) : serve());
           };
-
-          // If we have a request ID for access logging, wrap with context
-          if (accessLogRequestId) {
-            await runWithRequestContextAsync(accessLogRequestId, doHandle);
-          } else {
-            await doHandle();
-          }
+          await (accessLogRequestId
+            ? runWithRequestContextAsync(accessLogRequestId, authenticated)
+            : authenticated());
         };
+        const handleWithContext = (transport: NodeStreamableHTTPServerTransport): Promise<void> =>
+          inRequestContexts(() => transport.handleRequest(req, res, req.body));
 
         try {
-          let transport: StreamableHTTPServerTransport;
+          let transport: NodeStreamableHTTPServerTransport;
           let effectiveSessionId: string;
 
           const owned = sessionId ? streamableTransports.get(sessionId) : undefined;
@@ -833,7 +694,7 @@ export async function startServer(): Promise<void> {
               logInfo('StreamableHTTP session closed', { sessionId: closedSessionId, reason });
             };
 
-            transport = new StreamableHTTPServerTransport({
+            transport = new NodeStreamableHTTPServerTransport({
               sessionIdGenerator: () => newSessionId,
               onsessioninitialized: (initializedSessionId: string) => {
                 streamableTransports.set(initializedSessionId, {
@@ -944,12 +805,7 @@ export async function startServer(): Promise<void> {
         if (isTLSEnabled()) {
           logInfo('TLS/HTTPS enabled');
         }
-        logInfo('Dual Transport Mode Active');
-        logInfo('SSE endpoint', { endpoint: `${url}/sse`, note: 'backwards compatibility' });
-        logInfo('StreamableHTTP endpoint', {
-          endpoint: `${url}/mcp`,
-          note: 'modern, supports SSE + JSON-RPC',
-        });
+        logInfo('StreamableHTTP endpoint', { endpoint: `${url}/mcp` });
         if (isOAuthEnabled()) {
           logInfo('OAuth Mode Active');
           logInfo('OAuth metadata', { endpoint: `${url}/.well-known/oauth-authorization-server` });
@@ -965,7 +821,6 @@ export async function startServer(): Promise<void> {
             responseWriteTimeoutMs: RESPONSE_WRITE_TIMEOUT_MS,
           });
         }
-        logInfo('Clients can use either transport as needed');
       });
       break;
     }
@@ -1007,6 +862,12 @@ export async function gracefulShutdown(signal: string): Promise<void> {
     logInfo('Health monitor shut down successfully');
   } catch (error) {
     logError('Error shutting down health monitor', { err: error as Error });
+  }
+
+  try {
+    await stdioHandle?.close();
+  } catch (error) {
+    logError('Error closing the stdio serving entry', { err: error as Error });
   }
 
   try {

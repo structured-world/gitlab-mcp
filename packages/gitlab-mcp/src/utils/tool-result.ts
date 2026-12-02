@@ -1,5 +1,6 @@
-import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/server/validators/ajv';
+import type { CallToolResult } from '@modelcontextprotocol/server';
+import { CallToolResultSchema } from '@modelcontextprotocol/core';
 import type { EnhancedToolDefinition } from '../types';
 
 const validators = new WeakMap<object, ReturnType<AjvJsonSchemaValidator['getValidator']>>();

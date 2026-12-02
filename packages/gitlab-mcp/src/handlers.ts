@@ -1,12 +1,10 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
-  CallToolRequestSchema,
-  ErrorCode,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  McpError,
-  ReadResourceRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+  CLIENT_INFO_META_KEY,
+  Server,
+  ProtocolError,
+  ProtocolErrorCode,
+} from '@modelcontextprotocol/server';
+import type { CallToolRequest, CallToolResult } from '@modelcontextprotocol/server';
 import {
   SETTINGS_PANEL_RESOURCE_META,
   SETTINGS_PANEL_URI,
@@ -54,7 +52,6 @@ import {
   toolScopeRejection,
   withReauthChallenge,
 } from './oauth/tool-auth';
-import type { CallToolRequest, CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { AccountUnavailableError, withChatAccount } from './accounts/chat-accounts';
 import { currentMcpServer, runWithMcpServer } from './mcp-server-context';
 import { currentTokenAccount } from './accounts/token-account';
@@ -104,6 +101,19 @@ type JsonSchema = JsonSchemaProperty & {
   $schema?: string;
   properties?: Record<string, JsonSchemaProperty>;
 };
+
+/**
+ * The client's name: the one a 2025 connection initialized with, else the one a 2026-07-28
+ * request names in its own envelope, which has no initialize handshake.
+ */
+function clientName(server: Server, envelope: object | undefined): string | undefined {
+  const initialized = server.getClientVersion()?.name;
+  if (initialized !== undefined) return initialized;
+  const info = (envelope as Record<string, unknown> | undefined)?.[CLIENT_INFO_META_KEY];
+  if (typeof info !== 'object' || info === null) return undefined;
+  const name = (info as { name?: unknown }).name;
+  return typeof name === 'string' ? name : undefined;
+}
 
 /**
  * Type guard for objects with an action property
@@ -1059,7 +1069,7 @@ export async function setupHandlers(server: Server): Promise<void> {
   // The settings panel is the server's one resource: an MCP App document. It holds no
   // account data; everything it shows comes from tool calls made with the caller's own
   // authorization.
-  server.setRequestHandler(ListResourcesRequestSchema, () => {
+  server.setRequestHandler('resources/list', () => {
     const rejection = resourceScopeRejection();
     if (rejection) throw rejection;
     return {
@@ -1073,11 +1083,14 @@ export async function setupHandlers(server: Server): Promise<void> {
       ],
     };
   });
-  server.setRequestHandler(ReadResourceRequestSchema, (request) => {
+  server.setRequestHandler('resources/read', (request) => {
     const rejection = resourceScopeRejection();
     if (rejection) throw rejection;
     if (request.params.uri !== SETTINGS_PANEL_URI) {
-      throw new McpError(ErrorCode.InvalidParams, `Unknown resource: ${request.params.uri}`);
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Unknown resource: ${request.params.uri}`,
+      );
     }
     return {
       contents: [
@@ -1096,7 +1109,9 @@ export async function setupHandlers(server: Server): Promise<void> {
   // filtered for its target GitLab instance (#398). The sessionId from RequestHandlerExtra
   // resolves to the instance URL stored in SessionManager (set on session creation and
   // kept in sync by the CallToolRequestSchema handler on every tool call).
-  const listTools = async (extra: { sessionId?: string } | undefined) => {
+  const listTools = async (
+    extra: { sessionId?: string; mcpReq?: { envelope?: object } } | undefined,
+  ) => {
     logInfo('ListToolsRequest received');
 
     // Resolve the instance URL for this session so the tool list reflects the
@@ -1121,7 +1136,7 @@ export async function setupHandlers(server: Server): Promise<void> {
     // Get tools from registry manager (already filtered by tier/version/scopes)
     const { RegistryManager } = await import('./registry-manager');
     const registryManager = RegistryManager.getInstance();
-    const mode = getSchemaMode(server.getClientVersion()?.name);
+    const mode = getSchemaMode(clientName(server, extra?.mcpReq?.envelope));
     const {
       getTokenContext: getCatalogContext,
       isOAuthEnabled: isCatalogOAuth,
@@ -1229,16 +1244,19 @@ export async function setupHandlers(server: Server): Promise<void> {
         inputSchema = cleanedSchema;
       }
 
+      // Every listed input schema is an object schema; the spec types require the literal.
+      const objectSchema = { ...inputSchema, type: 'object' as const };
+
       // A tool that declares its own schemes keeps them.
       if (!securitySchemes || tool._meta?.securitySchemes !== undefined) {
-        return { ...tool, inputSchema };
+        return { ...tool, inputSchema: objectSchema };
       }
       // A tool that opens an app panel also needs the panel resource read. Mirrored in _meta
       // for clients whose descriptor schema drops unknown top-level fields.
       const schemes = tool._meta?.ui ? APP_PANEL_SECURITY_SCHEMES : securitySchemes;
       return {
         ...tool,
-        inputSchema,
+        inputSchema: objectSchema,
         securitySchemes: schemes,
         _meta: { ...tool._meta, securitySchemes: schemes },
       };
@@ -1250,12 +1268,12 @@ export async function setupHandlers(server: Server): Promise<void> {
   };
   // The chat lists the tools of the account it works with. An account it switched to that
   // cannot be used now lists the connection's own; every call is refused until it switches.
-  server.setRequestHandler(ListToolsRequestSchema, async (_request, extra) => {
+  server.setRequestHandler('tools/list', async (_request, ctx) => {
     try {
-      return await withChatAccount(extra?.sessionId, () => listTools(extra));
+      return await withChatAccount(ctx?.sessionId, () => listTools(ctx));
     } catch (error) {
       if (!(error instanceof AccountUnavailableError)) throw error;
-      return listTools(extra);
+      return listTools(ctx);
     }
   });
 
@@ -1513,22 +1531,22 @@ export async function setupHandlers(server: Server): Promise<void> {
   // cannot be used: that is how the chat switches away from it.
   // The timeout starts when the call arrives: resolving the account (a token refresh, a
   // wait for another replica's refresh lease) counts against it like the handler does.
-  server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+  server.setRequestHandler('tools/call', (request, ctx) => {
     const deadline = startCallDeadline();
-    const signal = extra?.signal
-      ? AbortSignal.any([extra.signal, deadline.signal])
+    const signal = ctx?.mcpReq.signal
+      ? AbortSignal.any([ctx.mcpReq.signal, deadline.signal])
       : deadline.signal;
     return runWithMcpServer(
       server,
       async () => {
         try {
-          if (managesAccounts(request)) return await callTool(request, extra, deadline);
+          if (managesAccounts(request)) return await callTool(request, ctx, deadline);
           let running = false;
-          const call = withChatAccount(extra?.sessionId, async () => {
+          const call = withChatAccount(ctx?.sessionId, async () => {
             // The client was already answered with a timeout: the tool must not run behind it.
             if (deadline.isExpired()) return undefined;
             running = true;
-            return callTool(request, extra, deadline);
+            return callTool(request, ctx, deadline);
           });
           const first = await Promise.race([call, deadline.expired]);
           if (first !== HANDLER_TIMEOUT && first !== undefined) return first;

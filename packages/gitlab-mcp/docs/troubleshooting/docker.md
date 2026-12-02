@@ -219,13 +219,14 @@ docker image prune
 Verify the server is responding:
 
 ```bash
+# Liveness, for load balancers
+curl http://localhost:3333/health
+
 # StreamableHTTP endpoint
 curl -X POST http://localhost:3333/mcp \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"capabilities":{}}}'
-
-# SSE endpoint
-curl http://localhost:3333/sse
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
 ```
 
 ## See Also

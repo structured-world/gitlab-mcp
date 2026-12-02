@@ -35,7 +35,6 @@ cp "$PROJECT_DIR/package.json" "$BUNDLE_DIR/"
 cd "$BUNDLE_DIR"
 printf '%s\n' "$CATALOG" | node "$PROJECT_DIR/scripts/update-mcp-manifest.js"
 # Use npm for production install (simpler for bundling, no yarn PnP).
-# Note: we need peer dependencies (zod is required by @modelcontextprotocol/sdk).
 # Core carries no Prisma — the PostgreSQL backend ships separately as
 # @structured-world/gitlab-mcp-db, so this lightweight bundle stays Prisma-free.
 # Fail the build if dependencies can't be resolved — a partial install would

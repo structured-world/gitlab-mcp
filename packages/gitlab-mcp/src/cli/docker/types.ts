@@ -72,7 +72,7 @@ export interface GitLabInstance {
  * Docker configuration for gitlab-mcp
  */
 export interface DockerConfig {
-  /** SSE port (default: 3333) */
+  /** HTTP port of the MCP endpoint (default: 3333) */
   port: number;
   /** Deployment type (standalone, external-db, compose-bundle) */
   deploymentType?: 'standalone' | 'external-db' | 'compose-bundle';

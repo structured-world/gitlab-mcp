@@ -12,12 +12,15 @@ const mockServer = {
 const mockSessionManager = {
   start: jest.fn(),
   createSession: jest.fn().mockResolvedValue(mockServer),
+  adoptSession: jest.fn(),
   touchSession: jest.fn(),
   removeSession: jest.fn().mockResolvedValue(undefined),
   broadcastToolsListChanged: jest.fn().mockResolvedValue(undefined),
   shutdown: jest.fn().mockResolvedValue(undefined),
   activeSessionCount: 0,
 };
+
+const mockStdioHandle = { close: jest.fn().mockResolvedValue(undefined) };
 
 const mockHttpServer = {
   listen: jest.fn(),
@@ -55,6 +58,13 @@ const mockLogWarn = jest.fn();
 const mockLogError = jest.fn();
 const mockLogDebug = jest.fn();
 
+// Session ids are random unless a test names the one it expects.
+const mockRandomUUID = jest.fn((): string => jest.requireActual('crypto').randomUUID());
+jest.mock('crypto', () => ({
+  ...jest.requireActual('crypto'),
+  randomUUID: () => mockRandomUUID(),
+}));
+
 // Mock Express
 const mockExpress = jest.fn(() => mockApp);
 (mockExpress as any).json = jest.fn();
@@ -66,16 +76,12 @@ jest.mock('http', () => ({
 }));
 
 // Mock SDK components
-jest.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+jest.mock('@modelcontextprotocol/server', () => ({
   Server: jest.fn(() => mockServer),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/server/sse.js', () => ({
-  SSEServerTransport: jest.fn(() => mockTransport),
-}));
-
-jest.mock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
-  StdioServerTransport: jest.fn(() => mockTransport),
+jest.mock('@modelcontextprotocol/server/stdio', () => ({
+  serveStdio: jest.fn(() => mockStdioHandle),
 }));
 
 // Store StreamableHTTP constructor options for testing callbacks
@@ -85,8 +91,8 @@ let lastStreamableOpts: {
   onsessionclosed?: (id: string) => void;
 } | null = null;
 
-jest.mock('@modelcontextprotocol/sdk/server/streamableHttp.js', () => ({
-  StreamableHTTPServerTransport: jest.fn((opts?: Record<string, unknown>) => {
+jest.mock('@modelcontextprotocol/node', () => ({
+  NodeStreamableHTTPServerTransport: jest.fn((opts?: Record<string, unknown>) => {
     lastStreamableOpts = opts as typeof lastStreamableOpts;
     return mockTransport;
   }),
@@ -155,10 +161,11 @@ jest.mock('../../src/oauth/grant-revocation', () => ({ startSessionStore: jest.f
 // Mock session manager
 jest.mock('../../src/session-manager', () => ({
   getSessionManager: jest.fn(() => mockSessionManager),
+  createMcpServer: jest.fn().mockResolvedValue(mockServer),
   STDIO_SESSION_ID: '__TEST_STDIO__',
 }));
 
-import type { Server as _Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { Server as _Server } from '@modelcontextprotocol/server';
 import { startServer, sendToolsListChangedNotification } from '../../src/server';
 import {
   warmTagMatchers,
@@ -171,6 +178,8 @@ jest.mock('../../src/entities/container_registry/regex', () => ({
   resetTagMatchers: jest.fn().mockResolvedValue(undefined),
 }));
 import { STDIO_SESSION_ID } from '../../src/session-manager';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { getCurrentRequestId } from '../../src/logging/request-tracker';
 import {
   sessionStore as mockSessionStore,
   runWithTokenContext,
@@ -179,6 +188,18 @@ import {
 } from '../../src/oauth/index';
 import { startSessionStore } from '../../src/oauth/grant-revocation';
 import * as middleware from '../../src/middleware';
+
+/**
+ * Opens the standalone GET notification stream of a new session on /mcp, the long-lived
+ * stream the heartbeat keeps alive; the session gets the id the tests expect.
+ */
+function openStream(): (req: unknown, res: unknown) => Promise<void> {
+  mockRandomUUID.mockReturnValueOnce('test-session-123');
+  const handler = mockApp.all.mock.calls.find(
+    (call) => Array.isArray(call[0]) && call[0].includes('/mcp'),
+  )[1] as (req: unknown, res: unknown) => Promise<void>;
+  return (_req, res) => handler({ headers: {}, method: 'GET', path: '/mcp' }, res);
+}
 
 describe('server', () => {
   let originalArgv: string[];
@@ -238,10 +259,7 @@ describe('server', () => {
           'Registry regex prewarm failed; continuing startup',
           { err: error },
         );
-        expect(mockSessionManager.createSession).toHaveBeenCalledWith(
-          STDIO_SESSION_ID,
-          mockTransport,
-        );
+        expect(serveStdio).toHaveBeenCalled();
       } finally {
         settings.USE_REGISTRY = false;
       }
@@ -278,7 +296,7 @@ describe('server', () => {
       expect(mockLogInfo).toHaveBeenCalledWith('Selected stdio mode (explicit argument)');
     });
 
-    it('should select dual transport mode when PORT environment variable is set', async () => {
+    it('should select HTTP mode when PORT environment variable is set', async () => {
       process.env.PORT = '3000';
 
       // Re-import to pick up new env vars
@@ -301,7 +319,7 @@ describe('server', () => {
       await newStartServer();
 
       expect(mockLogInfo).toHaveBeenCalledWith(
-        'Selected dual transport mode (SSE + StreamableHTTP) - PORT environment variable detected',
+        'Selected StreamableHTTP mode - PORT environment variable detected',
       );
     });
 
@@ -328,7 +346,7 @@ describe('server', () => {
     });
   });
 
-  describe('dual transport mode', () => {
+  describe('HTTP mode', () => {
     beforeEach(() => {
       process.env.PORT = '3000';
     });
@@ -343,15 +361,15 @@ describe('server', () => {
       expect(express.json).toHaveBeenCalledWith({ limit: 10 * 1024 * 1024 });
       expect(mockApp.use).not.toHaveBeenCalledWith(express.json());
       expect(mockApp.route).toHaveBeenCalledWith(['/', '/mcp']);
-      expect(mockApp.route).toHaveBeenCalledWith('/messages');
     });
 
-    it('should set up both SSE and StreamableHTTP endpoints', async () => {
+    // One MCP endpoint serves both protocol eras; the HTTP+SSE endpoints are gone.
+    it('serves MCP on / and /mcp only', async () => {
       await startServer();
 
-      expect(mockApp.get).toHaveBeenCalledWith('/sse', expect.any(Function));
-      expect(mockApp.post).toHaveBeenCalledWith('/messages', expect.any(Function));
       expect(mockApp.all).toHaveBeenCalledWith(['/', '/mcp'], expect.any(Function));
+      expect(mockApp.get).not.toHaveBeenCalledWith('/sse', expect.any(Function));
+      expect(mockApp.post).not.toHaveBeenCalledWith('/messages', expect.any(Function));
     });
 
     it('should register /health endpoint for load balancer health checks', async () => {
@@ -382,14 +400,16 @@ describe('server', () => {
       expect(mockRes.json).toHaveBeenCalledWith({ status: 'ok' });
     });
 
-    it('should start HTTP server with dual transport endpoints', async () => {
+    it('should start the HTTP server with the MCP endpoint', async () => {
       await startServer();
 
       expect(mockHttpServer.listen).toHaveBeenCalledWith(3000, 'localhost', expect.any(Function));
       expect(mockLogInfo).toHaveBeenCalledWith('GitLab MCP Server running', {
         url: 'http://localhost:3000',
       });
-      expect(mockLogInfo).toHaveBeenCalledWith('Dual Transport Mode Active');
+      expect(mockLogInfo).toHaveBeenCalledWith('StreamableHTTP endpoint', {
+        endpoint: 'http://localhost:3000/mcp',
+      });
     });
 
     it('should log access log filter rules count when LOG_FILTER has rules', async () => {
@@ -483,57 +503,6 @@ describe('server', () => {
       expect(mockSkipFn).toHaveBeenCalledWith(mockReq);
     });
 
-    it('should handle SSE endpoint requests', async () => {
-      await startServer();
-
-      // Get the SSE handler
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      // Mock request and response objects
-      const mockReq = {};
-      const mockRes = {
-        writeHead: jest.fn(),
-        write: jest.fn(),
-        end: jest.fn(),
-        on: jest.fn(),
-      };
-
-      // Execute the SSE handler
-      await sseHandler(mockReq, mockRes);
-
-      // Per-session Server created via session manager
-      expect(mockSessionManager.createSession).toHaveBeenCalledWith(
-        'test-session-123',
-        expect.anything(),
-      );
-      expect(mockLogDebug).toHaveBeenCalledWith('SSE endpoint hit!');
-    });
-
-    it('should handle messages endpoint with valid session', async () => {
-      await startServer();
-
-      // Get the messages handler
-      const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-      // Mock request and response objects
-      const mockReq = {
-        query: { sessionId: 'test-session-123' },
-        body: { id: 1, method: 'test', params: {} },
-      };
-      const mockRes = {
-        json: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-      };
-
-      // Mock transport exists
-      const _transport = { handleRequest: jest.fn().mockResolvedValue({ result: 'success' }) };
-
-      // Execute the messages handler
-      await messagesHandler(mockReq, mockRes);
-
-      expect(mockLogDebug).toHaveBeenCalledWith('SSE messages endpoint hit!');
-    });
-
     // With OAuth the session store holds every connection, and its start runs the cleanup
     // that ends the grants of sessions that expired while the server was stopped.
     it('starts the session store with the OAuth configuration', async () => {
@@ -545,87 +514,81 @@ describe('server', () => {
       expect(startSessionStore).toHaveBeenCalledWith(oauthConfig);
     });
 
-    // In OAuth mode the legacy SSE transport ran tools without any credentials check.
-    it('authenticates the SSE transport in OAuth mode', async () => {
+    // In OAuth mode every MCP request is authenticated before it reaches either era.
+    it('authenticates the MCP endpoint in OAuth mode', async () => {
       (isOAuthEnabled as jest.Mock).mockReturnValue(true);
       const createAuth = jest.spyOn(middleware, 'createOAuthMiddleware');
       try {
         await startServer();
 
         expect(createAuth).toHaveBeenCalledTimes(1);
-        expect(mockApp.all).toHaveBeenCalledWith(
-          ['/', '/mcp', '/sse', '/messages'],
-          createAuth.mock.results[0].value,
-        );
+        expect(mockApp.all).toHaveBeenCalledWith(['/', '/mcp'], createAuth.mock.results[0].value);
       } finally {
         createAuth.mockRestore();
         (isOAuthEnabled as jest.Mock).mockReturnValue(false);
       }
     });
 
-    async function openSse(locals: Record<string, unknown>): Promise<void> {
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-      await sseHandler(
-        { headers: {}, method: 'GET', path: '/sse', query: {} },
-        {
-          on: jest.fn(),
-          write: jest.fn().mockReturnValue(true),
-          setHeader: jest.fn(),
-          writeHead: jest.fn(),
-          headersSent: false,
-          locals,
-        },
-      );
-    }
-
-    it('runs SSE messages in the token context of the authenticated account', async () => {
-      await startServer();
-      const locals = {
-        oauthSessionId: 'oauth-session-123',
-        gitlabToken: 'test-token',
-        gitlabUserId: 42,
-        gitlabUsername: 'testuser',
-        gitlabScopes: ['api'],
-        mcpResource: 'https://mcp.example.com',
-        mcpScopes: ['mcp:resources'],
-      };
-      await openSse(locals);
-      const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-      await messagesHandler(
-        { query: { sessionId: 'test-session-123' }, body: {} },
-        { json: jest.fn(), status: jest.fn().mockReturnThis(), headersSent: false, locals },
-      );
-
-      expect(runWithTokenContext).toHaveBeenCalledWith(
-        expect.objectContaining({
-          sessionId: 'oauth-session-123',
-          gitlabToken: 'test-token',
-          mcpScopes: ['mcp:resources'],
-          resource: 'https://mcp.example.com',
-        }),
-        expect.any(Function),
-      );
-    });
-
-    // A leaked SSE session id must not let another account inject requests into that
-    // stream: the session belongs to the account that opened it.
-    it("refuses SSE messages from another account than the stream's owner", async () => {
-      await startServer();
-      await openSse({ oauthSessionId: 'owner-session' });
-      const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-      const res = {
-        json: jest.fn(),
+    describe('request contexts', () => {
+      const mcpHandler = () =>
+        mockApp.all.mock.calls.find(
+          (call) => Array.isArray(call[0]) && call[0].includes('/mcp'),
+        )[1] as (req: unknown, res: unknown) => Promise<void>;
+      const respond = (locals: Record<string, unknown> = {}) => ({
         status: jest.fn().mockReturnThis(),
+        json: jest.fn(),
         headersSent: false,
-        locals: { oauthSessionId: 'other-session' },
-      };
-      mockTransport.handlePostMessage.mockClear();
+        writableEnded: true,
+        on: jest.fn(),
+        locals,
+      });
 
-      await messagesHandler({ query: { sessionId: 'test-session-123' }, body: {} }, res);
+      // The MCP handlers read the caller's token from the token context of the request.
+      it('serves a request in the token context of the authenticated account', async () => {
+        await startServer();
+        jest.mocked(runWithTokenContext).mockImplementationOnce((_context, fn) => fn());
+        const locals = {
+          oauthSessionId: 'oauth-session-123',
+          gitlabToken: 'test-token',
+          gitlabUserId: 42,
+          gitlabUsername: 'testuser',
+          gitlabScopes: ['api'],
+          mcpResource: 'https://mcp.example.com',
+          mcpScopes: ['mcp:resources'],
+        };
 
-      expect(res.status).toHaveBeenCalledWith(404);
-      expect(mockTransport.handlePostMessage).not.toHaveBeenCalled();
+        await mcpHandler()(
+          { headers: {}, method: 'POST', path: '/mcp', body: {} },
+          respond(locals),
+        );
+
+        expect(runWithTokenContext).toHaveBeenCalledWith(
+          expect.objectContaining({
+            sessionId: 'oauth-session-123',
+            gitlabToken: 'test-token',
+            mcpScopes: ['mcp:resources'],
+            resource: 'https://mcp.example.com',
+          }),
+          expect.any(Function),
+        );
+        expect(mockTransport.handleRequest).toHaveBeenCalled();
+      });
+
+      // The access log entry of a request collects what its handlers report.
+      it('serves a request inside its access log request context', async () => {
+        await startServer();
+        let seen: string | undefined;
+        mockTransport.handleRequest.mockImplementationOnce(async () => {
+          seen = getCurrentRequestId();
+        });
+
+        await mcpHandler()(
+          { headers: {}, method: 'POST', path: '/mcp', body: {} },
+          respond({ accessLogRequestId: 'req-1' }),
+        );
+
+        expect(seen).toBe('req-1');
+      });
     });
 
     it("refuses MCP requests from another account than the session's owner", async () => {
@@ -656,56 +619,6 @@ describe('server', () => {
 
       expect(res.status).toHaveBeenCalledWith(404);
       expect(mockTransport.handleRequest).not.toHaveBeenCalled();
-    });
-
-    it('should handle messages endpoint with missing session', async () => {
-      await startServer();
-
-      // Get the messages handler
-      const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-      // Mock request and response objects with missing sessionId
-      const mockReq = {
-        query: {},
-        body: { id: 1, method: 'test', params: {} },
-      };
-      const mockRes = {
-        json: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-      };
-
-      // Execute the messages handler
-      await messagesHandler(mockReq, mockRes);
-
-      expect(mockRes.status).toHaveBeenCalledWith(404);
-      expect(mockRes.json).toHaveBeenCalledWith({ error: 'Session not found' });
-    });
-
-    it('should handle messages endpoint errors', async () => {
-      await startServer();
-
-      // Get the messages handler
-      const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-      // Mock request and response objects
-      const mockReq = {
-        query: { sessionId: 'test-session-123' },
-        body: { id: 1, method: 'test', params: {} },
-      };
-      const mockRes = {
-        json: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-      };
-
-      // Mock transport error
-      const _transport = {
-        handleRequest: jest.fn().mockRejectedValue(new Error('Transport error')),
-      };
-
-      // Execute the messages handler (this should catch the error)
-      await messagesHandler(mockReq, mockRes);
-
-      expect(mockLogDebug).toHaveBeenCalledWith('SSE messages endpoint hit!');
     });
 
     it('should handle MCP endpoint requests', async () => {
@@ -754,34 +667,6 @@ describe('server', () => {
         url: 'http://localhost:3000',
       });
     });
-
-    it('should handle SSE transport errors', async () => {
-      await startServer();
-
-      // Get the messages handler
-      const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-      // Mock request with valid session but transport throws error
-      const mockReq = {
-        query: { sessionId: 'test-session-123' },
-        body: { method: 'test', params: {} },
-      };
-      const mockRes = {
-        json: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-      };
-
-      // Mock transport with error
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      // Create transport by hitting SSE endpoint first
-      await sseHandler({}, { on: jest.fn() });
-
-      // Execute the messages handler (this would normally fail if transport throws error)
-      await messagesHandler(mockReq, mockRes);
-
-      expect(mockLogDebug).toHaveBeenCalledWith('SSE messages endpoint hit!');
-    });
   });
 
   describe('transport mode determination', () => {
@@ -792,59 +677,26 @@ describe('server', () => {
       await startServer();
 
       expect(mockLogInfo).toHaveBeenCalledWith('Selected stdio mode (explicit argument)');
-      // In stdio mode, session manager creates a session for the single transport
-      expect(mockSessionManager.createSession).toHaveBeenCalledWith(
-        STDIO_SESSION_ID,
-        mockTransport,
-      );
+      // The stdio entry serves the connection; no HTTP server starts.
+      expect(serveStdio).toHaveBeenCalled();
+      expect(mockHttpServer.listen).not.toHaveBeenCalled();
     });
 
-    it('should select dual mode when PORT is set without stdio arg', async () => {
+    it('should select HTTP mode when PORT is set without stdio arg', async () => {
       process.env.PORT = '3000';
       process.argv = ['node', 'server.js']; // No stdio arg
 
       await startServer();
 
       expect(mockLogInfo).toHaveBeenCalledWith(
-        'Selected dual transport mode (SSE + StreamableHTTP) - PORT environment variable detected',
+        'Selected StreamableHTTP mode - PORT environment variable detected',
       );
       expect(mockHttpServer.listen).toHaveBeenCalledWith(3000, 'localhost', expect.any(Function));
     });
   });
 
   describe('individual transport modes', () => {
-    it('should handle SSE mode error cases in dual mode', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      // Get the SSE messages handler from dual mode
-      const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-      // Test error case in messages handler
-      const mockReq = {
-        query: { sessionId: 'test-session-123' },
-        body: { test: 'data' },
-      };
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn(),
-        headersSent: false,
-      };
-
-      // Mock transport.handlePostMessage to throw error
-      mockTransport.handlePostMessage.mockRejectedValueOnce(new Error('Transport error'));
-
-      // First create SSE transport by hitting SSE endpoint
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-      await sseHandler({}, { on: jest.fn() });
-
-      // Now test error handling in messages handler
-      await messagesHandler(mockReq, mockRes);
-
-      expect(mockLogDebug).toHaveBeenCalledWith('SSE messages endpoint hit!');
-    });
-
-    it('should handle StreamableHTTP mode error cases in dual mode', async () => {
+    it('should handle StreamableHTTP mode error cases', async () => {
       process.env.PORT = '3000';
       await startServer();
 
@@ -988,35 +840,6 @@ describe('server', () => {
       expect(mockTransport.handleRequest).not.toHaveBeenCalled();
     });
 
-    it('should not send 500 when headers already sent in SSE messages handler', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-      const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-      // Create SSE transport first
-      await sseHandler({}, { on: jest.fn() });
-
-      // Mock transport error
-      mockTransport.handlePostMessage.mockRejectedValueOnce(new Error('Stream error'));
-
-      const mockReq = {
-        query: { sessionId: 'test-session-123' },
-        body: { method: 'test' },
-      };
-      const mockRes = {
-        status: jest.fn().mockReturnThis(),
-        json: jest.fn(),
-        headersSent: true, // Headers already sent (streaming in progress)
-      };
-
-      await messagesHandler(mockReq, mockRes);
-
-      // Should NOT call res.status when headers are already sent
-      expect(mockRes.status).not.toHaveBeenCalled();
-    });
-
     it('should not send 500 when headers already sent in StreamableHTTP handler', async () => {
       process.env.PORT = '3000';
       await startServer();
@@ -1042,89 +865,6 @@ describe('server', () => {
       };
 
       await mcpHandler(mockReq, mockRes);
-
-      // Should NOT call res.status when headers are already sent
-      expect(mockRes.status).not.toHaveBeenCalled();
-    });
-
-    it('should clean up SSE session when client disconnects', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      // Capture the 'close' event handler
-      let closeHandler: (() => void) | null = null;
-      const mockRes = {
-        on: jest.fn((event: string, handler: () => void) => {
-          if (event === 'close') closeHandler = handler;
-        }),
-        removeListener: jest.fn(),
-        write: jest.fn().mockReturnValue(true),
-        writableEnded: false,
-        destroyed: false,
-        socket: { on: jest.fn(), removeListener: jest.fn() },
-        locals: {},
-      };
-
-      await sseHandler({}, mockRes);
-
-      expect(mockRes.on).toHaveBeenCalledWith('close', expect.any(Function));
-      expect(closeHandler).not.toBeNull();
-
-      // Simulate client disconnect
-      closeHandler!();
-
-      expect(mockSessionManager.removeSession).toHaveBeenCalledWith('test-session-123');
-    });
-
-    it('should handle createSession failure in SSE endpoint', async () => {
-      process.env.PORT = '3000';
-
-      // Make createSession fail
-      mockSessionManager.createSession.mockRejectedValueOnce(new Error('Session init failed'));
-
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      const mockRes = {
-        on: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-        end: jest.fn(),
-        headersSent: false,
-      };
-
-      await sseHandler({}, mockRes);
-
-      // Should log the error and return 500
-      expect(mockLogError).toHaveBeenCalledWith('Failed to create SSE session', {
-        err: expect.any(Error),
-        sessionId: 'test-session-123',
-      });
-      expect(mockRes.status).toHaveBeenCalledWith(500);
-      expect(mockRes.end).toHaveBeenCalled();
-      // close handler should NOT be registered since session creation failed
-      expect(mockRes.on).not.toHaveBeenCalled();
-    });
-
-    it('should not send 500 in SSE if headers already sent when createSession fails', async () => {
-      process.env.PORT = '3000';
-
-      mockSessionManager.createSession.mockRejectedValueOnce(new Error('Session init failed'));
-
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      const mockRes = {
-        on: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-        end: jest.fn(),
-        headersSent: true, // SSE headers already sent
-      };
-
-      await sseHandler({}, mockRes);
 
       // Should NOT call res.status when headers are already sent
       expect(mockRes.status).not.toHaveBeenCalled();
@@ -1471,113 +1211,6 @@ describe('server', () => {
       expect(mockTransport.handleRequest).toHaveBeenCalled();
     });
 
-    it('should start SSE heartbeat on /sse endpoint', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      const mockRes = {
-        on: jest.fn(),
-        write: jest.fn().mockReturnValue(true),
-        writableEnded: false,
-        destroyed: false,
-        socket: { on: jest.fn(), removeListener: jest.fn() },
-      };
-
-      await sseHandler({}, mockRes);
-
-      // Heartbeat should be started — debug log confirms
-      expect(mockLogDebug).toHaveBeenCalledWith('SSE heartbeat started', {
-        sessionId: 'test-session-123',
-        intervalMs: 30000,
-      });
-    });
-
-    it('should send SSE ping comments at heartbeat interval', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      const mockRes = {
-        on: jest.fn(),
-        write: jest.fn().mockReturnValue(true),
-        writableEnded: false,
-        destroyed: false,
-        socket: { on: jest.fn(), removeListener: jest.fn() },
-      };
-
-      await sseHandler({}, mockRes);
-
-      // Advance time by one heartbeat interval (30s)
-      jest.advanceTimersByTime(30000);
-      expect(mockRes.write).toHaveBeenCalledWith(': ping\n\n');
-
-      // Advance by another interval
-      jest.advanceTimersByTime(30000);
-      expect(mockRes.write).toHaveBeenCalledTimes(2);
-    });
-
-    it('should stop SSE heartbeat when /sse connection closes', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      let closeHandler: (() => void) | null = null;
-      const mockRes = {
-        on: jest.fn((event: string, handler: () => void) => {
-          if (event === 'close') closeHandler = handler;
-        }),
-        removeListener: jest.fn(),
-        write: jest.fn().mockReturnValue(true),
-        writableEnded: false,
-        destroyed: false,
-        socket: { on: jest.fn(), removeListener: jest.fn() },
-        locals: {},
-      };
-
-      await sseHandler({}, mockRes);
-
-      // Trigger close event — stops heartbeat
-      closeHandler!();
-
-      expect(mockLogDebug).toHaveBeenCalledWith('SSE heartbeat stopped', {
-        sessionId: 'test-session-123',
-      });
-
-      // After close, advancing timer should NOT send more pings
-      mockRes.write.mockClear();
-      jest.advanceTimersByTime(30000);
-      expect(mockRes.write).not.toHaveBeenCalled();
-    });
-
-    it('should not write heartbeat if response stream has ended', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-
-      const mockRes = {
-        on: jest.fn(),
-        removeListener: jest.fn(),
-        write: jest.fn().mockReturnValue(true),
-        writableEnded: false,
-        destroyed: false,
-        socket: { on: jest.fn(), removeListener: jest.fn() },
-      };
-
-      await sseHandler({}, mockRes);
-
-      // Mark stream as ended before heartbeat fires
-      mockRes.writableEnded = true;
-      jest.advanceTimersByTime(30000);
-
-      // write should NOT be called since stream has ended
-      expect(mockRes.write).not.toHaveBeenCalled();
-    });
-
     it('should start SSE heartbeat for GET requests to StreamableHTTP endpoint', async () => {
       process.env.PORT = '3000';
       await startServer();
@@ -1865,7 +1498,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const eventHandlers: Record<string, ((...args: unknown[]) => void)[]> = {};
       const mockDestroy = jest.fn();
@@ -1916,7 +1549,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const eventHandlers: Record<string, ((...args: unknown[]) => void)[]> = {};
       const mockRes = {
@@ -2030,14 +1663,14 @@ describe('server', () => {
       expect(mockLogWarn).toHaveBeenCalledTimes(1);
     });
 
-    // Same contract on the legacy transport: a keep-alive socket outlives the
+    // Same contract on the GET notification stream: a keep-alive socket outlives the
     // response it served, so the listener must not survive into the next request
     // that reuses that socket.
-    it('should remove the /sse socket error listener when the response closes', async () => {
+    it('should remove the GET stream socket error listener when the response closes', async () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       let registered: ((err: NodeJS.ErrnoException) => void) | undefined;
       let removed: ((err: NodeJS.ErrnoException) => void) | undefined;
@@ -2078,7 +1711,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockRes = {
         on: jest.fn(),
@@ -2105,7 +1738,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       let closeHandler: (() => void) | null = null;
       let socketErrorHandler: ((err: { message: string; code?: string }) => void) | null = null;
@@ -2134,9 +1767,10 @@ describe('server', () => {
       socketErrorHandler!({ message: 'read ECONNRESET', code: 'ECONNRESET' });
 
       expect(mockLogWarn).toHaveBeenCalledWith(
-        'SSE socket error',
+        'StreamableHTTP SSE socket error',
         expect.objectContaining({
           sessionId: 'test-session-123',
+          streamKind: 'GET',
           error: 'read ECONNRESET',
           code: 'ECONNRESET',
         }),
@@ -2145,8 +1779,9 @@ describe('server', () => {
       // Trigger close
       closeHandler!();
 
-      expect(mockLogInfo).toHaveBeenCalledWith('SSE session disconnected', {
+      expect(mockLogInfo).toHaveBeenCalledWith('StreamableHTTP SSE stream disconnected', {
         sessionId: 'test-session-123',
+        streamKind: 'GET',
         reason: 'peer_reset:ECONNRESET',
       });
     });
@@ -2155,7 +1790,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       let closeHandler: (() => void) | null = null;
       const mockRes = {
@@ -2177,8 +1812,9 @@ describe('server', () => {
       mockRes.writableFinished = true;
       closeHandler!();
 
-      expect(mockLogInfo).toHaveBeenCalledWith('SSE session disconnected', {
+      expect(mockLogInfo).toHaveBeenCalledWith('StreamableHTTP SSE stream disconnected', {
         sessionId: 'test-session-123',
+        streamKind: 'GET',
         reason: 'normal_close',
       });
     });
@@ -2187,7 +1823,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       let closeHandler: (() => void) | null = null;
       const mockRes = {
@@ -2208,8 +1844,9 @@ describe('server', () => {
       // Close without error or destroy
       closeHandler!();
 
-      expect(mockLogInfo).toHaveBeenCalledWith('SSE session disconnected', {
+      expect(mockLogInfo).toHaveBeenCalledWith('StreamableHTTP SSE stream disconnected', {
         sessionId: 'test-session-123',
+        streamKind: 'GET',
         reason: 'client_disconnect',
       });
     });
@@ -2218,7 +1855,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       let closeHandler: (() => void) | null = null;
       const mockRes = {
@@ -2260,7 +1897,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockRes = {
         on: jest.fn(),
@@ -2295,7 +1932,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockRes = {
         on: jest.fn(),
@@ -2335,7 +1972,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockRes = {
         on: jest.fn(),
@@ -2433,7 +2070,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockRes = {
         on: jest.fn(),
@@ -2463,7 +2100,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockRes = {
         on: jest.fn(),
@@ -2490,7 +2127,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockRes = {
         on: jest.fn(),
@@ -2517,7 +2154,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockDestroy = jest.fn();
       const mockRes = {
@@ -2550,7 +2187,7 @@ describe('server', () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       const mockRes = {
         on: jest.fn(),
@@ -2576,49 +2213,11 @@ describe('server', () => {
       );
     });
 
-    it('should use err.message when err.code is undefined in socket error', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
-
-      let closeHandler: (() => void) | null = null;
-      let socketErrorHandler: ((err: { message: string; code?: string }) => void) | null = null;
-      const mockSocket = {
-        on: jest.fn((event: string, handler: (...args: unknown[]) => void) => {
-          if (event === 'error') socketErrorHandler = handler;
-        }),
-        removeListener: jest.fn(),
-      };
-      const mockRes = {
-        on: jest.fn((event: string, handler: (...args: unknown[]) => void) => {
-          if (event === 'close') closeHandler = handler;
-        }),
-        removeListener: jest.fn(),
-        write: jest.fn().mockReturnValue(true),
-        writableEnded: false,
-        destroyed: false,
-        socket: mockSocket,
-        locals: {},
-      };
-
-      await sseHandler({}, mockRes);
-
-      // Socket error without code
-      socketErrorHandler!({ message: 'connection lost' });
-      closeHandler!();
-
-      expect(mockLogInfo).toHaveBeenCalledWith('SSE session disconnected', {
-        sessionId: 'test-session-123',
-        reason: 'peer_reset:connection lost',
-      });
-    });
-
     it('should handle null socket gracefully', async () => {
       process.env.PORT = '3000';
       await startServer();
 
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
+      const sseHandler = openStream();
 
       let closeHandler: (() => void) | null = null;
       const mockRes = {
@@ -2638,41 +2237,10 @@ describe('server', () => {
       // Close without socket error tracking — should default to client_disconnect
       closeHandler!();
 
-      expect(mockLogInfo).toHaveBeenCalledWith('SSE session disconnected', {
+      expect(mockLogInfo).toHaveBeenCalledWith('StreamableHTTP SSE stream disconnected', {
         sessionId: 'test-session-123',
+        streamKind: 'GET',
         reason: 'client_disconnect',
-      });
-    });
-
-    it('should log destroyed reason when response is destroyed without heartbeat or error', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
-
-      let closeHandler: (() => void) | null = null;
-      const mockRes = {
-        on: jest.fn((event: string, handler: (...args: unknown[]) => void) => {
-          if (event === 'close') closeHandler = handler;
-        }),
-        removeListener: jest.fn(),
-        write: jest.fn().mockReturnValue(true),
-        writableEnded: false,
-        writableFinished: false,
-        destroyed: false,
-        socket: { on: jest.fn(), removeListener: jest.fn() },
-        locals: {},
-      };
-
-      await sseHandler({}, mockRes);
-
-      // Destroyed externally (not by heartbeat)
-      mockRes.destroyed = true;
-      closeHandler!();
-
-      expect(mockLogInfo).toHaveBeenCalledWith('SSE session disconnected', {
-        sessionId: 'test-session-123',
-        reason: 'destroyed',
       });
     });
 
@@ -2861,40 +2429,6 @@ describe('server', () => {
         expect.objectContaining({ reason: 'peer_reset:connection reset' }),
       );
     });
-
-    it('should initialize res.locals when undefined during drain timeout', async () => {
-      process.env.PORT = '3000';
-      await startServer();
-
-      const sseHandler = mockApp.get.mock.calls.find((call: unknown[]) => call[0] === '/sse')[1];
-
-      const mockDestroy = jest.fn();
-      const mockRes = {
-        on: jest.fn(),
-        once: jest.fn(),
-        removeListener: jest.fn(),
-        write: jest.fn().mockReturnValue(true),
-        writableEnded: false,
-        destroyed: false,
-        socket: { on: jest.fn(), removeListener: jest.fn() },
-        destroy: mockDestroy,
-        locals: undefined as Record<string, unknown> | undefined,
-      };
-
-      await sseHandler({}, mockRes);
-
-      // Trigger backpressure
-      mockRes.write.mockReturnValue(false);
-      jest.advanceTimersByTime(30000);
-
-      // Advance past drain timeout
-      jest.advanceTimersByTime(10000);
-
-      // Should have initialized locals and set heartbeatFailed
-      expect(mockRes.locals).toBeDefined();
-      expect(mockRes.locals!.heartbeatFailed).toBe(true);
-      expect(mockDestroy).toHaveBeenCalled();
-    });
   });
 
   describe('stdio mode', () => {
@@ -2921,14 +2455,30 @@ describe('server', () => {
       }));
     });
 
-    it('should create session via session manager with StdioServerTransport', async () => {
+    // The entry chooses the era from the opening exchange; the instance it serves the
+    // connection with is held as the stdio session, so tool list changes reach it.
+    it('serves stdio through the era-aware entry and holds its server', async () => {
       const { startServer: newStartServer } = await import('../../src/server');
       await newStartServer();
 
-      expect(mockSessionManager.createSession).toHaveBeenCalledWith(
-        STDIO_SESSION_ID,
-        mockTransport,
+      const stdio = jest.requireMock<{ serveStdio: jest.Mock }>(
+        '@modelcontextprotocol/server/stdio',
       );
+      expect(stdio.serveStdio).toHaveBeenCalledTimes(1);
+      const [factory, options] = stdio.serveStdio.mock.calls[0];
+      const sessions = jest.requireMock<{ createMcpServer: jest.Mock }>(
+        '../../src/session-manager',
+      );
+
+      await expect(factory({ era: 'modern' })).resolves.toBe(mockServer);
+      expect(sessions.createMcpServer).toHaveBeenCalled();
+      expect(mockSessionManager.adoptSession).toHaveBeenCalledWith(STDIO_SESSION_ID, mockServer);
+
+      // A connection error is reported, not thrown out of startup.
+      options.onerror(new Error('pipe closed'));
+      expect(mockLogWarn).toHaveBeenCalledWith('stdio connection error', {
+        err: expect.any(Error),
+      });
     });
 
     it('should not set up any HTTP endpoints in stdio mode', async () => {
@@ -2938,144 +2488,6 @@ describe('server', () => {
       expect(mockApp.get).not.toHaveBeenCalled();
       expect(mockApp.post).not.toHaveBeenCalled();
       expect(mockHttpServer.listen).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('error handling', () => {
-    it('should handle session creation errors in stdio mode', async () => {
-      // Ensure stdio mode by removing PORT from environment
-      delete process.env.PORT;
-
-      // Re-import config to pick up new env vars
-      jest.resetModules();
-      jest.doMock('../../src/config', () => ({
-        SSE: false,
-        STREAMABLE_HTTP: false,
-        HOST: 'localhost',
-        PORT: undefined, // No PORT means stdio mode
-        SSE_HEARTBEAT_MS: 30000,
-        HTTP_KEEPALIVE_TIMEOUT_MS: 620000,
-        MAX_SAFE_TIMEOUT_MS: 2_147_483_647,
-        RESPONSE_WRITE_TIMEOUT_MS: 30000,
-        packageName: 'test-package',
-        packageVersion: '1.0.0',
-        LOG_FORMAT: 'condensed',
-        LOG_FILTER: [],
-        shouldSkipAccessLogRequest: jest.fn(() => false),
-      }));
-
-      mockSessionManager.createSession.mockRejectedValueOnce(new Error('Connection failed'));
-
-      // stdio mode should propagate connection errors
-      const { startServer: newStartServer } = await import('../../src/server');
-      await expect(newStartServer()).rejects.toThrow('Connection failed');
-    });
-
-    it('should handle sessionManager.createSession rejections gracefully', async () => {
-      // Ensure stdio mode by removing PORT from environment
-      delete process.env.PORT;
-
-      // Re-import config to pick up new env vars
-      jest.resetModules();
-      jest.doMock('../../src/config', () => ({
-        SSE: false,
-        STREAMABLE_HTTP: false,
-        HOST: 'localhost',
-        PORT: undefined, // No PORT means stdio mode
-        SSE_HEARTBEAT_MS: 30000,
-        HTTP_KEEPALIVE_TIMEOUT_MS: 620000,
-        MAX_SAFE_TIMEOUT_MS: 2_147_483_647,
-        RESPONSE_WRITE_TIMEOUT_MS: 30000,
-        packageName: 'test-package',
-        packageVersion: '1.0.0',
-        LOG_FORMAT: 'condensed',
-        LOG_FILTER: [],
-        shouldSkipAccessLogRequest: jest.fn(() => false),
-      }));
-
-      mockSessionManager.createSession.mockRejectedValueOnce(new Error('Connection failed'));
-
-      try {
-        const { startServer: newStartServer } = await import('../../src/server');
-        await newStartServer();
-      } catch (error: unknown) {
-        expect((error as Error).message).toBe('Connection failed');
-      }
-    });
-  });
-
-  describe('request handlers', () => {
-    describe('SSE messages endpoint', () => {
-      beforeEach(() => {
-        process.env.PORT = '3000';
-      });
-
-      it('should handle valid session ID in messages endpoint', async () => {
-        await startServer();
-
-        // Get the messages handler
-        const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-        // Mock request with session ID
-        const mockReq = {
-          query: { sessionId: 'test-session-123' },
-          body: { method: 'test', params: {} },
-        };
-        const mockRes = {
-          json: jest.fn(),
-          status: jest.fn().mockReturnThis(),
-          headersSent: false,
-        };
-
-        // First create a transport through SSE endpoint
-        const sseHandler = mockApp.get.mock.calls.find((call) => call[0] === '/sse')[1];
-        await sseHandler({}, { on: jest.fn() });
-
-        // Now call messages handler
-        await messagesHandler(mockReq, mockRes);
-
-        expect(mockLogDebug).toHaveBeenCalledWith('SSE messages endpoint hit!');
-      });
-
-      it('should return 404 for invalid session ID', async () => {
-        await startServer();
-
-        const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-        const mockReq = {
-          query: { sessionId: 'invalid-session' },
-          body: { method: 'test', params: {} },
-        };
-        const mockRes = {
-          json: jest.fn(),
-          status: jest.fn().mockReturnThis(),
-        };
-
-        await messagesHandler(mockReq, mockRes);
-
-        expect(mockRes.status).toHaveBeenCalledWith(404);
-        expect(mockRes.json).toHaveBeenCalledWith({ error: 'Session not found' });
-      });
-
-      it('should return 404 when no session ID provided', async () => {
-        await startServer();
-
-        const messagesHandler = mockApp.post.mock.calls.find((call) => call[0] === '/messages')[1];
-
-        const mockReq = {
-          query: {},
-          body: { method: 'test', params: {} },
-        };
-        const mockRes = {
-          json: jest.fn(),
-          status: jest.fn().mockReturnThis(),
-        };
-
-        await messagesHandler(mockReq, mockRes);
-
-        expect(mockRes.status).toHaveBeenCalledWith(404);
-        expect(mockRes.json).toHaveBeenCalledWith({ error: 'Session not found' });
-      });
     });
   });
 
@@ -3153,6 +2565,43 @@ describe('server', () => {
       expect(sessionStore.close).toHaveBeenCalled();
 
       mockExit.mockRestore();
+    });
+
+    // The stdio connection is closed on shutdown.
+    it('closes the stdio entry on shutdown', async () => {
+      delete process.env.PORT;
+      await startServer();
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      try {
+        process.emit('SIGTERM');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(mockStdioHandle.close).toHaveBeenCalled();
+        expect(mockExit).toHaveBeenCalledWith(0);
+      } finally {
+        mockExit.mockRestore();
+      }
+    });
+
+    // A serving entry that fails to close does not stop the rest of the shutdown.
+    it('shuts down the rest when the stdio entry fails to close', async () => {
+      delete process.env.PORT;
+      await startServer();
+      const error = new Error('close failed');
+      mockStdioHandle.close.mockRejectedValueOnce(error);
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      try {
+        process.emit('SIGTERM');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(mockLogError).toHaveBeenCalledWith('Error closing the stdio serving entry', {
+          err: error,
+        });
+        expect(mockSessionManager.shutdown).toHaveBeenCalled();
+        expect(mockExit).toHaveBeenCalledWith(0);
+      } finally {
+        mockExit.mockRestore();
+      }
     });
 
     it('should handle session manager shutdown errors gracefully', async () => {

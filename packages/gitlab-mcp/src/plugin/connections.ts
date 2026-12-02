@@ -1,12 +1,14 @@
 import { join } from 'node:path';
 import type { FSWatcher } from 'node:fs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
-import { ResultSchema, type ClientCapabilities } from '@modelcontextprotocol/sdk/types.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { DEFAULT_REQUEST_TIMEOUT_MSEC } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import { ResultSchema } from '@modelcontextprotocol/core';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  UnauthorizedError,
+  DEFAULT_REQUEST_TIMEOUT_MSEC,
+} from '@modelcontextprotocol/client';
+import type { ClientCapabilities, Transport } from '@modelcontextprotocol/client';
 import { ConnectionAuthorization } from './authorization';
 import {
   ConnectionInput,
@@ -372,11 +374,11 @@ export class Connections {
 
   private wireAuthorization(backend: Backend, url: string): void {
     if (!backend.authorization) return;
-    backend.authorization.onCode = async (code) => {
+    backend.authorization.onCode = async (params) => {
       if (this.pending !== backend) return;
       const epoch = this.epoch;
       try {
-        await (backend.transport as StreamableHTTPClientTransport).finishAuth(code);
+        await (backend.transport as StreamableHTTPClientTransport).finishAuth(params);
         // SDK transports are single-use: failed initialization closes the first transport.
         backend.transport = new StreamableHTTPClientTransport(new URL(url), {
           authProvider: backend.authorization,

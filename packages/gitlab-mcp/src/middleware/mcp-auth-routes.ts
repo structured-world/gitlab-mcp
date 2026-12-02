@@ -1,11 +1,10 @@
 /**
- * Routes of the MCP transports that require OAuth: Streamable HTTP (`/`, `/mcp`) and the
- * SSE transport (`/sse`, `/messages`), which runs tools too.
+ * Routes of the MCP transport that require OAuth: Streamable HTTP at `/` and `/mcp`.
  */
 
 import type { Express, Request, RequestHandler } from 'express';
 
-export const MCP_TRANSPORT_PATHS = ['/', '/mcp', '/sse', '/messages'];
+export const MCP_TRANSPORT_PATHS = ['/', '/mcp'];
 // Match Express's default case-insensitive, optional-trailing-slash route behavior.
 const transportPath = new RegExp(
   `^(?:${MCP_TRANSPORT_PATHS.map((path) => path + '/?').join('|')})$`,

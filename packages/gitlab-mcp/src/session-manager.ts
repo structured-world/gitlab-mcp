@@ -1,5 +1,4 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { Server, Transport } from '@modelcontextprotocol/server';
 import { packageName, packageVersion, GITLAB_BASE_URL } from './config';
 import { setupHandlers } from './handlers';
 import { logInfo, logWarn, logError, logDebug } from './logger';
@@ -22,6 +21,31 @@ interface ManagedSession {
   lastActivityAt: number;
   /** GitLab instance URL this session is targeting. Defaults to GITLAB_BASE_URL. */
   instanceUrl: string;
+}
+
+/**
+ * A fresh MCP server instance with every handler registered: one per HTTP session or per
+ * stdio connection.
+ */
+export async function createMcpServer(): Promise<Server> {
+  const server = new Server(
+    { name: packageName, version: packageVersion },
+    {
+      capabilities: {
+        tools: { listChanged: true },
+        // The settings panel (an MCP App) is served as a ui:// resource.
+        resources: {},
+        extensions: MCP_APPS_EXTENSION,
+        // OpenAI structured settings: the host renders a native settings page from these
+        // tools.
+        experimental: {
+          'openai/settings': { readTool: SETTINGS_READ_TOOL, updateTool: SETTINGS_UPDATE_TOOL },
+        },
+      },
+    },
+  );
+  await setupHandlers(server);
+  return server;
 }
 
 /**
@@ -75,28 +99,22 @@ export class SessionManager {
       await this.removeSession(sessionId);
     }
 
-    const server = new Server(
-      { name: packageName, version: packageVersion },
-      {
-        capabilities: {
-          tools: { listChanged: true },
-          // The settings panel (an MCP App) is served as a ui:// resource.
-          resources: {},
-          extensions: MCP_APPS_EXTENSION,
-          // OpenAI structured settings: the host renders a native settings page from these
-          // tools. Up to protocol 2025-11-25 (the SDK's latest) it is advertised here.
-          experimental: {
-            'openai/settings': { readTool: SETTINGS_READ_TOOL, updateTool: SETTINGS_UPDATE_TOOL },
-          },
-        },
-      },
-    );
-
-    // Register request handlers (idempotent — same logic for every session)
-    await setupHandlers(server);
-
+    const server = await createMcpServer();
     await server.connect(transport);
+    this.track(sessionId, server, instanceUrl);
+    return server;
+  }
 
+  /**
+   * Hold a server another entry connected (the stdio connection), so changes reach it. An
+   * instance the entry dropped (a discarded discovery probe) is replaced, not closed: the
+   * entry owns its lifetime.
+   */
+  adoptSession(sessionId: string, server: Server): void {
+    this.track(sessionId, server, undefined);
+  }
+
+  private track(sessionId: string, server: Server, instanceUrl: string | undefined): void {
     const now = Date.now();
     this.sessions.set(sessionId, {
       server,
@@ -107,8 +125,6 @@ export class SessionManager {
     });
 
     logInfo('Session created', { sessionId, activeSessions: this.sessions.size });
-
-    return server;
   }
 
   /** Whether this process holds the session. */

@@ -9,7 +9,7 @@ import { ToolRegistry, EnhancedToolDefinition } from '../../types';
 import { ManageContextSchema } from './schema';
 import { handleManageContext } from './handlers';
 import { ContextOutputSchema } from './output-schema';
-import { ToolSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ToolSchema } from '@modelcontextprotocol/core';
 import { ACCOUNT_PROFILE_OUTPUT_SCHEMA, getAccountProfile } from './profile';
 import {
   CONNECTION_CHECK_TOOL,

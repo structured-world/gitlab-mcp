@@ -35,7 +35,7 @@ test('live qualification reports a signalled HTTP core without waiting for an ol
     `
     import { registerHooks } from 'node:module';
     registerHooks({ load(url, context, next) {
-      if (url === ${JSON.stringify(import.meta.resolve('@modelcontextprotocol/sdk/client/index.js'))})
+      if (url === ${JSON.stringify(import.meta.resolve('@modelcontextprotocol/client'))})
         return {format: 'module', shortCircuit: true, source: ${JSON.stringify(client)}};
       if (url === ${JSON.stringify(evaluation)})
         return {format: 'module', shortCircuit: true, source: ${JSON.stringify(launcher)}};

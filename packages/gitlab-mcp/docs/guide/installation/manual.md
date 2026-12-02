@@ -1,6 +1,6 @@
 ---
 title: Manual Configuration Guide
-description: "Configure GitLab MCP Server manually by editing your MCP client's JSON configuration. Includes examples for npx, yarn dlx, Docker stdio, and HTTP/SSE remote server connections."
+description: "Configure GitLab MCP Server manually by editing your MCP client's JSON configuration. Includes examples for npx, yarn dlx, Docker stdio, and HTTP remote server connections."
 head:
   - - meta
     - name: keywords
@@ -125,7 +125,7 @@ For containerized execution:
 }
 ```
 
-## Alternative: HTTP/SSE Remote Server
+## Alternative: HTTP Remote Server
 
 For connecting Claude Code to a running GitLab MCP server:
 

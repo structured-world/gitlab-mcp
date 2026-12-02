@@ -99,7 +99,7 @@ Optional: GITLAB_API_URL (defaults to https://gitlab.com)
 # Transport Modes
 
 1. stdio: Default, for direct MCP client integration
-2. HTTP/SSE: For network-accessible deployments (set PORT environment variable)
+2. StreamableHTTP at /mcp: For network-accessible deployments (set PORT environment variable)
 
 # Security Features
 

@@ -3,7 +3,7 @@
  * Verifies per-session Server isolation, cleanup, and broadcast behavior
  */
 
-jest.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+jest.mock('@modelcontextprotocol/server', () => ({
   Server: jest.fn().mockImplementation(() => ({
     connect: jest.fn().mockResolvedValue(undefined),
     close: jest.fn().mockResolvedValue(undefined),
@@ -44,7 +44,7 @@ import {
   resetSessionManager,
   STDIO_SESSION_ID,
 } from '../../src/session-manager';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { Server } from '@modelcontextprotocol/server';
 import { setupHandlers } from '../../src/handlers';
 import { logWarn } from '../../src/logger';
 
@@ -280,6 +280,25 @@ describe('SessionManager', () => {
       (server1.notification as jest.Mock).mockRejectedValueOnce(new Error('Disconnected'));
 
       await expect(manager.notifyToolsListChanged(['session-1'])).resolves.toBeUndefined();
+    });
+  });
+
+  // The stdio entry connects its own server; held as the stdio session, it hears changes.
+  describe('adoptSession', () => {
+    it('holds a server another entry connected without connecting it again', async () => {
+      const server = new Server({ name: 'stdio', version: '1' }) as unknown as Server & {
+        connect: jest.Mock;
+        notification: jest.Mock;
+      };
+
+      manager.adoptSession(STDIO_SESSION_ID, server);
+      await manager.broadcastToolsListChanged();
+
+      expect(manager.hasSession(STDIO_SESSION_ID)).toBe(true);
+      expect(server.connect).not.toHaveBeenCalled();
+      expect(server.notification).toHaveBeenCalledWith({
+        method: 'notifications/tools/list_changed',
+      });
     });
   });
 

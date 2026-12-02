@@ -118,7 +118,7 @@ async function selectMode(discovery: ReturnType<typeof runDiscovery>): Promise<S
 
   options.push({
     value: 'server',
-    label: 'New server setup (HTTP/SSE)',
+    label: 'New server setup (HTTP)',
     hint: 'Docker-based for shared/team access',
   });
 

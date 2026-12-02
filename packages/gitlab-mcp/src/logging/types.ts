@@ -30,7 +30,7 @@ export interface RequestStack {
   /** HTTP method (GET, POST, etc.) */
   method: string;
 
-  /** Request path (e.g., /mcp, /sse, /token) */
+  /** Request path (e.g., /mcp, /token) */
   path: string;
 
   // Accumulated during request lifecycle

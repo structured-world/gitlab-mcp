@@ -7,15 +7,7 @@
  * watch -> channel-notification path, reconnect-with-backoff, and the bounded
  * request buffer (backpressure + connect timeout).
  */
-import {
-  CallToolRequestSchema,
-  ListResourcesRequestSchema,
-  ListToolsRequestSchema,
-  ReadResourceRequestSchema,
-  ToolListChangedNotificationSchema,
-  McpError,
-  ErrorCode,
-} from '@modelcontextprotocol/sdk/types.js';
+import { SdkError, SdkErrorCode } from '@modelcontextprotocol/client';
 
 // Shared mock surfaces (must be `mock`-prefixed to be usable in jest.mock factories).
 const mockClientConnect = jest.fn<Promise<void>, [unknown]>();
@@ -34,7 +26,9 @@ const mockTransportClose = jest.fn();
 // The most recently constructed downstream transport, so a test can fire onclose.
 let mockTransportInstance: { onclose?: () => void; close: jest.Mock; closed?: boolean };
 
-jest.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
+// Only the Client is replaced: the gateway matches errors against the real SdkError class.
+jest.mock('@modelcontextprotocol/client', () => ({
+  ...jest.requireActual<object>('@modelcontextprotocol/client'),
   Client: jest.fn().mockImplementation(() => {
     const transport = mockTransportInstance;
     return {
@@ -53,14 +47,14 @@ jest.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
   }),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({
+jest.mock('@modelcontextprotocol/client/stdio', () => ({
   StdioClientTransport: jest.fn().mockImplementation(() => {
     mockTransportInstance = { onclose: undefined, close: mockTransportClose };
     return mockTransportInstance;
   }),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
+jest.mock('@modelcontextprotocol/server', () => ({
   Server: jest.fn().mockImplementation((_info: unknown, options: typeof mockServerOptions) => ({
     ...((mockServerOptions = options), {}),
     setRequestHandler: (schema: unknown, handler: (req: unknown) => Promise<unknown>) => {
@@ -72,7 +66,7 @@ jest.mock('@modelcontextprotocol/sdk/server/index.js', () => ({
   })),
 }));
 
-jest.mock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
+jest.mock('@modelcontextprotocol/server/stdio', () => ({
   StdioServerTransport: jest.fn().mockImplementation(() => ({})),
 }));
 
@@ -89,9 +83,9 @@ const baseConfig: GatewayConfig = {
 };
 
 const callTool = (name: string, args: Record<string, unknown> = {}): Promise<unknown> =>
-  mockServerHandlers.get(CallToolRequestSchema)!({ params: { name, arguments: args } });
+  mockServerHandlers.get('tools/call')!({ params: { name, arguments: args } });
 
-const listTools = (): Promise<unknown> => mockServerHandlers.get(ListToolsRequestSchema)!({});
+const listTools = (): Promise<unknown> => mockServerHandlers.get('tools/list')!({});
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -110,8 +104,8 @@ describe('ChannelGateway', () => {
   it('registers ListTools and CallTool handlers on construction', () => {
     const gw = new ChannelGateway(baseConfig);
     expect(gw).toBeInstanceOf(ChannelGateway);
-    expect(mockServerHandlers.has(ListToolsRequestSchema)).toBe(true);
-    expect(mockServerHandlers.has(CallToolRequestSchema)).toBe(true);
+    expect(mockServerHandlers.has('tools/list')).toBe(true);
+    expect(mockServerHandlers.has('tools/call')).toBe(true);
   });
 
   // MCP Apps is negotiated: a host renders the forwarded ui:// panel only when the server
@@ -136,7 +130,7 @@ describe('ChannelGateway', () => {
     const gw = new ChannelGateway(baseConfig);
     await gw.start();
 
-    const result = await mockServerHandlers.get(ListToolsRequestSchema)!({});
+    const result = await mockServerHandlers.get('tools/list')!({});
 
     expect(result).toEqual({ tools });
   });
@@ -155,14 +149,14 @@ describe('ChannelGateway', () => {
 
     expect(mockServerOptions?.capabilities).toHaveProperty('resources');
     const listParams = { cursor: 'c1' };
-    expect(
-      await mockServerHandlers.get(ListResourcesRequestSchema)!({ params: listParams }),
-    ).toEqual(listing);
+    expect(await mockServerHandlers.get('resources/list')!({ params: listParams })).toEqual(
+      listing,
+    );
     expect(mockClientListResources).toHaveBeenCalledWith(listParams);
     const readParams = { uri: 'ui://gitlab-mcp/panel.html' };
-    expect(
-      await mockServerHandlers.get(ReadResourceRequestSchema)!({ params: readParams }),
-    ).toEqual(content);
+    expect(await mockServerHandlers.get('resources/read')!({ params: readParams })).toEqual(
+      content,
+    );
     expect(mockClientReadResource).toHaveBeenCalledWith(readParams);
     await gw.stop();
   });
@@ -172,7 +166,7 @@ describe('ChannelGateway', () => {
     const gw = new ChannelGateway({ ...baseConfig, maxQueued: 0 });
     expect(gw).toBeInstanceOf(ChannelGateway);
     await expect(
-      mockServerHandlers.get(ReadResourceRequestSchema)!({ params: { uri: 'ui://x' } }),
+      mockServerHandlers.get('resources/read')!({ params: { uri: 'ui://x' } }),
     ).rejects.toThrow(/buffer full/);
     expect(mockClientReadResource).not.toHaveBeenCalled();
   });
@@ -192,7 +186,7 @@ describe('ChannelGateway', () => {
         original.closed = true;
         original.onclose!();
         await wait(0);
-        throw new McpError(ErrorCode.ConnectionClosed, 'Connection closed');
+        throw new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed');
       })
       .mockResolvedValueOnce(mcp({ targets: [] }));
 
@@ -214,7 +208,7 @@ describe('ChannelGateway', () => {
         original.closed = true;
         original.onclose!();
         await wait(0);
-        throw new McpError(ErrorCode.ConnectionClosed, 'Connection closed');
+        throw new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed');
       })
       .mockResolvedValueOnce(mcp({ replayed: true }));
   }
@@ -253,7 +247,7 @@ describe('ChannelGateway', () => {
     const gw = new ChannelGateway(baseConfig);
     await gw.start();
     await listTools();
-    await mockServerHandlers.get(ListToolsRequestSchema)!({ params: cursor ? { cursor } : {} });
+    await mockServerHandlers.get('tools/list')!({ params: cursor ? { cursor } : {} });
     dropLinkOnNextCall();
 
     try {
@@ -369,7 +363,7 @@ describe('ChannelGateway', () => {
     await gw.start();
 
     expect(mockServerOptions?.capabilities).toMatchObject({ tools: { listChanged: true } });
-    mockClientNotificationHandlers.get(ToolListChangedNotificationSchema)!({
+    mockClientNotificationHandlers.get('notifications/tools/list_changed')!({
       method: 'notifications/tools/list_changed',
     });
 
@@ -388,7 +382,7 @@ describe('ChannelGateway', () => {
     const gw = new ChannelGateway(baseConfig);
     await gw.start();
     const params = { cursor: 'previous-page' };
-    const result = await mockServerHandlers.get(ListToolsRequestSchema)!({ params });
+    const result = await mockServerHandlers.get('tools/list')!({ params });
     expect(mockClientListTools).toHaveBeenCalledWith(params);
     expect(result).toEqual(catalog);
     await gw.stop();
@@ -408,7 +402,7 @@ describe('ChannelGateway', () => {
           original.closed = true;
           original.onclose!();
           await wait(0);
-          throw new McpError(ErrorCode.ConnectionClosed, 'Connection closed');
+          throw new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed');
         })
         .mockResolvedValueOnce(result);
       expect(await (kind === 'catalog' ? listTools() : callTool('browse_projects'))).toEqual(
@@ -423,7 +417,7 @@ describe('ChannelGateway', () => {
     // -32000 can be an ordinary JSON-RPC server error while this client remains connected.
     const gw = new ChannelGateway(baseConfig);
     await gw.start();
-    const error = new McpError(ErrorCode.ConnectionClosed, 'Remote server rejected the request');
+    const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Remote server rejected the request');
     mockClientCallTool.mockRejectedValueOnce(error);
     await expect(callTool('browse_projects')).rejects.toBe(error);
     expect(mockClientCallTool).toHaveBeenCalledTimes(1);

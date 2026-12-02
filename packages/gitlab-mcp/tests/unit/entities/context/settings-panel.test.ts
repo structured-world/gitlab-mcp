@@ -865,6 +865,101 @@ describe('settings panel', () => {
       expect(panel.byId('account-scope').textContent).toBe('Everywhere you have access');
       expect(panel.byId('notice').textContent).toBe('');
     });
+
+    // Until the account is chosen a change would land on the connection's own account,
+    // whichever account the panel was opened for: nothing can be changed before that.
+    it('allows no change before the account is chosen', async () => {
+      const tools = twoAccountTools();
+      let answerAccounts: () => void = () => {};
+      const panel = startPanel({
+        tools: {
+          ...tools,
+          manage_context: (args) =>
+            args.action === 'list_accounts'
+              ? new Promise((resolve) => {
+                  answerAccounts = () => resolve(tools.manage_context(args));
+                })
+              : tools.manage_context(args),
+        },
+      });
+      panel.hostSends({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: { account: 'hobby' } },
+      });
+      await waitFor(() => panel.toolCalls.some((c) => c.arguments.action === 'list_accounts'));
+
+      expect((panel.byId('work-everywhere') as HTMLButtonElement).disabled).toBe(true);
+      panel.byId('work-everywhere').click();
+      expect(panel.toolCalls.some((c) => c.name === 'update_settings')).toBe(false);
+
+      answerAccounts();
+      await panel.idle();
+      expect((panel.byId('work-everywhere') as HTMLButtonElement).disabled).toBe(false);
+      panel.byId('work-everywhere').click();
+      await panel.idle();
+      expect(panel.toolCalls.filter((c) => !isRead(c))).toEqual([
+        { name: 'update_settings', arguments: { set: { scope: '' }, account: 'hobby' } },
+      ]);
+    });
+
+    // A panel opened for an account it cannot resolve must not change another one instead.
+    it('allows no change when the requested account cannot be resolved', async () => {
+      const tools = twoAccountTools();
+      const panel = startPanel({
+        tools: {
+          ...tools,
+          manage_context: (args) => {
+            if (args.action === 'list_accounts') throw new Error('database down');
+            return tools.manage_context(args);
+          },
+        },
+      });
+      panel.hostSends({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: { account: 'hobby' } },
+      });
+      await panel.idle();
+
+      expect((panel.byId('work-everywhere') as HTMLButtonElement).disabled).toBe(true);
+      panel.byId('work-everywhere').click();
+      await panel.idle();
+      expect(panel.toolCalls.some((c) => c.name === 'update_settings')).toBe(false);
+      expect(panel.byId('notice').className).toBe('status-error');
+      expect(panel.byId('notice').textContent).toContain('could not be listed');
+    });
+
+    // A request that arrives while a change is being saved is applied once the save ends.
+    it('moves to an account requested during a save once the save ends', async () => {
+      const tools = twoAccountTools();
+      let finishSave: () => void = () => {};
+      const panel = startPanel({
+        tools: {
+          ...tools,
+          update_settings: (args) =>
+            new Promise((resolve) => {
+              finishSave = () => resolve(tools.update_settings(args));
+            }),
+        },
+      });
+      await panel.idle();
+      panel.byId('work-everywhere').click();
+      await waitFor(() => panel.toolCalls.some((c) => c.name === 'update_settings'));
+
+      panel.hostSends({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: { account: 'hobby' } },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect((panel.byId('account') as HTMLSelectElement).value).toBe('own');
+
+      finishSave();
+      await panel.idle();
+      expect((panel.byId('account') as HTMLSelectElement).value).toBe('hobby');
+      expect(panel.byId('health-account').textContent).toBe('user-of-hobby');
+    });
   });
 
   it('labels its controls for assistive technology', () => {

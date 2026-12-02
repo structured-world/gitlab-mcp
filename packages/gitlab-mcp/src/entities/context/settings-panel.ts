@@ -99,11 +99,14 @@ const SCRIPT = String.raw`
   var REQUEST_TIMEOUT_MS = 30000;
   var nextId = 1;
   var pending = {};
-  // busy: a save is in flight; searching: a search is. A search never ends a save.
+  // busy: the account is being chosen or a save is in flight; nothing can be changed then.
+  // searching: a search is in flight; a search never ends a save.
   // accounts: the connection's accounts; account: the id of the one the panel configures,
-  // null with a single account; requested: the account the panel was opened for.
-  var state = { settings: null, context: null, selected: null, query: '', results: [], busy: false, searching: false,
-    accounts: [], account: null, requested: null };
+  // null with a single account; requested: an account the host asked for, not applied yet;
+  // accountsFailed: the accounts could not be listed; blocked: a requested account cannot be
+  // resolved, so nothing can be changed (a change would land on another account).
+  var state = { settings: null, context: null, selected: null, query: '', results: [], busy: true, searching: false,
+    accounts: [], account: null, requested: null, accountsFailed: false, blocked: false };
   // Bumped on every switch of account: an answer for the previous account is dropped.
   var accountGeneration = 0;
 
@@ -299,9 +302,11 @@ const SCRIPT = String.raw`
     text(el('preview'), target
       ? 'Selected: ' + describeScope({ type: target.type, path: target.path, includeSubgroups: subgroups.checked })
       : 'Choose a project or group to work in.');
-    el('save-scope').disabled = !target || state.busy;
-    el('cancel').disabled = !target || state.busy;
+    el('save-scope').disabled = !target || !writable();
+    el('cancel').disabled = !target || !writable();
   }
+
+  function writable() { return !state.busy && !state.blocked; }
 
   function select(target) {
     state.selected = target;
@@ -311,12 +316,18 @@ const SCRIPT = String.raw`
 
   function setBusy(busy) {
     state.busy = busy;
-    // The account cannot change under a save: its result is read back for the same account.
-    ['save-scope', 'work-everywhere', 'check-again', 'account'].forEach(function (id) {
-      el(id).disabled = busy;
+    renderControls();
+    document.body.setAttribute('aria-busy', busy ? 'true' : 'false');
+    // An account the host asked for meanwhile is applied now.
+    if (!busy) applyRequested();
+  }
+
+  // The account cannot change under a save: its result is read back for the same account.
+  function renderControls() {
+    ['work-everywhere', 'check-again', 'account'].forEach(function (id) {
+      el(id).disabled = !writable();
     });
     renderSelection();
-    document.body.setAttribute('aria-busy', busy ? 'true' : 'false');
   }
 
   // ---- Data: always the server's authoritative state ----
@@ -352,15 +363,28 @@ const SCRIPT = String.raw`
       var accounts = listed && Array.isArray(listed.data) ? listed.data : [];
       state.accounts = accounts.length > 1 ? accounts : [];
     }).catch(function () {
-      // Without the list the panel still configures the connection's own account.
+      // Without the list the panel still configures the connection's own account, unless
+      // the host asked for another one.
       state.accounts = [];
+      state.accountsFailed = true;
     }).then(function () {
+      if (state.requested !== null && state.accountsFailed) { block(); return; }
       var primary = state.accounts.filter(function (account) { return account.primary; })[0];
       state.account = known(state.requested) ? state.requested
         : primary ? primary.id
         : state.accounts.length ? state.accounts[0].id : null;
+      state.requested = null;
       renderAccounts();
     });
+  }
+
+  // The account the host asked for cannot be resolved: a change would land on the
+  // connection's own account instead, so nothing can be changed.
+  function block() {
+    state.blocked = true;
+    state.requested = null;
+    renderControls();
+    announce('The accounts of this connection could not be listed, so the account this panel was opened for cannot be chosen. Changes are off; open the panel again to retry.', 'error');
   }
 
   function known(id) {
@@ -383,7 +407,7 @@ const SCRIPT = String.raw`
   // Everything shown belongs to one account: switching drops the search, the selection and
   // the notice of the previous one, and reads the new account's state.
   function switchAccount(id) {
-    if (!known(id) || id === state.account || state.busy) return;
+    if (!known(id) || id === state.account || !writable()) return;
     state.account = id;
     accountGeneration++;
     renderAccounts();
@@ -395,10 +419,19 @@ const SCRIPT = String.raw`
     Promise.all([reload(), checkHealth()]).catch(function (error) { announce(explain(error), 'error'); });
   }
 
-  // The account the host says the panel was opened for; applied once the accounts are known.
+  // The account the host says the panel was opened for: applied once the accounts are known
+  // and no save is in flight, and only once.
   function requestAccount(id) {
+    if (state.accountsFailed) { block(); return; }
     state.requested = id;
-    if (state.accounts.length) switchAccount(id);
+    applyRequested();
+  }
+
+  function applyRequested() {
+    if (state.requested === null || !writable()) return;
+    var id = state.requested;
+    state.requested = null;
+    switchAccount(id);
   }
 
   var searchTimer = null;
@@ -429,7 +462,7 @@ const SCRIPT = String.raw`
 
   function save() {
     var target = state.selected;
-    if (!target) return;
+    if (!target || !writable()) return;
     var includeSubgroups = target.type === 'group' && el('subgroups').checked;
     setBusy(true);
     announce('Saving…');
@@ -449,6 +482,7 @@ const SCRIPT = String.raw`
   }
 
   function workEverywhere() {
+    if (!writable()) return;
     setBusy(true);
     announce('Saving…');
     // Only the account's scope is cleared; its preset and read-only mode stay as they are.
@@ -471,14 +505,15 @@ const SCRIPT = String.raw`
     el('check-again').addEventListener('click', checkHealth);
     el('account').addEventListener('change', function (event) { switchAccount(event.target.value); });
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && !state.busy) reload().catch(function () {});
+      if (document.visibilityState === 'visible' && writable()) reload().catch(function () {});
     });
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(function () {
         notify('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
       }).observe(document.body);
     }
-    renderSelection();
+    // Nothing can be changed until the account is chosen (setBusy(false) below).
+    renderControls();
 
     request('ui/initialize', {
       appInfo: { name: 'gitlab-mcp-settings', version: VERSION },
@@ -494,7 +529,14 @@ const SCRIPT = String.raw`
       }
       el('loading').hidden = true;
       el('main').hidden = false;
-      return loadAccounts().then(function () { return Promise.all([reload(), checkHealth()]); });
+      return loadAccounts().then(function () {
+        // A blocked panel shows no other account's state as if it were the requested one.
+        if (state.blocked) return;
+        // The account is chosen: changes may go to it; the reads below may take a while.
+        var reads = Promise.all([reload(), checkHealth()]);
+        setBusy(false);
+        return reads;
+      });
     }).catch(function (error) {
       el('loading').hidden = true;
       announce(explain(error), 'error');

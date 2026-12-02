@@ -9,7 +9,7 @@ import {
   type McpHttpHandler,
 } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
-import express, { Express } from 'express';
+import express, { Express, type Request, type Response } from 'express';
 import * as crypto from 'crypto';
 import * as http from 'http';
 import * as https from 'https';
@@ -642,6 +642,17 @@ export async function startServer(): Promise<void> {
         onerror: reportModernError,
       });
 
+      // Verbose mode logs every MCP request with its full context; condensed mode logs it
+      // once in the access log instead.
+      const logMcpRequest = (req: Request, res: Response, hasToken: boolean): void => {
+        if (useCondensedLogging) return;
+        logInfo('MCP endpoint request received', {
+          event: 'mcp_request',
+          ...getRequestContext(req, res),
+          hasToken,
+        });
+      };
+
       // StreamableHTTP Transport Endpoint (GET opens the notification stream, POST carries JSON-RPC)
       // Also mounted at "/" for Claude.ai custom connector compatibility
       app.all(['/', '/mcp'], async (req, res) => {
@@ -654,15 +665,7 @@ export async function startServer(): Promise<void> {
         const gitlabToken = res.locals.gitlabToken as string | undefined;
         const tokenContext = tokenContextFromLocals(res.locals);
 
-        // Get full request context for logging (verbose mode)
-        if (!useCondensedLogging) {
-          const requestContext = getRequestContext(req, res);
-          logInfo('MCP endpoint request received', {
-            event: 'mcp_request',
-            ...requestContext,
-            hasToken: !!gitlabToken,
-          });
-        }
+        logMcpRequest(req, res, Boolean(gitlabToken));
 
         // Serves the request inside its access-log context and, with an OAuth token, inside
         // the token context the MCP handlers read; static-token requests carry none.

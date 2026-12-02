@@ -571,9 +571,13 @@ async function accountChoices(): Promise<string[] | undefined> {
     const accounts = await listChatAccounts();
     return accounts.length > 1 ? accounts.map((account) => account.id) : undefined;
   } catch (error: unknown) {
-    // A request that is not signed in has no accounts to choose from.
-    if (error instanceof AccountUnavailableError) return undefined;
-    throw error;
+    // A request that is not signed in has no accounts to choose from. Any other failure
+    // only drops the optional argument: like the settings and rights reads, the list stays
+    // available.
+    if (!(error instanceof AccountUnavailableError)) {
+      logWarn('Could not list the accounts for the tool list', { err: error as Error });
+    }
+    return undefined;
   }
 }
 

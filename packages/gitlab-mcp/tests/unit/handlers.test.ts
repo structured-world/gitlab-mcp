@@ -844,14 +844,19 @@ describe('handlers', () => {
         }
       });
 
-      it('surfaces a failure to list the accounts that is not an unusable account', async () => {
-        const list = jest
-          .spyOn(chatAccounts, 'listChatAccounts')
-          .mockRejectedValue(new Error('database down'));
+      // The account list only adds an optional argument: like the settings and rights reads,
+      // a failure to read it lists the tools without it instead of failing tools/list.
+      it('lists the tools without the account argument when the accounts cannot be read', async () => {
+        const { logWarn } = jest.requireMock<{ logWarn: jest.Mock }>('../../src/logger');
+        const error = new Error('database down');
+        const list = jest.spyOn(chatAccounts, 'listChatAccounts').mockRejectedValue(error);
         try {
-          await expect(listToolsHandler({ method: 'tools/list' }, {})).rejects.toThrow(
-            'database down',
-          );
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(properties(result.tools?.[0])).not.toHaveProperty('account');
+          expect(logWarn).toHaveBeenCalledWith('Could not list the accounts for the tool list', {
+            err: error,
+          });
         } finally {
           list.mockRestore();
         }

@@ -575,9 +575,7 @@ function withAccountArgument<T extends Record<string, unknown>>(
   if (Array.isArray(schema.oneOf)) {
     return {
       ...schema,
-      oneOf: (schema.oneOf as Array<Record<string, unknown>>).map((branch) =>
-        withProperty(branch),
-      ),
+      oneOf: (schema.oneOf as Array<Record<string, unknown>>).map((branch) => withProperty(branch)),
     };
   }
   return withProperty(schema);

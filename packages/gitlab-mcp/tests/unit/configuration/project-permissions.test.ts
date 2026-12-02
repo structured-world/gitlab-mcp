@@ -143,6 +143,23 @@ describe('project permissions', () => {
       });
     });
 
+    // A path written with leading or trailing slashes names the same project; a run of
+    // slashes inside it is read in linear time and stays part of the path.
+    it('reads a project path without its leading and trailing slashes', async () => {
+      rights({ 'team/app': { pushCode: false } });
+
+      await expect(
+        call('manage_ref', { action: 'create_branch', project_id: ' //team/app/// ', branch: 'x' }),
+      ).resolves.toMatchObject({ action: 'create_branch' });
+      expect(mockRequest.mock.lastCall?.[1]).toEqual({ path: 'team/app' });
+
+      const slashes = `a${'/'.repeat(50_000)}b`;
+      await expect(
+        call('manage_ref', { action: 'create_branch', project_id: slashes, branch: 'x' }),
+      ).resolves.toBeNull();
+      expect(mockRequest.mock.lastCall?.[1]).toEqual({ path: slashes });
+    });
+
     it('lets a call through when the account has the right', async () => {
       rights({ 'team/app': { pushCode: true } });
 

@@ -147,8 +147,17 @@ export function readPermissions(caller: Caller, path: string): Promise<Permissio
 /** A project path the GraphQL `fullPath` argument accepts; numeric ids are not. */
 function projectPath(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const path = value.trim().replace(/^\/+|\/+$/g, '');
+  const path = withoutEdgeSlashes(value.trim());
   return path.length > 0 && !/^\d+$/.test(path) && path.includes('/') ? path : undefined;
+}
+
+/** The path without leading and trailing slashes, in one linear pass over each end. */
+function withoutEdgeSlashes(path: string): string {
+  let start = 0;
+  let end = path.length;
+  while (start < end && path[start] === '/') start++;
+  while (end > start && path[end - 1] === '/') end--;
+  return path.slice(start, end);
 }
 
 /**

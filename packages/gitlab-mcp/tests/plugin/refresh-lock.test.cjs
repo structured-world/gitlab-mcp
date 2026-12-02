@@ -61,10 +61,15 @@ test('a crashed process releases the shared OAuth refresh lock', { timeout: 1500
   // The OS releases ownership after a crash; recovery must not depend on an expiring lease.
   const dir = mkdtempSync(join(tmpdir(), 'gitlab-plugin-refresh-'));
   const path = join(dir, 'lock.sqlite');
+  // The holder collects garbage once it holds the lock: the lock must stay held by a live
+  // owner, not by the chance that no collection ran yet.
   const child = fork(
     join(__dirname, 'fixtures/hold-refresh-lock.cjs'),
     [runtimeRequire.resolve('./refresh-guard.js'), path],
-    { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+    {
+      execArgv: [...process.execArgv, '--expose-gc'],
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    },
   );
   const lock = new RefreshGuard(path);
   try {

@@ -2019,7 +2019,7 @@ __metadata:
     bytes: "npm:^3.1.2"
     c8: "npm:12.0.0"
     cross-env: "npm:^10.1.0"
-    cross-spawn: "npm:^7.1.0"
+    cross-spawn: "npm:^8.0.0"
     dotenv: "npm:^18.0.10"
     eslint: "npm:^10.16.0"
     eslint-plugin-prettier: "npm:^5.5.7"
@@ -4049,7 +4049,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cross-spawn@npm:^7.0.3, cross-spawn@npm:^7.0.5, cross-spawn@npm:^7.0.6, cross-spawn@npm:^7.1.0":
+"cross-spawn@npm:^7.0.3, cross-spawn@npm:^7.0.5, cross-spawn@npm:^7.0.6":
   version: 7.1.2
   resolution: "cross-spawn@npm:7.1.2"
   dependencies:
@@ -4057,6 +4057,16 @@ __metadata:
     shebang-command: "npm:^2.0.0"
     which: "npm:^2.0.1"
   checksum: 10c0/cecdc14aceff68436dd7472d0a64dc26c7e60bdd976089380c0ec2fccb8fe6ac31a9c4832f573f28b4b6e4c8c091baae8ea93ce4254ad26934b590cad26680d1
+  languageName: node
+  linkType: hard
+
+"cross-spawn@npm:^8.0.0":
+  version: 8.0.0
+  resolution: "cross-spawn@npm:8.0.0"
+  dependencies:
+    path-key: "npm:^4.0.0"
+    shebang-command: "npm:^2.0.0"
+  checksum: 10c0/992d1d40e781bd45606c37f9c858741e2cf330ec5eee0dcec10df08f4f78c811f1690b8b1691cb3bf14307e64ded9bc4894fdc3417003717e4b1ad0f5a70f591
   languageName: node
   linkType: hard
 
@@ -7397,6 +7407,13 @@ __metadata:
   version: 3.1.1
   resolution: "path-key@npm:3.1.1"
   checksum: 10c0/748c43efd5a569c039d7a00a03b58eecd1d75f3999f5a28303d75f521288df4823bc057d8784eb72358b2895a05f29a070bc9f1f17d28226cc4e62494cc58c4c
+  languageName: node
+  linkType: hard
+
+"path-key@npm:^4.0.0":
+  version: 4.0.0
+  resolution: "path-key@npm:4.0.0"
+  checksum: 10c0/794efeef32863a65ac312f3c0b0a99f921f3e827ff63afa5cb09a377e202c262b671f7b3832a4e64731003fa94af0263713962d317b9887bd1e0c48a342efba3
   languageName: node
   linkType: hard
 

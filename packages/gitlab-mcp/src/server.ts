@@ -1,13 +1,4 @@
-import {
-  NodeStreamableHTTPServerTransport,
-  toNodeHandler,
-  toWebRequest,
-} from '@modelcontextprotocol/node';
-import {
-  createMcpHandler,
-  isLegacyRequest,
-  type McpHttpHandler,
-} from '@modelcontextprotocol/server';
+import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import express, { Express, type Request, type Response } from 'express';
 import * as crypto from 'crypto';
@@ -154,22 +145,8 @@ export async function sendToolsListChangedNotification(): Promise<void> {
   }
 }
 
-/** The serving entries this process opened, closed on shutdown. */
-let modernHandler: McpHttpHandler | undefined;
+/** The stdio serving entry this process opened, closed on shutdown. */
 let stdioHandle: StdioServerHandle | undefined;
-
-/**
- * Whether a POST speaks the 2026-07-28 protocol (a per-request envelope), decided by the
- * SDK's own classification. Everything else (2025 POSTs, session GET and DELETE) is served
- * by the session transport, which keeps the standalone notification stream 2025 clients
- * rely on for tools/list_changed.
- */
-async function isModernRequest(req: express.Request): Promise<boolean> {
-  if (req.method !== 'POST') return false;
-  const options = { maxRequestBodySize: MCP_REQUEST_BODY_LIMIT };
-  const request = await toWebRequest(req, req.body, options);
-  return !(await isLegacyRequest(request, req.body, options));
-}
 
 /**
  * Check if TLS/HTTPS is enabled via SSL certificate configuration
@@ -626,22 +603,6 @@ export async function startServer(): Promise<void> {
       const parseMcpBody = mcpJsonBodyParser(MCP_REQUEST_BODY_LIMIT);
       app.route(['/', '/mcp']).post(parseMcpBody);
 
-      // 2026-07-28 requests: stateless, a fresh server per request; their clients hear of
-      // tool list changes on the subscriptions/listen streams they open.
-      const reportModernError = (error: Error) =>
-        logWarn('MCP 2026-07-28 request failed', { err: error });
-      modernHandler = createMcpHandler(() => createMcpServer(), {
-        legacy: 'reject',
-        maxRequestBodySize: MCP_REQUEST_BODY_LIMIT,
-        keepAliveMs: SSE_HEARTBEAT_MS,
-        onerror: reportModernError,
-      });
-      sessionManager.setListenNotifier(modernHandler.notify);
-      const serveModern = toNodeHandler(modernHandler, {
-        maxRequestBodySize: MCP_REQUEST_BODY_LIMIT,
-        onerror: reportModernError,
-      });
-
       // Verbose mode logs every MCP request with its full context; condensed mode logs it
       // once in the access log instead.
       const logMcpRequest = (req: Request, res: Response, hasToken: boolean): void => {
@@ -681,11 +642,6 @@ export async function startServer(): Promise<void> {
           inRequestContexts(() => transport.handleRequest(req, res, req.body));
 
         try {
-          if (await isModernRequest(req)) {
-            await inRequestContexts(() => serveModern(req, res, req.body));
-            return;
-          }
-
           let transport: NodeStreamableHTTPServerTransport;
           let effectiveSessionId: string;
 
@@ -909,10 +865,9 @@ export async function gracefulShutdown(signal: string): Promise<void> {
   }
 
   try {
-    await modernHandler?.close();
     await stdioHandle?.close();
   } catch (error) {
-    logError('Error closing the MCP serving entries', { err: error as Error });
+    logError('Error closing the stdio serving entry', { err: error as Error });
   }
 
   try {

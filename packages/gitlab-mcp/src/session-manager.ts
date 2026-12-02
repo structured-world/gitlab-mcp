@@ -24,8 +24,8 @@ interface ManagedSession {
 }
 
 /**
- * A fresh MCP server instance with every handler registered: one per 2025 session, per
- * 2026-07-28 HTTP request, or per stdio connection.
+ * A fresh MCP server instance with every handler registered: one per HTTP session or per
+ * stdio connection.
  */
 export async function createMcpServer(): Promise<Server> {
   const server = new Server(
@@ -48,11 +48,6 @@ export async function createMcpServer(): Promise<Server> {
   return server;
 }
 
-/** Where 2026-07-28 HTTP clients hear of changes: their `subscriptions/listen` streams. */
-export interface ListenNotifier {
-  toolsChanged(): void;
-}
-
 /**
  * Manages per-session MCP Server instances.
  *
@@ -64,17 +59,6 @@ export class SessionManager {
   private sessions = new Map<string, ManagedSession>();
   private cleanupInterval: ReturnType<typeof setInterval> | null = null;
   private readonly sessionTimeoutMs: number;
-  private listeners: ListenNotifier | undefined;
-
-  /**
-   * The 2026-07-28 HTTP clients of this process carry no session; a change reaches them
-   * through the listen streams they opened. They cannot be told apart by account or
-   * instance, so each of them re-reads its list on any change: the list it reads is still
-   * its own.
-   */
-  setListenNotifier(listeners: ListenNotifier | undefined): void {
-    this.listeners = listeners;
-  }
 
   constructor(sessionTimeoutMs?: number) {
     this.sessionTimeoutMs = sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS;
@@ -257,7 +241,6 @@ export class SessionManager {
     }
 
     await Promise.allSettled(promises);
-    this.listeners?.toolsChanged();
 
     logInfo('Broadcast tools/list_changed', {
       sessionCount: this.sessions.size,
@@ -267,13 +250,10 @@ export class SessionManager {
   }
 
   /**
-   * Send tools/list_changed to the given 2025 sessions of this process only: a change of
-   * one account's or one session's settings does not make every such client re-fetch its
-   * tools. The listen streams of 2026-07-28 clients cannot be told apart, so all of them
-   * hear it.
+   * Send tools/list_changed to the given sessions of this process only: a change of one
+   * account's or one session's settings does not make every client re-fetch its tools.
    */
   async notifyToolsListChanged(sessionIds: readonly string[]): Promise<void> {
-    this.listeners?.toolsChanged();
     await Promise.allSettled(
       sessionIds.map(async (sessionId) => {
         const session = this.sessions.get(sessionId);

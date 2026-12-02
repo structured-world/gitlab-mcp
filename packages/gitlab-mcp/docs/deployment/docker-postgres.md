@@ -191,9 +191,8 @@ For high-availability deployments:
   `/oauth/callback`, `/oauth/poll`, `/token`, `/revoke`) need no session affinity:
   client registrations, authorization codes, refresh-token rotation and device flows
   are stored and redeemed atomically in the database
-- MCP 2025 sessions (`/mcp` with `Mcp-Session-Id`) live in the replica that opened
-  them: route them with session affinity. MCP 2026-07-28 requests carry no session
-  and need none
+- MCP sessions (`/mcp` with `Mcp-Session-Id`) live in the replica that opened them:
+  route them with session affinity
 
 ## Security Notes
 

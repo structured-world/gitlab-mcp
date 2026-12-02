@@ -41,7 +41,7 @@ Choose a deployment model based on your team size, infrastructure, and requireme
 | stdio | Standard I/O | None | N/A | Local IDE clients |
 | HTTP | StreamableHTTP | Required | `/mcp` (and `/`) | Remote/shared access |
 
-Both modes serve MCP 2025 and 2026-07-28 clients; see [Transport Modes](/guide/transport).
+See [Transport Modes](/guide/transport) for how each mode works.
 
 The transport mode is determined by the `PORT` environment variable:
 - **`PORT` set** — HTTP mode

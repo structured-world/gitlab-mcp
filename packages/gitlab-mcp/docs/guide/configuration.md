@@ -170,14 +170,14 @@ Enable or disable tool groups:
 | `HOST` | Server bind address | `127.0.0.1` |
 | `MCP_REQUEST_BODY_LIMIT` | Maximum JSON body size for MCP HTTP POST requests, using Express size syntax (`512kb`, `10mb`, or a byte count) | `10mb` (10 MiB) |
 
-The body limit applies to `POST /mcp` and `POST /`, for MCP 2025 and 2026-07-28 requests alike.
+The body limit applies to `POST /mcp` and `POST /`.
 Use an integer byte count or an explicit unit (`b`, `kb`, `mb`, `gb`, `tb`, `pb`);
 larger units also accept decimal values. Invalid values stop startup.
 It counts serialized JSON bytes, including escaping and the JSON-RPC envelope;
 for compressed requests, it counts bytes after decompression. Requests above it
 receive HTTP 413 with a JSON-RPC `-32600` error naming the limit and setting.
-Rate limiting and OAuth authentication run before parsing; a request on an MCP 2025
-session also requires that the session was opened by the authenticated account. OAuth
+Rate limiting and OAuth authentication run before parsing; a request on an MCP session
+also requires that the session was opened by the authenticated account. OAuth
 registration and token endpoints retain their own parsers and limits. The setting
 does not affect stdio or change GitLab's own limits for notes, descriptions or files.
 

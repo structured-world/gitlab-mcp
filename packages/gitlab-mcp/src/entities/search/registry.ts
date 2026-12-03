@@ -13,6 +13,7 @@ import { gitlab, GitLabApiError, paths, toQuery } from '../../utils/gitlab-api';
 import { stripProjectSecrets } from '../core/project-response';
 import { StructuredToolError } from '../../utils/error-handler';
 import { currentInstance, instanceAtLeast } from '../instance-version';
+import { searchWorkItemsByListing, WORK_ITEMS_MIN_VERSION } from './work-items-listing';
 
 // GitLab 16.0 lib/api/helpers.rb:521-522 wraps object errors in message;
 // the REST client serializes that object with JSON.stringify.
@@ -26,8 +27,6 @@ const UNAVAILABLE_SCOPE_ERRORS = new Set(
   ].flatMap((message) => [message, JSON.stringify({ error: message })]),
 );
 
-/** The work_items scope and its type filter (lib/api/helpers/search_helpers.rb, 18.11). */
-const WORK_ITEMS_MIN_VERSION = '18.11';
 /** The groups scope of instance and group search (lib/api/helpers/search_helpers.rb, 19.4). */
 const GROUPS_SCOPE_MIN_VERSION = '19.4';
 
@@ -117,15 +116,20 @@ function assertWorkItemOptions(input: KeywordSearchInput): void {
       suggested_fix: "Use scope 'work_items' with work_item_types, or leave work_item_types out.",
     });
   }
-  // No emulation: issues are not the complete work item results this scope promises.
-  if (input.scope === 'work_items' && !instanceAtLeast(WORK_ITEMS_MIN_VERSION)) {
+  // A project or group search is answered from the work item listing before 18.11; no
+  // listing spans the instance, and issues are not the every-type results this scope promises.
+  if (
+    input.action === 'global' &&
+    input.scope === 'work_items' &&
+    !instanceAtLeast(WORK_ITEMS_MIN_VERSION)
+  ) {
     throw new StructuredToolError({
       error_code: 'VERSION_RESTRICTED',
       tool: 'browse_search',
       action: input.action,
-      message: `The work_items search scope needs GitLab ${WORK_ITEMS_MIN_VERSION}+.`,
+      message: `An instance-wide work_items search needs GitLab ${WORK_ITEMS_MIN_VERSION}+.`,
       suggested_fix:
-        "Use scope 'issues' for issues only, or browse_work_items to list work items of a project or group.",
+        "Search a project or group with scope 'work_items', or use scope 'issues' for issues only.",
       widget: 'work_items search scope',
       parameter: 'scope',
       required_version: WORK_ITEMS_MIN_VERSION,
@@ -232,6 +236,9 @@ export const searchToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefi
 
             case 'project': {
               const { project_id, scope, ref } = input;
+              if (scope === 'work_items' && !instanceAtLeast(WORK_ITEMS_MIN_VERSION)) {
+                return await searchWorkItemsByListing(input);
+              }
 
               // Project-scoped search endpoint
               const results = await gitlab.get<unknown[]>(`${paths.project(project_id)}/search`, {
@@ -254,6 +261,9 @@ export const searchToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefi
               const { group_id, scope } = input;
               if (scope === 'groups' && !instanceAtLeast(GROUPS_SCOPE_MIN_VERSION)) {
                 return await listGroupsMatching(input);
+              }
+              if (scope === 'work_items' && !instanceAtLeast(WORK_ITEMS_MIN_VERSION)) {
+                return await searchWorkItemsByListing(input);
               }
 
               // Group-scoped search endpoint

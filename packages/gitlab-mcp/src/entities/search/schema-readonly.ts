@@ -52,7 +52,7 @@ const PROJECT_SCOPES = [
 ] as const;
 
 const SCOPE_DESCRIPTION =
-  'Search scope determining what type of resources to search. work_items (GitLab 18.11+) returns every work item type, not only issues; groups is searched natively from GitLab 19.4 and listed by name before that';
+  'Search scope determining what type of resources to search. work_items returns every work item type, not only issues (instance-wide from GitLab 18.11; a project or group is searched through its work item listing before that); groups is searched natively from GitLab 19.4 and listed by name before that';
 
 export const SearchScopeSchema = z.enum(GLOBAL_SCOPES).describe(SCOPE_DESCRIPTION);
 const GroupSearchScopeSchema = z.enum(GROUP_SCOPES).describe(SCOPE_DESCRIPTION);

@@ -1,7 +1,8 @@
+import { print, type DocumentNode } from 'graphql';
 import { searchToolRegistry } from '../../../../src/entities/search/registry';
 import { BrowseSearchSchema } from '../../../../src/entities/search/schema-readonly';
 import { gitlab, GitLabApiError } from '../../../../src/utils/gitlab-api';
-import { instanceAtLeast } from '../../../../src/entities/instance-version';
+import { graphqlSupports, instanceAtLeast } from '../../../../src/entities/instance-version';
 import { StructuredToolError } from '../../../../src/utils/error-handler';
 
 jest.mock('../../../../src/utils/gitlab-api', () => {
@@ -11,7 +12,17 @@ jest.mock('../../../../src/utils/gitlab-api', () => {
 
 jest.mock('../../../../src/entities/instance-version', () => ({
   instanceAtLeast: jest.fn(() => true),
+  graphqlSupports: jest.fn(() => true),
   currentInstance: jest.fn(() => ({ version: '18.10.0', tier: 'ultimate' })),
+}));
+
+const mockRequest = jest.fn();
+jest.mock('../../../../src/services/ConnectionManager', () => ({
+  ConnectionManager: { getInstance: () => ({ getClient: () => ({ request: mockRequest }) }) },
+}));
+
+jest.mock('../../../../src/oauth/token-context', () => ({
+  getGitLabApiUrlFromContext: jest.fn(() => 'https://gitlab.example.com'),
 }));
 
 jest.mock('../../../../src/config', () => ({
@@ -20,6 +31,7 @@ jest.mock('../../../../src/config', () => ({
 
 const mockGet = gitlab.get as jest.Mock;
 const mockAtLeast = instanceAtLeast as jest.MockedFunction<typeof instanceAtLeast>;
+const mockSupports = graphqlSupports as jest.MockedFunction<typeof graphqlSupports>;
 const tool = searchToolRegistry.get('browse_search')!;
 
 /** The structured payload a tool error carries, for asserting what the agent sees. */
@@ -36,6 +48,7 @@ async function structuredFailure(args: unknown): Promise<Record<string, unknown>
 beforeEach(() => {
   jest.clearAllMocks();
   mockAtLeast.mockReturnValue(true);
+  mockSupports.mockReturnValue(true);
 });
 
 describe('browse_search semantic action', () => {
@@ -176,8 +189,9 @@ describe('browse_search work_items scope', () => {
     expect(result).toMatchObject({ group_id: 'team', scope: 'work_items', count: 1 });
   });
 
-  // Before 18.11 GitLab has no such scope; issues are not relabelled as work items.
-  it('refuses work_items before GitLab 18.11 without searching issues instead', async () => {
+  // Before 18.11 GitLab has no such scope and no instance-wide work item listing;
+  // issues are not relabelled as work items.
+  it('refuses a global work_items search before GitLab 18.11', async () => {
     mockAtLeast.mockImplementation((version) => version !== '18.11');
     const failure = await structuredFailure({
       action: 'global',
@@ -186,6 +200,201 @@ describe('browse_search work_items scope', () => {
     });
     expect(failure).toMatchObject({ error_code: 'VERSION_RESTRICTED', required_version: '18.11' });
     expect(mockGet).not.toHaveBeenCalled();
+    expect(mockRequest).not.toHaveBeenCalled();
+  });
+
+  // Before 18.11 a project's work items of every type come from its work item listing,
+  // with the search's text, type, state and order applied by GitLab.
+  it('searches a project through the work item listing before GitLab 18.11', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockRequest.mockResolvedValue({
+      project: {
+        id: 'gid://gitlab/Project/7',
+        workItems: {
+          nodes: [
+            {
+              id: 'gid://gitlab/WorkItem/41',
+              iid: '3',
+              title: 'Login fails',
+              description: 'Steps',
+              state: 'OPEN',
+              confidential: false,
+              workItemType: { name: 'Key Result' },
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-02T00:00:00Z',
+              closedAt: null,
+              webUrl: 'https://gitlab.example.com/g/p/-/work_items/3',
+            },
+          ],
+          pageInfo: { hasNextPage: true, endCursor: 'c1' },
+        },
+      },
+    });
+
+    const result = await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'login',
+      state: 'opened',
+      work_item_types: ['task', 'key_result'],
+      order_by: 'updated_at',
+      sort: 'asc',
+      per_page: 5,
+    });
+
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    const [document, variables] = mockRequest.mock.calls[0] as [DocumentNode, unknown];
+    expect(print(document)).toContain('project(fullPath: $fullPath)');
+    expect(print(document)).not.toContain('includeDescendants');
+    expect(variables).toEqual({
+      fullPath: 'g/p',
+      search: 'login',
+      types: ['TASK', 'KEY_RESULT'],
+      state: 'opened',
+      sort: 'UPDATED_ASC',
+      confidential: undefined,
+      first: 5,
+      after: undefined,
+    });
+    expect(result).toEqual({
+      project_id: 'g/p',
+      scope: 'work_items',
+      count: 1,
+      results: [
+        {
+          id: 41,
+          iid: 3,
+          title: 'Login fails',
+          description: 'Steps',
+          state: 'opened',
+          confidential: false,
+          type: 'KEY_RESULT',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-02T00:00:00Z',
+          closed_at: null,
+          web_url: 'https://gitlab.example.com/g/p/-/work_items/3',
+        },
+      ],
+    });
+  });
+
+  // A group search covers subgroups and projects; a numeric id is resolved to the
+  // full path GraphQL needs, and an offset page is reached through the cursors.
+  it('searches a group with its descendants and walks to the requested page', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockGet.mockResolvedValue({ id: 9, full_path: 'team' });
+    const page = (cursor: string | null, title: string) => ({
+      group: {
+        id: 'gid://gitlab/Group/9',
+        workItems: {
+          nodes: [{ id: 'gid://gitlab/WorkItem/1', iid: '1', title, state: 'CLOSED' }],
+          pageInfo: { hasNextPage: cursor !== null, endCursor: cursor },
+        },
+      },
+    });
+    mockRequest
+      .mockResolvedValueOnce(page('c1', 'first'))
+      .mockResolvedValueOnce(page(null, 'second'));
+
+    const result = (await tool.handler({
+      action: 'group',
+      group_id: '9',
+      scope: 'work_items',
+      search: 'x',
+      state: 'merged',
+      page: 2,
+      per_page: 1,
+    })) as { results: Array<{ title: string; state: string }> };
+
+    expect(mockGet).toHaveBeenCalledWith('groups/9');
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+    const [document, firstVars] = mockRequest.mock.calls[0] as [
+      DocumentNode,
+      Record<string, unknown>,
+    ];
+    expect(print(document)).toContain('includeDescendants: true');
+    // GitLab's issuable finder reads merged as closed for work items.
+    expect(firstVars).toMatchObject({ fullPath: 'team', state: 'closed', sort: 'CREATED_DESC' });
+    expect(mockRequest.mock.calls[1][1]).toMatchObject({ after: 'c1' });
+    expect(result.results).toEqual([expect.objectContaining({ title: 'second', state: 'closed' })]);
+  });
+
+  // A page past the end is empty, not the last page again.
+  it('returns no work items for a page past the end of the listing', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockRequest.mockResolvedValue({
+      project: {
+        id: 'gid://gitlab/Project/7',
+        workItems: {
+          nodes: [{ id: 'gid://gitlab/WorkItem/1', iid: '1', title: 'a', state: 'OPEN' }],
+          pageInfo: { hasNextPage: false },
+        },
+      },
+    });
+    const result = await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'a',
+      page: 3,
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ count: 0, results: [] });
+  });
+
+  // GitLab answers no listing when work items are not enabled for the group: that is
+  // not a search that found nothing.
+  it('refuses a group whose work items GitLab does not list', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockRequest.mockResolvedValue({ group: { id: 'gid://gitlab/Group/9', workItems: null } });
+    const failure = await structuredFailure({
+      action: 'group',
+      group_id: 'team',
+      scope: 'work_items',
+      search: 'x',
+    });
+    expect(failure).toMatchObject({ error_code: 'VERSION_RESTRICTED', required_version: '18.11' });
+    expect(failure.message).toContain("does not list the work items of group 'team'");
+  });
+
+  // A filter the instance's listing lacks would be dropped from the query; it is refused.
+  it.each([
+    ['confidential', { confidential: true }, ['Project', 'workItems', 'confidential']],
+    ['a work item type', { work_item_types: ['ticket'] }, ['IssueType', 'TICKET']],
+    ['the text search', {}, ['Project', 'workItems', 'search']],
+  ])('refuses %s the listing cannot apply before any request', async (_, extra, missing) => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockSupports.mockImplementation(
+      (...args: Array<string | undefined>) => args.join('|') !== missing.join('|'),
+    );
+    const failure = await structuredFailure({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'x',
+      ...extra,
+    });
+    expect(failure).toMatchObject({ error_code: 'VERSION_RESTRICTED', required_version: '18.11' });
+    expect(mockRequest).not.toHaveBeenCalled();
+  });
+
+  // A group listing without descendants would miss the projects a group search covers.
+  it('refuses a group search when the listing cannot include descendants', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockSupports.mockImplementation(
+      (...args: Array<string | undefined>) =>
+        args.join('|') !== 'Group|workItems|includeDescendants',
+    );
+    const failure = await structuredFailure({
+      action: 'group',
+      group_id: 'team',
+      scope: 'work_items',
+      search: 'x',
+    });
+    expect(failure).toMatchObject({ error_code: 'VERSION_RESTRICTED', parameter: 'scope' });
+    expect(mockRequest).not.toHaveBeenCalled();
   });
 
   // GitLab would silently ignore the type filter on another scope.

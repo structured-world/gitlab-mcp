@@ -398,9 +398,99 @@ describe('browse_search work_items scope', () => {
     expect(failure.message).toContain("does not list the work items of group 'team'");
   });
 
+  // A listing without the confidentiality filter (GitLab 16.0) still lists each item's
+  // confidentiality: the filter is applied to the listed items before the requested page
+  // is cut, so page 2 holds the second confidential match, not the second listed item.
+  it('filters confidentiality on the listed items when the listing lacks it', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockSupports.mockImplementation(
+      (...args: Array<string | undefined>) => args.join('|') !== 'Project|workItems|confidential',
+    );
+    const item = (n: number, confidential: boolean) => ({
+      id: `gid://gitlab/WorkItem/${n}`,
+      iid: String(n),
+      title: `item ${n}`,
+      state: 'OPEN',
+      confidential,
+    });
+    mockRequest
+      .mockResolvedValueOnce({
+        project: {
+          id: 'gid://gitlab/Project/7',
+          workItems: {
+            nodes: [item(1, false), item(2, true), item(3, false)],
+            pageInfo: { hasNextPage: true, endCursor: 'c1' },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        project: {
+          id: 'gid://gitlab/Project/7',
+          workItems: {
+            nodes: [item(4, true), item(5, true)],
+            pageInfo: { hasNextPage: false, endCursor: 'c2' },
+          },
+        },
+      });
+
+    const result = (await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'x',
+      confidential: true,
+      page: 2,
+      per_page: 1,
+    })) as { count: number; results: Array<{ iid: number }> };
+
+    const [document, variables] = mockRequest.mock.calls[0] as [
+      DocumentNode,
+      Record<string, unknown>,
+    ];
+    expect(print(document)).not.toContain('$confidential');
+    expect(variables.confidential).toBeUndefined();
+    expect(mockRequest.mock.calls[1][1]).toMatchObject({ after: 'c1' });
+    expect(result).toMatchObject({ count: 1, results: [{ iid: 4 }] });
+  });
+
+  // The local filter reads a bounded number of listing pages and says when it stopped
+  // short, so an incomplete page is not taken for the end of the matches.
+  it('marks a locally filtered page partial when the bounded read ends first', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockSupports.mockImplementation(
+      (...args: Array<string | undefined>) => args.join('|') !== 'Project|workItems|confidential',
+    );
+    mockRequest.mockResolvedValue({
+      project: {
+        id: 'gid://gitlab/Project/7',
+        workItems: {
+          nodes: [
+            {
+              id: 'gid://gitlab/WorkItem/1',
+              iid: '1',
+              title: 'a',
+              state: 'OPEN',
+              confidential: false,
+            },
+          ],
+          pageInfo: { hasNextPage: true, endCursor: 'next' },
+        },
+      },
+    });
+    const result = await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'a',
+      confidential: true,
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(10);
+    expect(mockRequest.mock.calls[0][1]).toMatchObject({ first: 100 });
+    expect(result).toMatchObject({ count: 0, results: [], partial: true });
+  });
+
   // A filter the instance's listing lacks would be dropped from the query; it is refused.
   it.each([
-    ['confidential', { confidential: true }, ['Project', 'workItems', 'confidential']],
     ['a work item type', { work_item_types: ['ticket'] }, ['IssueType', 'TICKET']],
     ['the text search', {}, ['Project', 'workItems', 'search']],
   ])('refuses %s the listing cannot apply before any request', async (_, extra, missing) => {

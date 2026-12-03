@@ -12,6 +12,11 @@ import { currentInstance, graphqlSupports } from '../instance-version';
 /** The work_items search scope (lib/api/helpers/search_helpers.rb, 18.11). */
 export const WORK_ITEMS_MIN_VERSION = '18.11';
 
+/** Upstream page size while filtering locally: GitLab's maximum page. */
+const LOCAL_SCAN_PAGE_SIZE = 100;
+/** Upstream pages read per call while filtering locally, before a partial page is returned. */
+const LOCAL_SCAN_PAGES = 10;
+
 type ListingSearchInput = ProjectSearchInput | GroupSearchInput;
 type Owner = 'project' | 'group';
 
@@ -172,9 +177,10 @@ function toSearchResult(item: ListedWorkItem): Record<string, unknown> {
 /**
  * A work_items search of a project or group before GitLab 18.11, which has no such
  * search scope: the matching work items of every type from GitLab's work item listing,
- * which searches title and description as the scope does. Filters the listing lacks on
- * this instance are refused rather than dropped, and an offset page is reached by
- * walking the listing's cursors.
+ * which searches title and description as the scope does. An offset page is reached by
+ * walking the listing's cursors. Confidentiality the listing cannot filter is checked on
+ * the listed items within a bounded read; other filters it lacks are refused rather than
+ * dropped.
  */
 export async function searchWorkItemsByListing(input: ListingSearchInput): Promise<unknown> {
   const owner: Owner = input.action === 'project' ? 'project' : 'group';
@@ -196,13 +202,12 @@ export async function searchWorkItemsByListing(input: ListingSearchInput): Promi
       'scope',
     );
   }
-  if (input.confidential !== undefined && !graphqlSupports(typeName, 'workItems', 'confidential')) {
-    refuse(
-      input,
-      `This GitLab instance has no work_items search scope (GitLab ${WORK_ITEMS_MIN_VERSION}+), and its work item listing cannot filter by confidentiality.`,
-      'confidential',
-    );
-  }
+  // A listing without the confidentiality filter (16.0) still lists each item's
+  // confidentiality, so the filter is applied to the listed items instead.
+  const localConfidential =
+    input.confidential !== undefined && !graphqlSupports(typeName, 'workItems', 'confidential')
+      ? input.confidential
+      : undefined;
   const types = input.work_item_types?.map((type) => type.toUpperCase());
   const unknownTypes = types?.filter((type) => !graphqlSupports('IssueType', type));
   if (unknownTypes && unknownTypes.length > 0) {
@@ -212,8 +217,10 @@ export async function searchWorkItemsByListing(input: ListingSearchInput): Promi
       'work_item_types',
     );
   }
+  const local = localConfidential !== undefined;
+  const nativeConfidential = local ? undefined : input.confidential;
   const client = ConnectionManager.getInstance().getClient(getGitLabApiUrlFromContext());
-  const document = listingDocument(owner, input.confidential !== undefined);
+  const document = listingDocument(owner, nativeConfidential !== undefined);
   // Search orders by creation time, newest first, unless asked otherwise.
   const sort = `${input.order_by === 'updated_at' ? 'UPDATED' : 'CREATED'}_${input.sort === 'asc' ? 'ASC' : 'DESC'}`;
   const variables: ListingVariables = {
@@ -222,12 +229,27 @@ export async function searchWorkItemsByListing(input: ListingSearchInput): Promi
     types,
     state: listingState(input.state),
     sort,
-    confidential: input.confidential,
-    first: input.per_page,
+    confidential: nativeConfidential,
+    // A locally filtered listing is read in GitLab's largest pages.
+    first: local ? LOCAL_SCAN_PAGE_SIZE : input.per_page,
   };
 
+  // Filtered locally, the requested offset page counts matching items only.
+  const skip = ((input.page ?? 1) - 1) * input.per_page;
+  const results: Array<Record<string, unknown>> = [];
+  const respond = (partial: boolean) => ({
+    ...idField,
+    scope: 'work_items',
+    count: results.length,
+    results,
+    ...(partial && {
+      partial: true,
+      message: `This GitLab instance cannot filter work items by confidentiality, so ${LOCAL_SCAN_PAGES * LOCAL_SCAN_PAGE_SIZE} listed work items were checked without completing the page.`,
+    }),
+  });
+  let matched = 0;
   let after: string | undefined;
-  for (let page = 1; ; page++) {
+  for (let read = 1; ; read++) {
     const found = (await client.request(document, { ...variables, after }))[owner];
     if (!found) {
       throw new StructuredToolError({
@@ -249,10 +271,22 @@ export async function searchWorkItemsByListing(input: ListingSearchInput): Promi
       );
     }
     const { nodes, pageInfo } = found.workItems;
-    if (page >= (input.page ?? 1) || !pageInfo.hasNextPage || !pageInfo.endCursor) {
-      const results = page >= (input.page ?? 1) ? nodes.map(toSearchResult) : [];
-      return { ...idField, scope: 'work_items', count: results.length, results };
+    // Unfiltered, the requested page is GitLab's page at that position.
+    if (!local) {
+      if (read >= (input.page ?? 1)) results.push(...nodes.map(toSearchResult));
+      if (read >= (input.page ?? 1) || !pageInfo.hasNextPage || !pageInfo.endCursor) {
+        return respond(false);
+      }
+      after = pageInfo.endCursor;
+      continue;
     }
+    for (const item of nodes) {
+      if (item.confidential !== localConfidential) continue;
+      if (matched++ >= skip) results.push(toSearchResult(item));
+      if (results.length === input.per_page) return respond(false);
+    }
+    if (!pageInfo.hasNextPage || !pageInfo.endCursor) return respond(false);
+    if (read >= LOCAL_SCAN_PAGES) return respond(true);
     after = pageInfo.endCursor;
   }
 }

@@ -77,7 +77,7 @@ Optional: GITLAB_API_URL (defaults to https://gitlab.com)
 - manage_snippet: Create, update, delete snippets with multiple files.
 
 ## Search
-- browse_search: Global, project, or group search across code, issues, MRs, commits, wiki.
+- browse_search: Global, project, or group search across code, issues, work items, MRs, commits, wiki; semantic code search of a project through GitLab's own semantic search.
 
 ## Activity & Notifications
 - browse_events: User activity feed or project activity. Filter by action type.

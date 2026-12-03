@@ -50,6 +50,7 @@ const hasValue = (value: unknown): boolean => value !== undefined && value !== n
  */
 export const COMPOSED_SEARCH_SCOPES: ReadonlySet<string> = new Set([
   'issues',
+  'work_items',
   'merge_requests',
   'milestones',
   'notes',

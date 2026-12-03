@@ -38,6 +38,12 @@ const GROUPS_SCOPE_MIN_VERSION = '19.4';
  */
 const SEMANTIC_UNAVAILABLE = '404 Semantic code search is not available Not Found';
 
+/** GitLab's semantic search answer: its confidence and the matching files. */
+const SemanticAnswerSchema = z.object({
+  confidence: z.unknown().optional(),
+  results: z.array(z.unknown()),
+});
+
 type KeywordSearchInput = GlobalSearchInput | GroupSearchInput | ProjectSearchInput;
 
 /** Cross-project search availability depends on the configured search backend, not only tier. */
@@ -141,13 +147,16 @@ function keywordQuery(input: KeywordSearchInput, omit: string[]): ReturnType<typ
 /**
  * A search of groups before GitLab 19.4, which has no groups search scope: the groups the
  * account sees (or the group's descendants) matching the search, from the group listing,
- * which orders them by name.
+ * which orders them by name. all_available widens the listing from member groups (its
+ * default for a non-administrator) to every accessible group, as search does.
  */
 async function listGroupsMatching(input: GlobalSearchInput | GroupSearchInput): Promise<unknown> {
   const { search, page, per_page, order_by, sort } = input;
   const path =
     input.action === 'group' ? `${paths.group(input.group_id)}/descendant_groups` : 'groups';
-  const results = await gitlab.get<unknown[]>(path, { query: { search, page, per_page } });
+  const results = await gitlab.get<unknown[]>(path, {
+    query: { search, all_available: true, page, per_page },
+  });
   const unordered = order_by !== undefined || sort !== undefined;
   return {
     ...(input.action === 'group' && { group_id: input.group_id }),
@@ -263,14 +272,26 @@ export const searchToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefi
             case 'semantic': {
               const { project_id, search, directory_path, limit, knn } = input;
               // Sent only to the configured instance: GitLab's own semantic provider searches.
-              const answer = await gitlab.get<{ confidence?: unknown; results?: unknown }>(
-                `${paths.project(project_id)}/search/semantic`,
-                { query: { q: search, directory_path, limit, knn } },
+              const parsed = SemanticAnswerSchema.safeParse(
+                await gitlab.get<unknown>(`${paths.project(project_id)}/search/semantic`, {
+                  query: { q: search, directory_path, limit, knn },
+                }),
               );
-              const results = Array.isArray(answer.results) ? answer.results : [];
+              // An answer without its result list is not reported as a search with no matches.
+              if (!parsed.success) {
+                throw new StructuredToolError({
+                  error_code: 'API_ERROR',
+                  tool: 'browse_search',
+                  action: 'semantic',
+                  http_status: 200,
+                  message: `GitLab answered the semantic search of '${project_id}' without a result list, so whether anything matched is unknown.`,
+                  suggested_fix: `Retry, or use browse_search with action 'project' and scope 'blobs' for a keyword search.`,
+                });
+              }
+              const { confidence, results } = parsed.data;
               return {
                 project_id,
-                confidence: answer.confidence,
+                confidence,
                 count: results.length,
                 results,
               };

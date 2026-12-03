@@ -173,7 +173,9 @@ const SemanticSearchSchema = z.object({
     .min(1)
     .max(100)
     .optional()
-    .describe('Maximum number of code snippets to return (1-100; GitLab default 10)'),
+    .describe(
+      "Maximum number of code snippets to return (1-100; omitted, the GitLab version's own default)",
+    ),
   knn: z
     .number()
     .int()

@@ -648,13 +648,14 @@ function snippetSearchMatcher(search: unknown): (row: Row) => boolean {
 type SearchOrdering = { field: string; direction: number };
 
 /**
- * The order GitLab gives a search for every target alike: issues, merge requests and
- * projects by order_by/sort, newest created first by default, milestones newest updated
+ * The order GitLab gives a search for every target alike: issues, work items, merge requests
+ * and projects by order_by/sort, newest created first by default, milestones newest updated
  * first (lib/gitlab/search_results.rb). Other scopes have no order shared across targets.
  */
 function searchOrdering(requested: Args): SearchOrdering | undefined {
   if (
     requested.scope === 'issues' ||
+    requested.scope === 'work_items' ||
     requested.scope === 'merge_requests' ||
     requested.scope === 'projects'
   ) {

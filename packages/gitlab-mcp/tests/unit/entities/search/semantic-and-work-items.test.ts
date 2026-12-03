@@ -74,6 +74,21 @@ describe('browse_search semantic action', () => {
     expect(result).toEqual({ project_id: '7', confidence: 'unknown', count: 0, results: [] });
   });
 
+  // An answer without a result list is not a search that found nothing.
+  it.each([{ confidence: 'high' }, { confidence: 'high', results: 'none' }, null])(
+    'reports an unexpected semantic answer %j as an error',
+    async (answer) => {
+      mockGet.mockResolvedValue(answer);
+      const failure = await structuredFailure({
+        action: 'semantic',
+        project_id: 'g/p',
+        search: 'x',
+      });
+      expect(failure).toMatchObject({ error_code: 'API_ERROR', action: 'semantic' });
+      expect(failure.message).toContain('without a result list');
+    },
+  );
+
   // The feature missing on the instance must not look like a search that found nothing.
   it('reports semantic search not set up on the instance distinctly', async () => {
     mockGet.mockRejectedValue(
@@ -209,8 +224,9 @@ describe('browse_search scopes per action', () => {
     expect(parsed.success).toBe(false);
   });
 
-  // GitLab 19.4 added the groups scope; before that matching groups come from the listing.
-  it('lists matching groups before GitLab 19.4', async () => {
+  // GitLab 19.4 added the groups scope; before that matching groups come from the listing,
+  // which for a non-administrator lists only member groups unless all_available is set.
+  it('lists matching accessible groups before GitLab 19.4', async () => {
     mockAtLeast.mockImplementation((version) => version !== '19.4');
     mockGet.mockResolvedValue([{ id: 5, full_path: 'team/api' }]);
     const result = await tool.handler({
@@ -221,7 +237,7 @@ describe('browse_search scopes per action', () => {
       per_page: 10,
     });
     expect(mockGet).toHaveBeenCalledWith('groups/team/descendant_groups', {
-      query: { search: 'api', page: undefined, per_page: 10 },
+      query: { search: 'api', all_available: true, page: undefined, per_page: 10 },
     });
     expect(result).toEqual({
       group_id: 'team',
@@ -241,7 +257,9 @@ describe('browse_search scopes per action', () => {
       search: 'api',
       sort: 'asc',
     })) as Record<string, unknown>;
-    expect(mockGet).toHaveBeenCalledWith('groups', expect.any(Object));
+    expect(mockGet).toHaveBeenCalledWith('groups', {
+      query: expect.objectContaining({ search: 'api', all_available: true }),
+    });
     expect(result).toMatchObject({ scope: 'groups', partial: true });
   });
 

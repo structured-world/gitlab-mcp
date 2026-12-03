@@ -775,6 +775,37 @@ describe('multiTargetSearch', () => {
     expect(result.results.map(({ id }) => id)).toEqual([2, 'a1']);
   });
 
+  // Work items search orders like issues (lib/gitlab/search_results.rb apply_sort), so the
+  // merge orders them by the requested time instead of keeping target order.
+  it('orders work items across targets by the requested time', async () => {
+    const run = jest.fn(async (_tool: string, args: Record<string, unknown>) =>
+      search([
+        args.project_id === 'team/a'
+          ? { id: 1, updated_at: '2026-01-01T00:00:00Z' }
+          : { id: 2, updated_at: '2026-02-01T00:00:00Z' },
+      ]),
+    );
+    expect(
+      await multiTargetSearch(
+        run,
+        {
+          action: 'global',
+          scope: 'work_items',
+          search: 'x',
+          order_by: 'updated_at',
+          sort: 'desc',
+          per_page: 1,
+        },
+        scope,
+        enforcer,
+      ),
+    ).toEqual({
+      scope: 'work_items',
+      count: 1,
+      results: [{ id: 2, updated_at: '2026-02-01T00:00:00Z' }],
+    });
+  });
+
   // Full pages are read on until the requested page holds its rows.
   it('reads further pages of a target to fill the page', async () => {
     let id = 0;

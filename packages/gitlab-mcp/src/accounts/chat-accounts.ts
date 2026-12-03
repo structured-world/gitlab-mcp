@@ -1,11 +1,12 @@
 /**
- * GitLab accounts a chat can work with, and the one it uses.
+ * GitLab accounts a connection can work with.
  *
  * With OAuth a connection signs in with one account and can link more accounts to its
  * session, on the same or other instances, each with its own tokens. With a static token
  * the server's own token is the first account, and each configured instance that names a
- * token variable is another. A chat (an MCP session; stdio is one chat) uses the first
- * account until it switches; other chats keep their own choice.
+ * token variable is another. A request carries no chat identity, so no choice is kept: a
+ * call works with the first account unless it names another in its `account` argument,
+ * which is checked against the request's own authorization every time.
  */
 
 import { GITLAB_BASE_URL, GITLAB_TOKEN } from '../config';
@@ -20,6 +21,7 @@ import { GitLabGrantRevokedError, withFreshGitLabToken } from '../oauth/gitlab-t
 import { liveGitLabAccessToken, revokeGitLabGrant } from '../oauth/grant-revocation';
 import type { OAuthSession, TokenContext } from '../oauth/types';
 import { accountProfileId } from '../entities/context/profile';
+import { oauthAccountKey, tokenAccountKey } from '../configuration/caller';
 import { normalizeInstanceUrl } from '../utils/url';
 
 /** An account as a chat sees it; never carries a credential. */
@@ -32,8 +34,11 @@ export interface ChatAccount {
   username?: string;
   /** The account the connection signed in with, or the server's own token. */
   primary: boolean;
-  /** The account this chat works with now. */
-  active: boolean;
+}
+
+/** An account with the key its settings are stored under; the key is never shown. */
+export interface RoutableAccount extends ChatAccount {
+  settingsKey: string;
 }
 
 /** A configured instance a static-token chat can work with. */
@@ -52,30 +57,12 @@ export class AccountUnavailableError extends Error {
   }
 }
 
-/** Chat key of a request without an MCP session id (the stdio transport). */
-const SESSIONLESS = 'stdio';
-
-/**
- * Chat key -> id of the account it switched to; absent: the first account.
- *
- * Held in process like the chat's other overrides: the key is the MCP session id, and a
- * request carrying an id this process no longer serves (restart, idle eviction, another
- * replica) is answered 404 before it reaches a handler, so the client opens a new session
- * under a new id. Persisting the choice would serve no session: under the MCP session id
- * nothing reads it again, and under the OAuth session it would leak into every other chat.
- */
-const selections = new Map<string, string>();
-
 /** Passes over a linked account before an unlink gives up and asks for a retry. */
 const UNLINK_ATTEMPTS = 20;
 /** Wait between passes while a link or a token refresh holds the account's lease. */
 const UNLINK_RETRY_MS = 100;
 /** How long an unlink holds the account: a delete. */
 const UNLINK_LEASE_MS = 15_000;
-
-function chatKey(sessionId: string | undefined): string {
-  return sessionId ?? SESSIONLESS;
-}
 
 function instanceName(instanceUrl: string, label: string | undefined): string {
   if (label) return label;
@@ -94,17 +81,21 @@ function oauthAccountId(session: OAuthSession): string {
   return accountProfileId(sessionInstance(session), session.gitlabUserId);
 }
 
-function oauthAccount(session: OAuthSession, primary: boolean, activeId: string): ChatAccount {
+function oauthAccount(session: OAuthSession, primary: boolean): RoutableAccount {
   const instanceUrl = sessionInstance(session);
-  const id = oauthAccountId(session);
   return {
-    id,
+    id: oauthAccountId(session),
     label: `${session.gitlabUsername} @ ${instanceName(instanceUrl, session.instanceLabel)}`,
     instanceUrl,
     username: session.gitlabUsername,
     primary,
-    active: id === activeId,
+    settingsKey: oauthAccountKey(instanceUrl, session.gitlabUserId),
   };
+}
+
+/** The account as a chat sees it, without its settings key. */
+function shown({ settingsKey: _settingsKey, ...account }: RoutableAccount): ChatAccount {
+  return account;
 }
 
 /** The signed-in session of the current request, with OAuth. */
@@ -152,57 +143,35 @@ function tokenAccounts(): TokenAccount[] {
   return accounts;
 }
 
-/** The accounts the chat can work with, the one it uses marked active. */
-export async function listChatAccounts(sessionId: string | undefined): Promise<ChatAccount[]> {
-  const selected = selections.get(chatKey(sessionId));
+/** The accounts of the request's authorization with their settings keys, its own first. */
+export async function routableAccounts(): Promise<RoutableAccount[]> {
   if (isOAuthEnabled()) {
     const session = await signedInSession();
-    const activeId = selected ?? oauthAccountId(session);
     const linked = sessionStore.linksAccounts()
       ? await sessionStore.getLinkedSessions(session.id)
       : [];
-    return [
-      oauthAccount(session, true, activeId),
-      ...linked.map((row) => oauthAccount(row, false, activeId)),
-    ];
+    return [oauthAccount(session, true), ...linked.map((row) => oauthAccount(row, false))];
   }
-  const accounts = tokenAccounts();
-  const activeId = selected ?? accounts[0]?.id;
-  return accounts.map((account, index) => ({
+  return tokenAccounts().map((account, index) => ({
     id: account.id,
     label: account.label,
     instanceUrl: account.instanceUrl,
     primary: index === 0,
-    active: account.id === activeId,
+    settingsKey: tokenAccountKey(account.instanceUrl),
   }));
 }
 
-/** Make `accountId` the account the chat works with; returns it. */
-export async function switchChatAccount(
-  sessionId: string | undefined,
-  accountId: string,
-): Promise<ChatAccount> {
-  const accounts = await listChatAccounts(sessionId);
-  const account = accounts.find((candidate) => candidate.id === accountId);
-  if (!account) {
-    throw new AccountUnavailableError(
-      `No account "${accountId}" in this connection; list them with manage_context list_accounts.`,
-    );
-  }
-  if (account.primary) selections.delete(chatKey(sessionId));
-  else selections.set(chatKey(sessionId), account.id);
-  return { ...account, active: true };
+/** The accounts the connection can work with, the one it signed in with first. */
+export async function listChatAccounts(): Promise<ChatAccount[]> {
+  return (await routableAccounts()).map(shown);
 }
 
 /**
  * Remove a linked account from the connection's session and end its GitLab grant. The
- * account this chat works with now, and the one the connection signed in with, are
- * refused; another chat that switched to the removed account is refused on its next call.
+ * account the connection signed in with is refused; a later call naming the removed
+ * account is refused too.
  */
-export async function unlinkChatAccount(
-  sessionId: string | undefined,
-  accountId: string,
-): Promise<ChatAccount> {
+export async function unlinkChatAccount(accountId: string): Promise<ChatAccount> {
   const config = loadOAuthConfig();
   if (!isOAuthEnabled() || !config) {
     throw new AccountUnavailableError(
@@ -222,14 +191,9 @@ export async function unlinkChatAccount(
       `No linked account "${accountId}"; the account this connection signed in with cannot be unlinked.`,
     );
   }
-  if (selections.get(chatKey(sessionId)) === accountId) {
-    throw new AccountUnavailableError(
-      'This chat works with that account now; switch to another account first.',
-    );
-  }
   const accessToken = await removeLinkedRow(row.id, config);
   if (accessToken) await revokeGitLabGrant(row, accessToken, config);
-  return oauthAccount(row, false, '');
+  return shown(oauthAccount(row, false));
 }
 
 /**
@@ -272,11 +236,6 @@ async function removeLinkedRow(
   return removeLinkedRow(rowId, config, attempt + 1);
 }
 
-/** Forget a closed chat's choice. */
-export function forgetChat(sessionId: string): void {
-  selections.delete(sessionId);
-}
-
 /** Token context of a linked account, its GitLab tokens fresh. */
 async function linkedAccountContext(
   context: TokenContext,
@@ -286,11 +245,7 @@ async function linkedAccountContext(
   const row = (await sessionStore.getLinkedSessions(context.sessionId)).find(
     (candidate) => oauthAccountId(candidate) === accountId,
   );
-  if (!row || !config) {
-    throw new AccountUnavailableError(
-      'The account this chat switched to is no longer linked; switch to another account or link it again.',
-    );
-  }
+  if (!row || !config) throw unknownAccount(accountId);
   let fresh: OAuthSession | undefined;
   try {
     fresh = await withFreshGitLabToken(row, config);
@@ -306,11 +261,7 @@ async function linkedAccountContext(
       `The sign-in of ${row.gitlabUsername} could not be refreshed now (${reason}); try again.`,
     );
   }
-  if (!fresh) {
-    throw new AccountUnavailableError(
-      'The account this chat switched to is no longer linked; switch to another account or link it again.',
-    );
-  }
+  if (!fresh) throw unknownAccount(accountId);
   return {
     ...context,
     gitlabToken: fresh.gitlabAccessToken,
@@ -322,36 +273,32 @@ async function linkedAccountContext(
   };
 }
 
-/**
- * Run `fn` as the account the chat works with: the request's own account unless the chat
- * switched. A switched-to account that cannot be used refuses the call; it never falls
- * back to another account.
- */
-export async function withChatAccount<T>(
-  sessionId: string | undefined,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const selected = selections.get(chatKey(sessionId));
-  if (!selected) return fn();
-  if (isOAuthEnabled()) {
-    const context = getTokenContext();
-    if (!context) return fn();
-    if (selected === accountProfileId(normalizeInstanceUrl(context.apiUrl), context.gitlabUserId)) {
-      return fn();
-    }
-    const accountContext = await linkedAccountContext(context, selected);
-    return runWithTokenContext(accountContext, fn);
-  }
-  const account = tokenAccounts().find((candidate) => candidate.id === selected);
-  if (!account) {
-    throw new AccountUnavailableError(
-      'The instance this chat switched to is no longer configured with a token; switch to another account.',
-    );
-  }
-  return runWithTokenAccount({ instanceUrl: account.instanceUrl, token: account.token }, fn);
+function unknownAccount(accountId: string): AccountUnavailableError {
+  return new AccountUnavailableError(
+    `No account "${accountId}" in this connection; list them with manage_context list_accounts, or link it again with link_account.`,
+  );
 }
 
-/** Clear every chat's choice (tests). */
-export function resetChatAccounts(): void {
-  selections.clear();
+/**
+ * Run `fn` as the account named by a call: the request's own account when `accountId` is
+ * undefined or names it, otherwise one of the accounts of the request's authorization. An
+ * account that cannot be used refuses the call; it never falls back to another account.
+ */
+export async function withAccount<T>(
+  accountId: string | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (accountId === undefined) return fn();
+  if (isOAuthEnabled()) {
+    const context = getTokenContext();
+    if (!context) throw unknownAccount(accountId);
+    const own = accountProfileId(normalizeInstanceUrl(context.apiUrl), context.gitlabUserId);
+    if (accountId === own) return fn();
+    return runWithTokenContext(await linkedAccountContext(context, accountId), fn);
+  }
+  const accounts = tokenAccounts();
+  const account = accounts.find((candidate) => candidate.id === accountId);
+  if (!account) throw unknownAccount(accountId);
+  if (account === accounts[0]) return fn();
+  return runWithTokenAccount({ instanceUrl: account.instanceUrl, token: account.token }, fn);
 }

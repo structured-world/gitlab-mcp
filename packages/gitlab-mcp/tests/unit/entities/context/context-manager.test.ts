@@ -1,10 +1,10 @@
 /**
  * Unit tests for ContextManager
  *
- * manage_context acts on the caller of the running tool call and its current session,
- * through the configuration service: presets and scopes are session overrides, another
- * caller's or another session's context never changes, and reset brings back the
- * account settings.
+ * manage_context shows the caller's effective configuration through the configuration
+ * service: the operator configuration narrowed by the account's settings. A request carries
+ * no chat identity, so every chat of an account sees the same context and another
+ * account's never changes it.
  */
 
 let mockGitLabBaseUrl = 'https://gitlab.example.com';
@@ -17,16 +17,6 @@ jest.mock('../../../../src/config', () => ({
   get GITLAB_READ_ONLY_MODE() {
     return mockGitLabReadOnlyMode;
   },
-}));
-
-jest.mock('../../../../src/utils/namespace', () => ({
-  // The guessing lookup answers even for a path GitLab does not know, as the real one does.
-  detectNamespaceType: async (path: string) => (path.includes('/') ? 'project' : 'group'),
-  findNamespaceType: jest.fn(),
-}));
-
-jest.mock('../../../../src/server', () => ({
-  sendToolsListChangedNotification: jest.fn().mockResolvedValue(undefined),
 }));
 
 const mockPresets: Record<string, unknown> = {
@@ -64,8 +54,7 @@ jest.mock('../../../../src/profiles/loader', () => ({
   })),
 }));
 
-// A real configuration service over an in-memory store; notifications are recorded.
-const mockNotified: string[][] = [];
+// A real configuration service over an in-memory store.
 let mockService: unknown;
 jest.mock('../../../../src/configuration', () => {
   const actual = jest.requireActual('../../../../src/configuration/caller');
@@ -79,16 +68,9 @@ import {
   ContextManager,
   getContextManager,
 } from '../../../../src/entities/context/context-manager';
-import { findNamespaceType } from '../../../../src/utils/namespace';
-import { isGitLabAuthFailure } from '../../../../src/oauth/tool-auth';
-import { sendToolsListChangedNotification } from '../../../../src/server';
 import { ConfigurationService } from '../../../../src/configuration/service';
 import { runWithCaller, type Caller } from '../../../../src/configuration/caller';
 import type { AccountSettingsRecord, AccountSettings } from '../../../../src/configuration/types';
-
-const mockDetectNamespaceType = findNamespaceType as jest.MockedFunction<typeof findNamespaceType>;
-const mockSendToolsListChangedNotification =
-  sendToolsListChangedNotification as jest.MockedFunction<typeof sendToolsListChangedNotification>;
 
 function memoryStore() {
   const records = new Map<string, AccountSettingsRecord>();
@@ -121,23 +103,19 @@ const bob = caller('bob', 's3');
 
 describe('ContextManager', () => {
   const originalEnv = process.env;
-  let store: ReturnType<typeof memoryStore>;
   let service: ConfigurationService;
 
   beforeEach(() => {
     ContextManager.resetInstance();
     jest.clearAllMocks();
-    mockNotified.length = 0;
     mockGitLabBaseUrl = 'https://gitlab.example.com';
     mockGitLabReadOnlyMode = false;
     process.env = { ...originalEnv, OAUTH_ENABLED: 'false' };
-    store = memoryStore();
+    const store = memoryStore();
     service = new ConfigurationService(
       async () => store,
       { load: (name) => mockLoadPreset(name) },
-      async (keys) => {
-        mockNotified.push([...keys]);
-      },
+      async () => undefined,
     );
     mockService = service;
   });
@@ -160,19 +138,14 @@ describe('ContextManager', () => {
     it('reports the operator configuration for a caller without settings', async () => {
       const context = await runWithCaller(alice1, () => getContextManager().getContext());
 
-      expect(context).toMatchObject({
+      expect(context).toEqual({
         host: 'gitlab.example.com',
         apiUrl: 'https://gitlab.example.com',
         readOnly: false,
         oauthMode: false,
         presetName: undefined,
+        disabledToolGroups: [],
         scope: undefined,
-      });
-      expect(context.initialContext).toEqual({
-        host: 'gitlab.example.com',
-        apiUrl: 'https://gitlab.example.com',
-        readOnly: false,
-        oauthMode: false,
       });
     });
 
@@ -203,22 +176,45 @@ describe('ContextManager', () => {
       expect(context.host).toBe('gitlab-internal');
     });
 
-    it('reports the account settings of the caller', async () => {
+    // No chat state: every chat of the account sees its settings, another account does not.
+    it('reports the account settings to every chat of the account and to no other account', async () => {
       await service.updateAccount(alice1, { preset: 'readonly' });
 
-      const context = await runWithCaller(alice2, () => getContextManager().getContext());
+      const sameAccount = await runWithCaller(alice2, () => getContextManager().getContext());
+      const otherAccount = await runWithCaller(bob, () => getContextManager().getContext());
 
-      expect(context).toMatchObject({ presetName: 'readonly', readOnly: true });
+      expect(sameAccount).toMatchObject({ presetName: 'readonly', readOnly: true });
+      expect(otherAccount).toMatchObject({ presetName: undefined, readOnly: false });
     });
 
     // The settings panel shows these: groups the preset turned off count, not only the
     // account's own choices.
-    it('reports the tool groups off for the session, by the account and by its preset', async () => {
+    it('reports the tool groups off, by the account and by its preset', async () => {
       await service.updateAccount(alice1, { preset: 'no-wiki', disabledToolGroups: ['mrs'] });
 
       const context = await runWithCaller(alice1, () => getContextManager().getContext());
 
       expect(context.disabledToolGroups).toEqual(['mrs', 'wiki']);
+    });
+
+    // The account's own scope is its choice; a preset's scope is not.
+    it('marks a scope the account chose and not one its preset defines', async () => {
+      await service.updateAccount(alice1, {
+        preset: 'multi-groups',
+        scope: { type: 'group', path: 'team', includeSubgroups: false },
+      });
+      await service.updateAccount(bob, { preset: 'multi-groups' });
+
+      const chosen = await runWithCaller(alice1, () => getContextManager().getContext());
+      const fromPreset = await runWithCaller(bob, () => getContextManager().getContext());
+
+      expect(chosen.scope).toEqual({
+        type: 'group',
+        path: 'team',
+        includeSubgroups: false,
+        detected: true,
+      });
+      expect(fromPreset.scope).toMatchObject({ path: 'team-a', detected: false });
     });
   });
 
@@ -228,164 +224,6 @@ describe('ContextManager', () => {
       const presets = await getContextManager().listPresets();
 
       expect(presets.map((p) => p.name)).toEqual(['readonly', 'developer']);
-    });
-  });
-
-  describe('switchPreset', () => {
-    it('switches the current session and reports the previous preset', async () => {
-      const manager = getContextManager();
-
-      await runWithCaller(alice1, () => manager.switchPreset('developer'));
-      const result = await runWithCaller(alice1, () => manager.switchPreset('readonly'));
-
-      expect(result).toEqual({
-        success: true,
-        previous: 'developer',
-        current: 'readonly',
-        message: "Switched this session to preset 'readonly'",
-      });
-    });
-
-    // The defect this replaces: a preset switched in one chat applied to every user.
-    it('changes only the calling session', async () => {
-      const manager = getContextManager();
-
-      await runWithCaller(alice1, () => manager.switchPreset('readonly'));
-
-      expect((await runWithCaller(alice1, () => manager.getContext())).readOnly).toBe(true);
-      expect((await runWithCaller(alice2, () => manager.getContext())).readOnly).toBe(false);
-      expect((await runWithCaller(bob, () => manager.getContext())).presetName).toBeUndefined();
-    });
-
-    it('notifies only the calling session', async () => {
-      await runWithCaller(alice1, () => getContextManager().switchPreset('readonly'));
-
-      expect(mockNotified).toEqual([['s1']]);
-      expect(mockSendToolsListChangedNotification).not.toHaveBeenCalled();
-    });
-
-    it('keeps the account default for other sessions', async () => {
-      await service.updateAccount(alice1, { preset: 'developer' });
-
-      await runWithCaller(alice1, () => getContextManager().switchPreset('readonly'));
-
-      expect(store.records.get('alice')?.settings).toEqual({ preset: 'developer' });
-    });
-
-    it('refuses an unknown preset and changes nothing', async () => {
-      await expect(
-        runWithCaller(alice1, () => getContextManager().switchPreset('invalid-preset')),
-      ).rejects.toThrow("Failed to switch to preset 'invalid-preset'");
-
-      expect(
-        (await runWithCaller(alice1, () => getContextManager().getContext())).presetName,
-      ).toBeUndefined();
-    });
-
-    it('drops the preset scope when switching to a preset without one', async () => {
-      const manager = getContextManager();
-      await runWithCaller(alice1, () => manager.switchPreset('multi-groups'));
-      await runWithCaller(alice1, () => manager.switchPreset('readonly'));
-
-      expect((await runWithCaller(alice1, () => manager.getContext())).scope).toBeUndefined();
-    });
-  });
-
-  describe('setScope', () => {
-    it('stores the path GitLab resolves from a numeric scope identifier', async () => {
-      // Scope enforcement compares paths, so the numeric input must not become the persisted path.
-      (mockDetectNamespaceType as jest.Mock).mockImplementationOnce(async (_path, resolved) => {
-        resolved?.('team');
-        return 'group';
-      });
-      const result = await runWithCaller(alice1, () => getContextManager().setScope('123'));
-      expect(result.scope.path).toBe('team');
-    });
-    it.each([
-      ['group', 'my-group', true, { type: 'group', path: 'my-group', includeSubgroups: true }],
-      ['group', 'my-group', false, { type: 'group', path: 'my-group', includeSubgroups: false }],
-      ['project', 'g/p', true, { type: 'project', path: 'g/p', includeSubgroups: false }],
-    ] as const)(
-      'sets a detected %s scope for the session',
-      async (type, namespace, includeSubgroups, expected) => {
-        mockDetectNamespaceType.mockResolvedValue(type);
-        const manager = getContextManager();
-
-        const result = await runWithCaller(alice1, () =>
-          manager.setScope(namespace, includeSubgroups),
-        );
-
-        expect(result.scope).toEqual({ ...expected, detected: true });
-        expect((await runWithCaller(alice1, () => manager.getContext())).scope).toEqual({
-          ...expected,
-          detected: true,
-        });
-        expect((await runWithCaller(alice2, () => manager.getContext())).scope).toBeUndefined();
-      },
-    );
-
-    // A typo, or GitLab not answering, must not become a guessed scope for the chat.
-    it('refuses a namespace GitLab does not confirm and keeps the session scope', async () => {
-      mockDetectNamespaceType.mockResolvedValue(null);
-      const manager = getContextManager();
-
-      await expect(runWithCaller(alice1, () => manager.setScope('team/typo'))).rejects.toThrow(
-        "Failed to set scope for 'team/typo': No project or group 'team/typo' was found on GitLab, or GitLab could not be reached",
-      );
-      expect((await runWithCaller(alice1, () => manager.getContext())).scope).toBeUndefined();
-    });
-
-    // An expired sign-in keeps GitLab's error in the cause, which the call's error handling
-    // turns into the reauthorization challenge.
-    it('keeps the authorization failure of the lookup recognizable', async () => {
-      mockDetectNamespaceType.mockRejectedValue(new Error('GitLab API error: 401 Unauthorized'));
-      const manager = getContextManager();
-
-      const failure = await runWithCaller(alice1, () => manager.setScope('team/app')).catch(
-        (error: unknown) => error,
-      );
-
-      expect(isGitLabAuthFailure(failure)).toBe(true);
-      expect((await runWithCaller(alice1, () => manager.getContext())).scope).toBeUndefined();
-    });
-  });
-
-  describe('reset', () => {
-    it('drops the session overrides and keeps the account settings', async () => {
-      mockDetectNamespaceType.mockResolvedValue('group');
-      await service.updateAccount(alice1, { preset: 'developer' });
-      const manager = getContextManager();
-      await runWithCaller(alice1, () => manager.switchPreset('readonly'));
-      await runWithCaller(alice1, () => manager.setScope('my-group'));
-
-      const result = await runWithCaller(alice1, () => manager.reset());
-
-      expect(result.success).toBe(true);
-      expect(result.context).toMatchObject({ presetName: 'developer', scope: undefined });
-    });
-  });
-
-  describe('clearScope', () => {
-    // Only the scope goes: the chat's read-only mode and preset stay, and the account's
-    // default scope does not come back for this chat.
-    it("drops only the chat's scope, also the account default for this chat", async () => {
-      await service.updateAccount(alice1, {
-        scope: { type: 'group', path: 'team', includeSubgroups: true },
-      });
-      await service.updateSession(alice1, { readOnly: true, preset: 'developer' });
-      const manager = getContextManager();
-
-      const result = await runWithCaller(alice1, () => manager.clearScope());
-
-      expect(result).toMatchObject({
-        success: true,
-        message: 'This session now works everywhere the account has access',
-        context: { readOnly: true, presetName: 'developer', scope: undefined },
-      });
-      expect((await service.resolve(alice2)).policy.scope).toEqual({
-        group: 'team',
-        includeSubgroups: true,
-      });
     });
   });
 
@@ -410,19 +248,17 @@ describe('ContextManager', () => {
       ],
       ['single-group-scope', { type: 'group', path: 'only-group', additionalPaths: undefined }],
     ])('shows the scope of preset %s', async (preset, expected) => {
-      const manager = getContextManager();
-      await runWithCaller(alice1, () => manager.switchPreset(preset));
+      await service.updateAccount(alice1, { preset });
 
-      const context = await runWithCaller(alice1, () => manager.getContext());
+      const context = await runWithCaller(alice1, () => getContextManager().getContext());
 
       expect(context.scope).toMatchObject({ ...expected, detected: false });
     });
 
     it('reports a preset scope without any target', async () => {
-      const manager = getContextManager();
-      await runWithCaller(alice1, () => manager.switchPreset('empty-scope'));
+      await service.updateAccount(alice1, { preset: 'empty-scope' });
 
-      await expect(runWithCaller(alice1, () => manager.getContext())).rejects.toThrow(
+      await expect(runWithCaller(alice1, () => getContextManager().getContext())).rejects.toThrow(
         'Invalid scope configuration',
       );
     });

@@ -1,16 +1,11 @@
 /**
  * Schema definitions for manage_context tool
  *
- * CQRS pattern with 11 actions:
+ * CQRS pattern with 6 actions:
  * - show: Display current context (Query)
  * - list_presets: List available presets (Query)
  * - whoami: Token introspection and capability discovery (Query)
  * - list_accounts: GitLab accounts this connection can use (Query)
- * - switch_preset: Change active preset (Command)
- * - set_scope: Set namespace scope with auto-detection (Command)
- * - clear_scope: Work everywhere in this session (Command)
- * - reset: Restore initial context (Command)
- * - switch_account: Work with another account in this chat (Command)
  * - link_account: Sign in with another account and link it (Command)
  * - unlink_account: Remove a linked account (Command)
  */
@@ -22,12 +17,19 @@ import { z } from 'zod';
 // ============================================================================
 
 /**
- * Show current context - returns complete session information
+ * Show current context - returns the effective configuration of the caller
  */
 const ShowContextSchema = z.object({
   action: z
     .literal('show')
     .describe('Display current context including host, preset, scope, and mode'),
+  account: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Account id from list_accounts whose context to show; default: the connection's own account",
+    ),
 });
 
 /**
@@ -35,48 +37,6 @@ const ShowContextSchema = z.object({
  */
 const ListPresetsSchema = z.object({
   action: z.literal('list_presets').describe('List all available presets with descriptions'),
-});
-
-/**
- * Switch to a different preset
- */
-const SwitchPresetSchema = z.object({
-  action: z.literal('switch_preset').describe('Switch to a different preset configuration'),
-  preset: z.string().min(1).describe('Name of the preset to activate'),
-});
-
-/**
- * Set namespace scope with auto-detection
- */
-const SetScopeSchema = z.object({
-  action: z.literal('set_scope').describe('Set scope to restrict operations to a namespace'),
-  namespace: z
-    .string()
-    .min(1)
-    .describe("Namespace path (e.g., 'my-group' or 'group/project') - type is auto-detected"),
-  includeSubgroups: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe('Include subgroups when scope is a group (default: true)'),
-});
-
-/**
- * Work everywhere in this session, keeping its other overrides
- */
-const ClearScopeSchema = z.object({
-  action: z
-    .literal('clear_scope')
-    .describe(
-      "Work everywhere the account has access in this session: drops this session's scope and the account's default scope for it; preset and read-only mode stay",
-    ),
-});
-
-/**
- * Reset context to initial state
- */
-const ResetContextSchema = z.object({
-  action: z.literal('reset').describe('Reset context to initial state from session start'),
 });
 
 /**
@@ -100,17 +60,8 @@ const ListAccountsSchema = z.object({
   action: z
     .literal('list_accounts')
     .describe(
-      'List the GitLab accounts this connection can use, on one or several instances, and which one this chat works with',
+      "List the GitLab accounts this connection can use, on one or several instances. With more than one, a tool call names the one it works with in its 'account' argument",
     ),
-});
-
-const SwitchAccountSchema = z.object({
-  action: z
-    .literal('switch_account')
-    .describe(
-      'Work with another of the listed accounts in this chat; other chats keep theirs. Tools, settings and permissions follow that account and its instance',
-    ),
-  account: z.string().min(1).describe('Account id from list_accounts'),
 });
 
 const LinkAccountSchema = z.object({
@@ -144,13 +95,8 @@ const UnlinkAccountSchema = z.object({
 export const ManageContextSchema = z.discriminatedUnion('action', [
   ShowContextSchema,
   ListPresetsSchema,
-  SwitchPresetSchema,
-  SetScopeSchema,
-  ClearScopeSchema,
-  ResetContextSchema,
   WhoamiSchema,
   ListAccountsSchema,
-  SwitchAccountSchema,
   LinkAccountSchema,
   UnlinkAccountSchema,
 ]);
@@ -162,11 +108,6 @@ export const ManageContextSchema = z.discriminatedUnion('action', [
 export type ManageContextInput = z.infer<typeof ManageContextSchema>;
 export type ShowContextInput = z.infer<typeof ShowContextSchema>;
 export type ListPresetsInput = z.infer<typeof ListPresetsSchema>;
-export type SwitchPresetInput = z.infer<typeof SwitchPresetSchema>;
-export type SetScopeInput = z.infer<typeof SetScopeSchema>;
-export type ClearScopeInput = z.infer<typeof ClearScopeSchema>;
-export type ResetContextInput = z.infer<typeof ResetContextSchema>;
 export type WhoamiInput = z.infer<typeof WhoamiSchema>;
-export type SwitchAccountInput = z.infer<typeof SwitchAccountSchema>;
 export type LinkAccountInput = z.infer<typeof LinkAccountSchema>;
 export type UnlinkAccountInput = z.infer<typeof UnlinkAccountSchema>;

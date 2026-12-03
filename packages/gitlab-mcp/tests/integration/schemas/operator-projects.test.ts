@@ -26,7 +26,7 @@ describe('Operator projects - GitLab integration', () => {
       GITLAB_ALLOWED_PROJECT_IDS.length,
       encodeURIComponent(project.path_with_namespace),
     );
-    const policy = await withOperatorProjects(buildPolicy(undefined, {}, {}));
+    const policy = await withOperatorProjects(buildPolicy(undefined, {}));
     expect(policy.operatorProjectIds).toEqual(new Set([String(project.id)]));
     expect(policy.scopeEnforcer?.isAllowed(String(project.id))).toBe(true);
     const rows = (await executeScoped(
@@ -42,7 +42,7 @@ describe('Operator projects - GitLab integration', () => {
   it('verifies the project of a real global work item ID', async () => {
     const { project } = requireTestData();
     GITLAB_ALLOWED_PROJECT_IDS.splice(0, GITLAB_ALLOWED_PROJECT_IDS.length, String(project.id));
-    const policy = await withOperatorProjects(buildPolicy(undefined, {}, {}));
+    const policy = await withOperatorProjects(buildPolicy(undefined, {}));
     const rows = (await helper.executeTool('browse_work_items', {
       action: 'list',
       namespace: project.path_with_namespace,

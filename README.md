@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@structured-world/gitlab-mcp)](https://www.npmjs.com/package/@structured-world/gitlab-mcp) [![npm downloads](https://img.shields.io/npm/dm/@structured-world/gitlab-mcp)](https://www.npmjs.com/package/@structured-world/gitlab-mcp) [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE) [![Release](https://github.com/structured-world/gitlab-mcp/workflows/Release/badge.svg)](https://github.com/structured-world/gitlab-mcp/actions) [![Coverage](https://codecov.io/gh/structured-world/gitlab-mcp/graph/badge.svg)](https://codecov.io/gh/structured-world/gitlab-mcp) [![Coverage Report](https://img.shields.io/badge/Coverage-Live%20Report-brightgreen?logo=github)](https://gitlab-mcp.sw.foundation/coverage/)
 
-Advanced GitLab MCP server: 66 tools across 27 registry groups, including 60 CQRS tools with 253 typed actions and 6 setup helpers. The tool catalog and parameters are filtered to each instance's GitLab version, tier, and token scopes, detected through version checks and GraphQL schema introspection, so the agent sees only what the connected instance actually supports.
+Advanced GitLab MCP server: 66 tools across 27 registry groups, including 60 CQRS tools with 248 typed actions and 6 setup helpers. The tool catalog and parameters are filtered to each instance's GitLab version, tier, and token scopes, detected through version checks and GraphQL schema introspection, so the agent sees only what the connected instance actually supports.
 
 [![Install in Claude Desktop](https://img.shields.io/badge/Claude_Desktop-Install_Extension-F97316?style=for-the-badge)](https://gitlab-mcp.sw.foundation/downloads/gitlab-mcp-13.8.0.mcpb)
 [![Set up in Codex](https://img.shields.io/badge/Codex-Setup_%26_Download-111827?style=for-the-badge)](https://gitlab-mcp.sw.foundation/guide/installation/codex#install-from-a-release)
@@ -92,8 +92,9 @@ for all setup guides.
 - **Token-lean reads** — an optional JMESPath expression filters and reshapes list and search results before they reach the agent; RE2 search over job logs, log sections, artifact files and MR diffs returns the matching lines instead of whole files
 - **In-place file edits** — exact-fragment replacements with a diff preview, refused when the file changed since it was read
 - **Connection resilience** — Bounded startup, auto-reconnect with exponential backoff, disconnected mode when GitLab is unreachable
-- **Multi-instance support** — Connect to GitLab.com, self-managed, and self-hosted instances with per-instance OAuth and rate limiting; one connection can link several accounts, such as a company GitLab and a personal GitLab.com account, and each chat switches between them
-- **Multiple transports** — stdio, SSE, StreamableHTTP
+- **Multi-instance support** — Connect to GitLab.com, self-managed, and self-hosted instances with per-instance OAuth and rate limiting; one connection can link several accounts, such as a company GitLab and a personal GitLab.com account, and each tool call names the one it works as
+- **MCP 2025 and 2026-07-28** — stdio and StreamableHTTP serve 2025 sessions and stateless 2026-07-28 clients on the same endpoint
+- **Rights-aware catalog** — Actions the account cannot perform anywhere in its working scope are left out, and a call GitLab would refuse names the missing right
 - **OAuth 2.1** — Per-user authentication via Claude Custom Connector
 - **Read-only mode** — Safe operation for production environments
 - **Auto-discovery** — Detects GitLab config from git remotes
@@ -104,7 +105,7 @@ for all setup guides.
 
 GitLab exposes hundreds of API operations. Giving each its own MCP tool floods an
 agent's context; a thin API wrapper pushes that complexity back onto the agent. This
-server takes a third path: 60 CQRS tools expose 253 typed
+server takes a third path: 60 CQRS tools expose 248 typed
 actions, with 6 additional helpers for account, connection and settings work.
 The complete catalog contains 66 tools across 27 registry groups.
 This total includes core and account/context tools. Settings expose a different
@@ -171,7 +172,7 @@ docker run -i --rm -e GITLAB_TOKEN=your_token \
 The server handles GitLab connectivity issues gracefully:
 
 - **Bounded startup** — Server starts within `GITLAB_INIT_TIMEOUT_MS` (default 5s) regardless of GitLab availability
-- **Disconnected mode** — When GitLab is unreachable (`disconnected`/`failed` state), only the `manage_context` tool is exposed, with local actions such as `whoami`, `switch_preset`, and `set_scope` for diagnostics. During active reconnect (`connecting` state), the full tool list remains available so MCP clients don't lose their tool catalog during brief outages. MCP clients are notified of tool availability changes via `tools/list_changed`
+- **Disconnected mode** — When GitLab is unreachable (`disconnected`/`failed` state), only the tools that configure or diagnose the connection are exposed (`manage_context`, `check_connection` and the settings tools). During active reconnect (`connecting` state), the full tool list remains available so MCP clients don't lose their tool catalog during brief outages. MCP clients are notified of tool availability changes via `tools/list_changed`
 - **Auto-reconnect** — Exponential backoff reconnection (5s → 60s) with ±10% jitter
 - **Error classification** — Transient errors (network, 5xx, timeouts) trigger auto-reconnect. Auth/config errors at startup transition to `failed` state (no auto-reconnect). Mid-session token revocation is detected via an authenticated `HEAD /api/v4/user` check that runs alongside each periodic health check (static token mode only; skipped in OAuth mode). A 401 or 403 on this check transitions the instance to `failed` state immediately.
 - **Instance health monitor** — Each monitored instance URL has its own XState state machine. Untracked OAuth URLs currently pass through as reachable.

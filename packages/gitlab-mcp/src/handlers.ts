@@ -37,7 +37,7 @@ import {
   getEffectiveProjectId,
 } from './config';
 import { getSchemaMode } from './utils/schema-utils';
-import { formatToolResult, errorToolResult } from './utils/tool-result';
+import { formatToolOutcome, errorToolResult, type ToolCallOutcome } from './utils/tool-result';
 import {
   checkProjection,
   JMESPATH_ARGUMENT,
@@ -52,7 +52,8 @@ import {
   toolScopeRejection,
   withReauthChallenge,
 } from './oauth/tool-auth';
-import { AccountUnavailableError, withChatAccount } from './accounts/chat-accounts';
+import { AccountUnavailableError, listChatAccounts, withAccount } from './accounts/chat-accounts';
+import { routedAccount } from './accounts/account-routing';
 import { currentMcpServer, runWithMcpServer } from './mcp-server-context';
 import { currentTokenAccount } from './accounts/token-account';
 import {
@@ -83,6 +84,7 @@ import {
   namespaceTargetsForArgs,
   needsNamespaceTier,
 } from './configuration/namespace-capabilities';
+import { permissionRejection, withPermissionLimits } from './configuration/project-permissions';
 import { canResolveNamespaceTier } from './services/NamespaceTierDetector';
 import { hasNamespaceSubscriptions } from './services/namespace-tier-context';
 
@@ -142,6 +144,19 @@ function extractActionFromError(error: unknown): string | undefined {
   }
 
   return undefined;
+}
+
+/** Record a dispatched call's tool, action, scope and mode in the condensed access log. */
+function trackCall(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  policy: EffectivePolicy,
+): void {
+  // Verbose mode logs each step on its own line instead.
+  if (LOG_FORMAT !== 'condensed') return;
+  const action = typeof args?.action === 'string' ? args.action : undefined;
+  getRequestTracker().setToolForCurrentRequest(toolName, action);
+  recordCallContext(scopeLabel(policy.scope), GITLAB_READ_ONLY_MODE || policy.readOnly);
 }
 
 /** Record tool/error in condensed-mode access logs and connection stats.
@@ -329,7 +344,7 @@ async function tryManageContextFastPath(
   healthMonitor: HealthMonitor,
   sessionId: string | undefined,
   requestScopes: readonly string[] | undefined,
-): Promise<CallToolResult | null> {
+): Promise<ToolCallOutcome | null> {
   if (
     !CONFIGURATION_TOOLS.has(toolName) ||
     healthMonitor.isInstanceReachable(effectiveInstanceUrl)
@@ -363,7 +378,7 @@ async function tryWithoutBootstrap(
   healthMonitor: HealthMonitor,
   sessionId: string | undefined,
   requestScopes: readonly string[] | undefined,
-): Promise<CallToolResult | null> {
+): Promise<ToolCallOutcome | null> {
   const toolName = request.params.name;
   const fastPath = await tryManageContextFastPath(
     toolName,
@@ -386,7 +401,7 @@ async function executeWithoutBootstrap(
   toolArguments: Record<string, unknown> | undefined,
   effectiveInstanceUrl: string,
   requestScopes: readonly string[] | undefined,
-): Promise<CallToolResult | null> {
+): Promise<ToolCallOutcome | null> {
   if (LOG_FORMAT === 'condensed') {
     const action =
       toolArguments && typeof toolArguments.action === 'string' ? toolArguments.action : undefined;
@@ -415,7 +430,7 @@ async function executeWithoutBootstrap(
   if (result === undefined) {
     return null;
   }
-  return formatToolResult(
+  return formatToolOutcome(
     result,
     registryManager.getTool(toolName, effectiveInstanceUrl, requestScopes),
   );
@@ -547,15 +562,92 @@ function formatBootstrapFailure(ctx: BootstrapContext, initError: unknown): Call
   return withReauthChallenge(errorToolResult(connError), initError);
 }
 
+/** Tool argument naming the account a call works with, offered with more than one account. */
+const ACCOUNT_ARGUMENT = 'account';
+
+/** Ids of the request's accounts when it has more than one; none to choose from otherwise. */
+async function accountChoices(): Promise<string[] | undefined> {
+  try {
+    const accounts = await listChatAccounts();
+    return accounts.length > 1 ? accounts.map((account) => account.id) : undefined;
+  } catch (error: unknown) {
+    // A request that is not signed in has no accounts to choose from. Any other failure
+    // only drops the optional argument: like the settings and rights reads, the list stays
+    // available.
+    if (!(error instanceof AccountUnavailableError)) {
+      logWarn('Could not list the accounts for the tool list', { err: error as Error });
+    }
+    return undefined;
+  }
+}
+
+/**
+ * The input schema with the optional account argument when the request has several
+ * accounts. manage_context is left as it is: it declares its own `account` (the one to
+ * unlink), and managing the accounts always runs as the request's own.
+ */
+function withAccountArgument<T extends Record<string, unknown>>(
+  schema: T,
+  tool: string,
+  accounts: string[] | undefined,
+): T {
+  if (!accounts || tool === 'manage_context') return schema;
+  const property = {
+    type: 'string',
+    enum: accounts,
+    description:
+      'GitLab account to work with, an id from manage_context list_accounts. Default: the account this connection signed in with, or the one whose working scope alone contains the project or group',
+  };
+  const withProperty = <S extends Record<string, unknown>>(target: S): S => ({
+    ...target,
+    properties: {
+      ...((target.properties ?? {}) as Record<string, unknown>),
+      [ACCOUNT_ARGUMENT]: { ...property },
+    },
+  });
+  // A discriminated schema closes each branch (additionalProperties: false), so the
+  // argument is declared in every branch; at the root no branch would accept it.
+  if (Array.isArray(schema.oneOf)) {
+    return {
+      ...schema,
+      oneOf: (schema.oneOf as Array<Record<string, unknown>>).map((branch) => withProperty(branch)),
+    };
+  }
+  return withProperty(schema);
+}
+
 /** manage_context actions that manage the connection's accounts. */
 const ACCOUNT_ACTIONS: ReadonlySet<string> = new Set([
   'list_accounts',
-  'switch_account',
   'link_account',
   'unlink_account',
 ]);
 
-/** Whether a call lists, switches, links or unlinks the connection's accounts. */
+/**
+ * The account a call names and the call without that argument, which the tool's handler
+ * never reads. The account actions of manage_context, whose `account` is the one to unlink,
+ * are dispatched before this (see managesAccounts); its other actions, such as show,
+ * describe the account they name.
+ */
+function withoutAccountArgument(request: CallToolRequest): {
+  account: string | undefined;
+  request: CallToolRequest;
+} {
+  const args = request.params.arguments;
+  if (!args || !(ACCOUNT_ARGUMENT in args)) {
+    return { account: undefined, request };
+  }
+  const { [ACCOUNT_ARGUMENT]: account, ...rest } = args;
+  // Never read a malformed choice as "the own account": the call would run as another one.
+  if (typeof account !== 'string' || account === '') {
+    throw new AccountUnavailableError(
+      `'${ACCOUNT_ARGUMENT}' must be an account id from manage_context list_accounts.`,
+    );
+  }
+  return { account, request: { ...request, params: { ...request.params, arguments: rest } } };
+}
+
+/** Whether a call lists, links or unlinks the connection's accounts. */
 function managesAccounts(request: CallToolRequest): boolean {
   const action = request.params.arguments?.action;
   return (
@@ -570,8 +662,8 @@ function managesAccounts(request: CallToolRequest): boolean {
  * without a request context), else the instance the static token works with now.
  */
 function activeInstanceUrl(oauthEnabled: boolean, oauthContextUrl: string | undefined): string {
-  // A static-token chat works with the server's own instance, or the configured one it
-  // switched to; another chat's switch never moves it.
+  // A static-token call works with the server's own instance, or the configured one it
+  // named in its `account` argument.
   const raw = oauthEnabled
     ? (oauthContextUrl ?? GITLAB_BASE_URL)
     : (currentTokenAccount()?.instanceUrl ?? GITLAB_BASE_URL);
@@ -580,15 +672,11 @@ function activeInstanceUrl(oauthEnabled: boolean, oauthContextUrl: string | unde
 }
 
 /**
- * Keep the session's instance URL in sync so ListTools requests reflect the instance its
- * calls go to, and no other: in OAuth mode that is the token's instance, so context changes
- * (switch_preset, reset) need no re-pin of their own. In OAuth mode only a real context URL
- * is pinned; the GITLAB_BASE_URL fallback of a contextless call (health checks, non-OAuth
- * transport) must not overwrite a session pinned to a specific instance. In static-token
- * mode the active instance is always tracked.
- *
- * Account actions do not pin: they run as the connection's own account whichever account
- * the chat switched to, and switch_account pins the instance it moves to itself.
+ * Record the instance of the request's own account on its session: health changes of that
+ * instance and the dashboard reach the session by it. Only a call running as the request's
+ * own account records it; a call naming another account must not move it. In OAuth mode
+ * only a real context URL is recorded; the GITLAB_BASE_URL fallback of a contextless call
+ * (health checks, non-OAuth transport) must not overwrite it.
  */
 async function pinSessionInstance(
   sessionId: string,
@@ -716,10 +804,17 @@ async function withoutRestrictedTools<
     }
     return withNamespaceCapabilities(caller.instanceUrl, targets, true, tools);
   });
+  // Rights are only visibility here too: a failed read lists what the settings allow.
+  const listing = await runWithCaller(caller, () => withPermissionLimits(policy, caller)).catch(
+    (error: unknown) => {
+      logWarn('Could not read the account rights for the tool list', { err: error as Error });
+      return policy;
+    },
+  );
   const listed: T[] = [];
   for (const tool of catalog) {
     const inputSchema = listedToolSchema(
-      policy,
+      listing,
       registryManager.getToolFacts(tool.name),
       tool.inputSchema,
     );
@@ -870,8 +965,7 @@ function settingsRejection(
   const call = action ? `${toolName} ${action}` : toolName;
   const message =
     `'${call}' is not allowed by the current settings: ` +
-    `${reason}. The account settings are changed with update_settings, this session's ` +
-    'with manage_context.';
+    `${reason}. The account settings are changed with update_settings.`;
   recordEarlyReturnError(toolName, action, message);
   return errorToolResult({ error: message });
 }
@@ -1104,34 +1198,13 @@ export async function setupHandlers(server: Server): Promise<void> {
     };
   });
 
-  // List tools handler
-  // Uses per-session instance URL tracking so each session receives the tool list
-  // filtered for its target GitLab instance (#398). The sessionId from RequestHandlerExtra
-  // resolves to the instance URL stored in SessionManager (set on session creation and
-  // kept in sync by the CallToolRequestSchema handler on every tool call).
+  // List tools handler. The list follows the request's authorization only (protocol
+  // 2026-07-28 forbids varying it per connection): the instance, version, tier and token
+  // scopes of the request's own account and that account's settings.
   const listTools = async (
     extra: { sessionId?: string; mcpReq?: { envelope?: object } } | undefined,
   ) => {
     logInfo('ListToolsRequest received');
-
-    // Resolve the instance URL for this session so the tool list reflects the
-    // correct tier/version/scope restrictions for the session's target instance.
-    const { getSessionManager: getSessionMgr } = await import('./session-manager');
-    const sessionMgr = getSessionMgr();
-    const listToolsSessionId = extra?.sessionId;
-    // SessionManager always initialises instanceUrl on createSession(), so undefined here
-    // means the sessionId is unknown/expired (or absent). Pass it through so
-    // getAllToolDefinitions can resolve via its built-in chain: OAuth request context →
-    // current instance URL → GITLAB_BASE_URL. Substituting GITLAB_BASE_URL explicitly
-    // would short-circuit that chain and return the wrong tool list for OAuth requests
-    // with a real context URL or after an instance switch (#398).
-    //
-    // HTTP OAuth requests carry their own token context, including tools/list.
-    // Static-token requests use the tracked session URL after an instance switch.
-    const sessionInstanceUrl =
-      listToolsSessionId !== undefined
-        ? sessionMgr.getSessionInstanceUrl(listToolsSessionId)
-        : undefined;
 
     // Get tools from registry manager (already filtered by tier/version/scopes)
     const { RegistryManager } = await import('./registry-manager');
@@ -1146,20 +1219,20 @@ export async function setupHandlers(server: Server): Promise<void> {
     // OAuth deployments declare the token every tool needs; static-token mode keeps
     // the descriptors as before.
     const securitySchemes = isCatalogOAuth() ? OAUTH_SECURITY_SCHEMES : undefined;
+    const instanceUrl = activeInstanceUrl(
+      isCatalogOAuth(),
+      isCatalogOAuth() ? getCatalogUrl() : undefined,
+    );
     const catalog = () =>
       scopes === undefined
-        ? registryManager.getAllToolDefinitions(sessionInstanceUrl, mode)
-        : registryManager.getAllToolDefinitions(sessionInstanceUrl, mode, scopes);
-    // A sessionless client (stdio) is listed with the settings of the instance its calls run
-    // against, which follows the account the chat switched to.
-    const callerInstanceUrl =
-      sessionInstanceUrl ??
-      activeInstanceUrl(isCatalogOAuth(), isCatalogOAuth() ? getCatalogUrl() : undefined);
+        ? registryManager.getAllToolDefinitions(instanceUrl, mode)
+        : registryManager.getAllToolDefinitions(instanceUrl, mode, scopes);
     const tools = await withoutRestrictedTools(
       catalog,
-      resolveCaller(listToolsSessionId, callerInstanceUrl),
+      resolveCaller(extra?.sessionId, instanceUrl),
       registryManager,
     );
+    const accounts = await accountChoices();
 
     logInfo('Returning tools list', { toolCount: tools.length });
 
@@ -1245,7 +1318,11 @@ export async function setupHandlers(server: Server): Promise<void> {
       }
 
       // Every listed input schema is an object schema; the spec types require the literal.
-      const objectSchema = { ...inputSchema, type: 'object' as const };
+      const objectSchema = withAccountArgument(
+        { ...inputSchema, type: 'object' as const },
+        tool.name,
+        accounts,
+      ) satisfies { type: 'object' };
 
       // A tool that declares its own schemes keeps them.
       if (!securitySchemes || tool._meta?.securitySchemes !== undefined) {
@@ -1266,16 +1343,7 @@ export async function setupHandlers(server: Server): Promise<void> {
       tools: modifiedTools,
     };
   };
-  // The chat lists the tools of the account it works with. An account it switched to that
-  // cannot be used now lists the connection's own; every call is refused until it switches.
-  server.setRequestHandler('tools/list', async (_request, ctx) => {
-    try {
-      return await withChatAccount(ctx?.sessionId, () => listTools(ctx));
-    } catch (error) {
-      if (!(error instanceof AccountUnavailableError)) throw error;
-      return listTools(ctx);
-    }
-  });
+  server.setRequestHandler('tools/list', (_request, ctx) => listTools(ctx));
 
   // Call tool handler — all tool execution is wrapped with a handler-level timeout
   // using Promise.race() so the client gets a response early on hang. The underlying
@@ -1285,7 +1353,9 @@ export async function setupHandlers(server: Server): Promise<void> {
     request: CallToolRequest,
     extra: { sessionId?: string } | undefined,
     deadline: CallDeadline,
-  ): Promise<CallToolResult> => {
+    /** Whether the call runs as the request's own account (not one it named or was routed to). */
+    ownAccount: boolean,
+  ): Promise<ToolCallOutcome> => {
     // Capture instance URL early — used for both handlerWork and timeout reporting.
     // Must be resolved before Promise.race so timeout branch doesn't re-derive a
     // potentially different URL after a concurrent instance change.
@@ -1316,7 +1386,7 @@ export async function setupHandlers(server: Server): Promise<void> {
     const requestInstanceUrl = activeInstanceUrl(oauthEnabled, oauthContextUrl);
 
     const callSessionId = extra?.sessionId;
-    if (callSessionId && !managesAccounts(request)) {
+    if (callSessionId && ownAccount) {
       await pinSessionInstance(callSessionId, oauthEnabled, oauthContextUrl, requestInstanceUrl);
     }
     // Whose settings apply, from the authenticated request only.
@@ -1332,7 +1402,7 @@ export async function setupHandlers(server: Server): Promise<void> {
     const timedOut = deadline.isExpired;
 
     // The actual handler logic as a separate async function
-    const handlerWork = async (): Promise<CallToolResult> => {
+    const handlerWork = async (): Promise<ToolCallOutcome> => {
       // In condensed mode, tool/action is captured via request tracker for single-line log
       // In verbose mode, emit per-request INFO logs
       if (LOG_FORMAT === 'verbose') {
@@ -1410,19 +1480,15 @@ export async function setupHandlers(server: Server): Promise<void> {
       });
       if (bootstrapFailure) return bootstrapFailure;
 
-      // Dynamic tool dispatch using the new registry manager
-      const toolArgs = request.params.arguments;
-      const action = toolArgs && typeof toolArgs.action === 'string' ? toolArgs.action : undefined;
-
-      // Access log tracking only runs in condensed mode (verbose mode uses per-line logs)
-      if (LOG_FORMAT === 'condensed') {
-        const requestTracker = getRequestTracker();
-        requestTracker.setToolForCurrentRequest(toolName, action);
-        recordCallContext(
-          scopeLabel(configuration.policy.scope),
-          GITLAB_READ_ONLY_MODE || configuration.policy.readOnly,
-        );
+      // A right the account lacks in the target project is named here, before GitLab
+      // answers with a bare 403 or 404.
+      const missingRight = await permissionRejection(toolName, toolArguments);
+      if (missingRight) {
+        recordEarlyReturnError(toolName, missingRight.action, missingRight.message);
+        return errorToolResult({ error: missingRight.message });
       }
+
+      trackCall(toolName, request.params.arguments, configuration.policy);
 
       try {
         // Import the registry manager
@@ -1481,7 +1547,7 @@ export async function setupHandlers(server: Server): Promise<void> {
           healthMonitor.reportSuccess(effectiveInstanceUrl);
         }
 
-        return formatToolResult(await withProjection(result, projection), definition);
+        return formatToolOutcome(await withProjection(result, projection), definition);
       } catch (error) {
         throwDispatchError(error, toolName, effectiveInstanceUrl, healthMonitor, timedOut());
       }
@@ -1526,28 +1592,31 @@ export async function setupHandlers(server: Server): Promise<void> {
       return withReauthChallenge(errorToolResult({ error: errorMessage }), error);
     }
   };
-  // A call runs as the account its chat works with; one that cannot be used refuses it.
-  // Managing the accounts needs no account's token, so it also runs when the chosen one
-  // cannot be used: that is how the chat switches away from it.
+  // A call runs as the account it names in its `account` argument, else as the account its
+  // target belongs to (see routedAccount), else as the request's own; one that cannot be
+  // used refuses it. Managing the accounts runs as the request's own account, whose token
+  // it needs no more than that, so a broken linked account can always be unlinked.
   // The timeout starts when the call arrives: resolving the account (a token refresh, a
   // wait for another replica's refresh lease) counts against it like the handler does.
   server.setRequestHandler('tools/call', (request, ctx) => {
     const deadline = startCallDeadline();
-    const signal = ctx?.mcpReq.signal
-      ? AbortSignal.any([ctx.mcpReq.signal, deadline.signal])
-      : deadline.signal;
+    const signal = AbortSignal.any([ctx.mcpReq.signal, deadline.signal]);
     return runWithMcpServer(
       server,
       async () => {
         try {
-          if (managesAccounts(request)) return await callTool(request, ctx, deadline);
+          if (managesAccounts(request)) return await callTool(request, ctx, deadline, true);
+          const { account, request: stripped } = withoutAccountArgument(request);
           let running = false;
-          const call = withChatAccount(ctx?.sessionId, async () => {
-            // The client was already answered with a timeout: the tool must not run behind it.
-            if (deadline.isExpired()) return undefined;
-            running = true;
-            return callTool(request, ctx, deadline);
-          });
+          const call = (async () => {
+            const named = account ?? (await routedAccount(stripped.params.arguments ?? {}));
+            return withAccount(named, async () => {
+              // The client was already answered with a timeout: the tool must not run behind it.
+              if (deadline.isExpired()) return undefined;
+              running = true;
+              return callTool(stripped, ctx, deadline, named === undefined);
+            });
+          })();
           const first = await Promise.race([call, deadline.expired]);
           if (first !== HANDLER_TIMEOUT && first !== undefined) return first;
           // A running handler answers its own timeout, with what its bootstrap reached.
@@ -1570,6 +1639,11 @@ export async function setupHandlers(server: Server): Promise<void> {
         }
       },
       signal,
+      {
+        modern: ctx.mcpReq.envelope !== undefined,
+        inputResponses: ctx.mcpReq.inputResponses,
+        requestState: ctx.mcpReq.requestState<string>(),
+      },
     );
   });
 }

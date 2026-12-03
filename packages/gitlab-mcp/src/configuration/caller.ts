@@ -11,7 +11,7 @@ import { normalizeInstanceUrl } from '../utils/url';
 export interface Caller {
   /** Account whose settings apply; shared by all its sessions. */
   accountKey: string;
-  /** MCP session of the request; session overrides apply to it only. */
+  /** MCP session of the request: where its account's settings changes are announced. */
   sessionKey: string;
   /** Display name of the account, never a credential. */
   accountLabel: string;
@@ -22,6 +22,16 @@ export interface Caller {
 
 /** Session key of a request that carries no MCP session id (the stdio transport). */
 const SESSIONLESS = 'stdio';
+
+/** Settings key of a GitLab user signed in through OAuth on `instanceUrl` (normalized). */
+export function oauthAccountKey(instanceUrl: string, gitlabUserId: number): string {
+  return `gitlab:${instanceUrl}#${gitlabUserId}`;
+}
+
+/** Settings key of the operator's token for `instanceUrl` (normalized). */
+export function tokenAccountKey(instanceUrl: string): string {
+  return `token:${instanceUrl}`;
+}
 
 /**
  * The caller of the current request. In OAuth mode the account is the GitLab user the
@@ -35,7 +45,7 @@ export function resolveCaller(sessionId: string | undefined, instanceUrl: string
   if (token) {
     const instance = normalizeInstanceUrl(token.apiUrl);
     return {
-      accountKey: `gitlab:${instance}#${token.gitlabUserId}`,
+      accountKey: oauthAccountKey(instance, token.gitlabUserId),
       sessionKey,
       accountLabel: token.gitlabUsername,
       instanceUrl: instance,
@@ -44,7 +54,7 @@ export function resolveCaller(sessionId: string | undefined, instanceUrl: string
   }
   const instance = normalizeInstanceUrl(instanceUrl);
   return {
-    accountKey: `token:${instance}`,
+    accountKey: tokenAccountKey(instance),
     sessionKey,
     accountLabel: 'Configured access token',
     instanceUrl: instance,

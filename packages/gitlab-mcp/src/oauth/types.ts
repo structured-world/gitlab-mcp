@@ -92,9 +92,9 @@ export interface AccountLinkStep {
    * cookie, so the step completes only in that browser, never in one it was forwarded to.
    */
   browserBinding?: string;
-  /** MCP session of the chat whose client opened the link through URL elicitation */
+  /** MCP session of the chat that started the link, told of its new tool list once linked */
   mcpSessionId?: string;
-  /** That elicitation's id, announced to the chat as complete once the account is linked */
+  /** The URL elicitation through which that chat's client opened the link, announced complete */
   elicitationId?: string;
 }
 

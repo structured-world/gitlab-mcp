@@ -81,6 +81,7 @@ jest.mock('../../src/session-manager', () => ({
   createMcpServer: async () => new Server({ name: 'rate-limit-fixture', version: '1' }),
   getSessionManager: () => ({
     start: jest.fn(),
+    setListenNotifier: jest.fn(),
     hasSession: (id: string) => mockTransports.has(id),
     touchSession: jest.fn(),
     removeSession: async (id: string) => {

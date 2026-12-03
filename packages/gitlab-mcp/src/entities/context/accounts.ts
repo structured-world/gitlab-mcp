@@ -1,21 +1,22 @@
 /**
- * manage_context actions for the GitLab accounts of a connection: list them, switch the
- * chat to one, link another through the browser, unlink one.
+ * manage_context actions for the GitLab accounts of a connection: list them, link another
+ * through the browser, unlink one.
  */
 
 import {
-  ChatAccount,
-  listChatAccounts,
-  switchChatAccount,
-  unlinkChatAccount,
-} from '../../accounts/chat-accounts';
+  inputRequired,
+  inputResponse,
+  type InputRequiredResult,
+} from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import { ChatAccount, listChatAccounts, unlinkChatAccount } from '../../accounts/chat-accounts';
 import { startAccountLink } from '../../accounts/link';
 import { currentCaller } from '../../configuration/caller';
 import { HANDLER_TIMEOUT_MS } from '../../config';
-import { currentMcpServer } from '../../mcp-server-context';
+import { currentMcpServer, currentRequestRound, type RequestRound } from '../../mcp-server-context';
 import { generateRandomString } from '../../oauth/token-utils';
 import { logDebug } from '../../logger';
-import type { LinkAccountInput, SwitchAccountInput, UnlinkAccountInput } from './schema';
+import type { LinkAccountInput, UnlinkAccountInput } from './schema';
 
 export interface AccountChangeResult {
   success: boolean;
@@ -33,39 +34,13 @@ export interface AccountLinkResult {
   message: string;
 }
 
+/** MCP session of the call, where a completed sign-in may be announced; none on stdio. */
 function chatSessionId(): string | undefined {
   return currentCaller()?.sessionKey;
 }
 
 export async function handleListAccounts(): Promise<ChatAccount[]> {
-  return listChatAccounts(chatSessionId());
-}
-
-export async function handleSwitchAccount(input: SwitchAccountInput): Promise<AccountChangeResult> {
-  const sessionId = chatSessionId();
-  const account = await switchChatAccount(sessionId, input.account);
-  // The chat's tools follow the account's instance, version and permissions. A session moved
-  // to another instance is told by the session manager; otherwise (same instance, other
-  // permissions, or the sessionless stdio chat) it is told here. An instance not initialized
-  // yet lists unfiltered tools now; the first call that initializes it announces the list
-  // again (the tool-call bootstrap), so the client then lists the filtered tools.
-  const { getSessionManager } = await import('../../session-manager');
-  const sessions = getSessionManager();
-  const previousUrl = sessionId ? sessions.getSessionInstanceUrl(sessionId) : undefined;
-  if (previousUrl !== undefined && previousUrl !== account.instanceUrl) {
-    sessions.setSessionInstanceUrl(sessionId as string, account.instanceUrl);
-  } else {
-    await currentMcpServer()
-      ?.sendToolListChanged()
-      .catch((error: unknown) =>
-        logDebug('Could not announce the tool list change', { err: error }),
-      );
-  }
-  return {
-    success: true,
-    account,
-    message: `This chat now works with ${account.label}; other chats keep their account.`,
-  };
+  return listChatAccounts();
 }
 
 /**
@@ -75,43 +50,22 @@ export async function handleSwitchAccount(input: SwitchAccountInput): Promise<Ac
  */
 const LINK_ELICITATION_WAIT_MS = Math.min(30_000, HANDLER_TIMEOUT_MS / 2);
 
-/**
- * Ask the client to open the sign-in link (MCP URL elicitation) when it can; the link is
- * returned either way for the user to open. The chat may be told when the sign-in completes
- * (best effort, see `notifyElicitationComplete`).
- */
-export async function handleLinkAccount(input: LinkAccountInput): Promise<AccountLinkResult> {
-  const server = currentMcpServer();
-  const opensLinks = server?.getClientCapabilities()?.elicitation?.url !== undefined;
-  const elicitationId = opensLinks ? generateRandomString(16) : undefined;
-  const mcpSessionId = chatSessionId();
-  const link = await startAccountLink(
-    input.instance,
-    elicitationId && mcpSessionId ? { mcpSessionId, elicitationId } : undefined,
-  );
+/** A started link as the user sees it. */
+const StartedLinkSchema = z.object({
+  url: z.string(),
+  instanceUrl: z.string(),
+  instanceLabel: z.string().optional(),
+  expiresAt: z.string(),
+});
+type StartedLink = z.infer<typeof StartedLinkSchema>;
+
+/** Key of the request to open the sign-in page among a round's input requests. */
+const OPEN_LINK = 'open_link';
+
+function linkResult(link: StartedLink, opened: boolean): AccountLinkResult {
   const instance = link.instanceLabel ?? link.instanceUrl;
-  let opened = false;
-  if (server && elicitationId) {
-    try {
-      const answer = await server.elicitInput(
-        {
-          mode: 'url',
-          message: `Sign in to ${instance} with the GitLab account to link to this connection.`,
-          url: link.url,
-          elicitationId,
-        },
-        { timeout: LINK_ELICITATION_WAIT_MS },
-      );
-      opened = answer.action === 'accept';
-    } catch (error: unknown) {
-      logDebug('URL elicitation for account linking failed', { err: error });
-    }
-  }
   return {
-    url: link.url,
-    instanceUrl: link.instanceUrl,
-    instanceLabel: link.instanceLabel,
-    expiresAt: new Date(link.expiresAt).toISOString(),
+    ...link,
     opened,
     message:
       (opened ? 'The sign-in page is open. ' : 'Open the link in the browser to sign in. ') +
@@ -120,8 +74,103 @@ export async function handleLinkAccount(input: LinkAccountInput): Promise<Accoun
   };
 }
 
+function signInMessage(link: StartedLink): string {
+  const instance = link.instanceLabel ?? link.instanceUrl;
+  return `Sign in to ${instance} with the GitLab account to link to this connection.`;
+}
+
+/**
+ * The link of a 2026-07-28 client, asked to open through the round's input requests: the
+ * first call starts it and returns the request, the repeated call carries the answer and the
+ * link back. The echoed link only shapes the text returned to the same client; the link
+ * itself is bound to the connection on the server, so an altered echo grants nothing.
+ *
+ * It needs no origin to be announced: only an HTTP request carries the OAuth session a link
+ * starts from (stdio has none, and startAccountLink refuses it), and on completion
+ * notifyToolsListChanged reaches every 2026-07-28 HTTP client through its listen stream.
+ */
+async function linkThroughInputRequest(
+  input: LinkAccountInput,
+  round: RequestRound,
+): Promise<AccountLinkResult | InputRequiredResult> {
+  let echoed: StartedLink | undefined;
+  try {
+    const parsed =
+      round.requestState === undefined
+        ? undefined
+        : StartedLinkSchema.safeParse(JSON.parse(round.requestState));
+    echoed = parsed?.success ? parsed.data : undefined;
+  } catch {
+    echoed = undefined;
+  }
+  if (echoed) {
+    const answer = inputResponse(round.inputResponses, OPEN_LINK);
+    return linkResult(echoed, answer.kind === 'elicit' && answer.action === 'accept');
+  }
+  const started = await startAccountLink(input.instance);
+  const link: StartedLink = {
+    url: started.url,
+    instanceUrl: started.instanceUrl,
+    instanceLabel: started.instanceLabel,
+    expiresAt: new Date(started.expiresAt).toISOString(),
+  };
+  if (currentMcpServer()?.getClientCapabilities()?.elicitation?.url === undefined)
+    return linkResult(link, false);
+  return inputRequired({
+    inputRequests: {
+      [OPEN_LINK]: inputRequired.elicitUrl({ message: signInMessage(link), url: link.url }),
+    },
+    requestState: JSON.stringify(link),
+  });
+}
+
+/**
+ * Ask the client to open the sign-in link (MCP URL elicitation) when it can; the link is
+ * returned either way for the user to open. A 2025 chat may be told when the sign-in
+ * completes (best effort, see `notifyElicitationComplete`); a 2026-07-28 request carries no
+ * chat to tell, and its client asks for the outcome itself.
+ */
+export async function handleLinkAccount(
+  input: LinkAccountInput,
+): Promise<AccountLinkResult | InputRequiredResult> {
+  const round = currentRequestRound();
+  if (round?.modern) return linkThroughInputRequest(input, round);
+  const server = currentMcpServer();
+  const opensLinks = server?.getClientCapabilities()?.elicitation?.url !== undefined;
+  const elicitationId = opensLinks ? generateRandomString(16) : undefined;
+  const mcpSessionId = chatSessionId();
+  // The chat is told of its new tool list whether or not its client opens the link.
+  const link = await startAccountLink(
+    input.instance,
+    mcpSessionId ? { mcpSessionId, ...(elicitationId ? { elicitationId } : {}) } : undefined,
+  );
+  const started: StartedLink = {
+    url: link.url,
+    instanceUrl: link.instanceUrl,
+    instanceLabel: link.instanceLabel,
+    expiresAt: new Date(link.expiresAt).toISOString(),
+  };
+  let opened = false;
+  if (server && elicitationId) {
+    try {
+      const answer = await server.elicitInput(
+        { mode: 'url', message: signInMessage(started), url: link.url, elicitationId },
+        { timeout: LINK_ELICITATION_WAIT_MS },
+      );
+      opened = answer.action === 'accept';
+    } catch (error: unknown) {
+      logDebug('URL elicitation for account linking failed', { err: error });
+    }
+  }
+  return linkResult(started, opened);
+}
+
 export async function handleUnlinkAccount(input: UnlinkAccountInput): Promise<AccountChangeResult> {
-  const account = await unlinkChatAccount(chatSessionId(), input.account);
+  const account = await unlinkChatAccount(input.account);
+  // One account fewer may drop the `account` argument from the tools.
+  const session = chatSessionId();
+  const { getSessionManager } = await import('../../session-manager');
+  await getSessionManager().notifyToolsListChanged(session ? [session] : []);
   return {
     success: true,
     account,

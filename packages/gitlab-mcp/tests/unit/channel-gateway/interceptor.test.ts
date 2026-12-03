@@ -205,6 +205,62 @@ describe('Interceptor', () => {
     stderr.mockRestore();
   });
 
+  // A call that names its account is watched on that account: a numeric project is not
+  // routed by itself, so a poll without the account would read the primary one.
+  it('polls a watch with the account of the call that armed it', async () => {
+    const forward = pipelineThenJobs('success');
+    const events: WatchEvent[] = [];
+    let resolveDone: () => void = () => {};
+    const finished = new Promise<void>((r) => (resolveDone = r));
+    const interceptor = new Interceptor({
+      forward,
+      emit: (e) => {
+        events.push(e);
+        if (e.terminal) resolveDone();
+      },
+      pollMs: 1,
+    });
+
+    await interceptor.handleCall('browse_pipelines', {
+      action: 'get',
+      project_id: '1947',
+      pipeline_id: 1397,
+      account: 'linked',
+    });
+    await finished;
+
+    expect(forward).toHaveBeenCalledWith('browse_pipelines', {
+      action: 'jobs',
+      project_id: '1947',
+      pipeline_id: 1397,
+      account: 'linked',
+    });
+    expect(events[0].target.account).toBe('linked');
+  });
+
+  // The same pipeline id on two accounts (two instances) is two resources.
+  it('watches the same pipeline id on two accounts separately', async () => {
+    const interceptor = new Interceptor({
+      forward: pipelineThenJobs('running'),
+      emit: () => {},
+      pollMs: 50,
+    });
+    const call = (account?: string) =>
+      interceptor.handleCall('browse_pipelines', {
+        action: 'get',
+        project_id: '1947',
+        pipeline_id: 1397,
+        ...(account ? { account } : {}),
+      });
+
+    await call();
+    await call('linked');
+
+    expect(interceptor.activeWatches).toBe(2);
+    interceptor.shutdown();
+    await tick();
+  });
+
   it('shutdown cancels active watches', async () => {
     const interceptor = new Interceptor({
       forward: pipelineThenJobs('running'),

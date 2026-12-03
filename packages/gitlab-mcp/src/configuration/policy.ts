@@ -1,7 +1,7 @@
 /**
- * The restrictions a caller's preset, account settings and session overrides put on
- * tool use. They narrow what the operator's configuration already filtered at the
- * registry; nothing here can bring back a tool or action the operator removed.
+ * The restrictions a caller's preset and account settings put on tool use. They narrow
+ * what the operator's configuration already filtered at the registry; nothing here can
+ * bring back a tool or action the operator removed.
  */
 
 import type { Preset, ScopeConfig } from '../profiles/types';
@@ -9,16 +9,6 @@ import { enforceArgsScope, ScopeEnforcer, ScopeViolationError } from '../profile
 import type { AccountSettings, WorkingScope } from './types';
 import { scopeCheckArgs, targetlessRestriction } from './scope-targets';
 import { withoutSchemaActions } from '../utils/schema-utils';
-
-/** A session's choice to work without the account's default scope. */
-export const EVERYWHERE = 'everywhere';
-
-/** Overrides of the current MCP session; they replace the account's choice for it. */
-export interface SessionOverrides {
-  preset?: string;
-  readOnly?: boolean;
-  scope?: WorkingScope | typeof EVERYWHERE;
-}
 
 export interface EffectivePolicy {
   /** Verified operator project identities for this call; an empty set permits no project. */
@@ -81,24 +71,11 @@ export function scopeConfigOf(scope: WorkingScope): ScopeConfig {
     : { group: scope.path, includeSubgroups: scope.includeSubgroups };
 }
 
-/** The preset the caller works with: the session's choice, else the account's. */
-export function selectedPreset(
-  account: AccountSettings,
-  session: SessionOverrides,
-): string | undefined {
-  return session.preset ?? account.preset;
-}
-
 /**
- * Combine the selected preset (already loaded), the account settings and the session
- * overrides. A session's own choice of preset, read-only mode or scope replaces the
- * account's; groups the account switched off stay off in every session.
+ * Combine the account's preset (already loaded) and its settings. A request carries no
+ * chat identity, so these apply to every connection and thread of the account alike.
  */
-export function buildPolicy(
-  preset: Preset | undefined,
-  account: AccountSettings,
-  session: SessionOverrides,
-): EffectivePolicy {
+export function buildPolicy(preset: Preset | undefined, account: AccountSettings): EffectivePolicy {
   const disabledGroups = new Set(account.disabledToolGroups ?? []);
   for (const [feature, enabled] of Object.entries(preset?.features ?? {})) {
     if (enabled === false) disabledGroups.add(feature);
@@ -112,13 +89,11 @@ export function buildPolicy(
     actions.add(entry.slice(separator + 1));
     deniedActions.set(tool, actions);
   }
-  // A preset's own scope belongs to the preset and still applies when the chat works
-  // everywhere; only the account's default scope is dropped.
-  const working = session.scope ?? account.scope;
-  const scope = working && working !== EVERYWHERE ? scopeConfigOf(working) : preset?.scope;
+  // The account's own scope replaces the preset's; without one the preset's scope applies.
+  const scope = account.scope ? scopeConfigOf(account.scope) : preset?.scope;
   return {
-    presetName: selectedPreset(account, session),
-    readOnly: (session.readOnly ?? account.readOnly ?? false) || preset?.read_only === true,
+    presetName: account.preset,
+    readOnly: (account.readOnly ?? false) || preset?.read_only === true,
     disabledGroups,
     allowedTools: preset?.allowed_tools?.length ? new Set(preset.allowed_tools) : undefined,
     deniedTools: preset?.denied_tools_regex ? new RegExp(preset.denied_tools_regex) : undefined,

@@ -10,6 +10,7 @@ import { ManageContextSchema } from './schema';
 import { handleManageContext } from './handlers';
 import { ContextOutputSchema } from './output-schema';
 import { ToolSchema } from '@modelcontextprotocol/core';
+import { isInputRequiredResult } from '@modelcontextprotocol/server';
 import { ACCOUNT_PROFILE_OUTPUT_SCHEMA, getAccountProfile } from './profile';
 import {
   CONNECTION_CHECK_TOOL,
@@ -40,7 +41,7 @@ export const contextToolRegistry: ToolRegistry = new Map<string, EnhancedToolDef
     {
       name: 'manage_context',
       description:
-        'View and manage runtime session configuration. Actions: show (current host/preset/scope/mode), list_presets (available tool configurations), whoami (token introspection with live refresh - detects permission changes and updates available tools), switch_preset (change active preset), set_scope (restrict to namespace), clear_scope (work everywhere in this session, keeping its preset and read-only mode), reset (restore initial state), list_accounts (GitLab accounts of this connection, on one or several instances), switch_account (work with another listed account in this chat), link_account (sign in with another account, e.g. a personal GitLab.com account next to a company instance, and link it), unlink_account (remove a linked account). Use whoami to diagnose access issues and verify token permissions.',
+        "View the connection's configuration and manage its GitLab accounts. Actions: show (current host/preset/scope/mode), list_presets (available tool configurations), whoami (token introspection with live refresh - detects permission changes and updates available tools), list_accounts (GitLab accounts of this connection, on one or several instances; with several, tool calls name theirs in the 'account' argument), link_account (sign in with another account, e.g. a personal GitLab.com account next to a company instance, and link it), unlink_account (remove a linked account). Preset, scope and read-only mode are account settings: change them with update_settings. Use whoami to diagnose access issues and verify token permissions.",
       inputSchema: z.toJSONSchema(ManageContextSchema),
       outputSchema: ToolSchema.shape.outputSchema.parse({
         ...z.toJSONSchema(ContextOutputSchema, { target: 'draft-7' }),
@@ -51,6 +52,8 @@ export const contextToolRegistry: ToolRegistry = new Map<string, EnhancedToolDef
       handler: async (args: unknown) => {
         const input = ManageContextSchema.parse(args);
         const data = await handleManageContext(input);
+        // A 2026-07-28 round that asks the client for input before it has a result.
+        if (isInputRequiredResult(data)) return data;
         return {
           // Retain the documented Claude text payload. Context responses are small;
           // large entity/log results keep their existing single text representation.
@@ -93,7 +96,7 @@ export const contextToolRegistry: ToolRegistry = new Map<string, EnhancedToolDef
       name: SETTINGS_READ_TOOL,
       title: 'GitLab settings',
       description:
-        "Show this account's settings, which apply to all of its chats except where a chat chose otherwise: working preset, read-only mode, default project or group, and which tool groups are on, with what each can be set to.",
+        "Show this account's settings, which apply to all of its chats: working preset, read-only mode, working project or group, and which tool groups are on, with what each can be set to.",
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       outputSchema: SETTINGS_READ_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
@@ -107,7 +110,7 @@ export const contextToolRegistry: ToolRegistry = new Map<string, EnhancedToolDef
       name: SETTINGS_UPDATE_TOOL,
       title: 'Change GitLab settings',
       description:
-        "Change this account's settings, at once for all of its chats except where a chat chose otherwise. Pass only the settings to change, by the names get_settings lists; the others keep their value. Nothing is saved when any value is invalid. Returns the saved values.",
+        "Change this account's settings, at once for all of its chats. Pass only the settings to change, by the names get_settings lists; the others keep their value. Nothing is saved when any value is invalid. Returns the saved values.",
       inputSchema: SETTINGS_UPDATE_INPUT_SCHEMA,
       outputSchema: SETTINGS_UPDATE_OUTPUT_SCHEMA,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -138,7 +141,7 @@ export const contextToolRegistry: ToolRegistry = new Map<string, EnhancedToolDef
       name: SETTINGS_PANEL_TOOL,
       title: 'GitLab connection panel',
       description:
-        'Open the GitLab connection panel to search projects and groups, choose where this chat or all chats of the account work, and check the connection.',
+        'Open the GitLab connection panel to search projects and groups, choose where the account works, and check the connection. With several accounts the panel switches between them and opens on the one named.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
       _meta: {
@@ -152,7 +155,7 @@ export const contextToolRegistry: ToolRegistry = new Map<string, EnhancedToolDef
           content: [
             {
               type: 'text',
-              text: 'Opened the GitLab connection panel. Clients without app panels change the same settings with get_settings, update_settings and manage_context set_scope.',
+              text: 'Opened the GitLab connection panel. Clients without app panels change the same settings with get_settings and update_settings.',
             },
           ],
           structuredContent: { opened: true },
@@ -190,9 +193,8 @@ function settingsResult(data: object): {
 
 /**
  * Get read-only tool names from the registry
- * manage_context has both read and write actions, but we expose it in read-only mode
- * because the write actions (switch_preset, set_scope, reset) only affect the session,
- * not GitLab data.
+ * manage_context links and unlinks accounts of this connection, but we expose it in
+ * read-only mode because those actions change this server's state, not GitLab data.
  */
 export function getContextReadOnlyToolNames(): string[] {
   // update_settings changes only this server's settings, never GitLab data.

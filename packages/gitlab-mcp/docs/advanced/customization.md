@@ -167,11 +167,13 @@ GITLAB_SCHEMA_MODE=flat|discriminated|auto
 |------|-------------|----------|
 | `flat` (default) | Merged properties with action enum | Current AI clients (Claude, GPT) |
 | `discriminated` | Full `oneOf` with action-specific branches | Advanced clients with native oneOf support |
-| `auto` | Independent selection from each session's initialized client name | Shared servers with mixed clients |
+| `auto` | Independent selection from each client's name | Shared servers with mixed clients |
 
 In `auto`, Inspector receives discriminated schemas; Claude, Codex and unknown
-clients receive flat schemas. This applies to stdio, SSE and Streamable HTTP.
-One client's initialization or catalog refresh does not change another's format.
+clients receive flat schemas. This applies to stdio and Streamable HTTP: the name
+comes from the initialize handshake of an MCP 2025 session, or from the envelope of
+each MCP 2026-07-28 request. One client's initialization or catalog refresh does not
+change another's format.
 
 ### Schema Pipeline
 

@@ -38,8 +38,8 @@ features:
     title: CQRS Architecture
     details: Consolidated action-based tools — browse_* for queries, manage_* for commands. Optimized for AI context windows.
   - icon: "\U0001F310"
-    title: Multiple Transports
-    details: stdio, SSE, and StreamableHTTP. Docker, npx, or direct Node.js. Auto-discovery from git remotes.
+    title: MCP 2025 and 2026-07-28
+    details: stdio and StreamableHTTP, sessions and stateless requests alike. Docker, npx, or direct Node.js. Auto-discovery from git remotes.
 ---
 
 ## One-Click Install

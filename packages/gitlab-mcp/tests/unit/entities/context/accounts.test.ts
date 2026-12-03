@@ -1,41 +1,35 @@
 /**
- * manage_context account actions: the chat's tool list follows a switch exactly once, and
- * a link is opened by the client when it supports URL elicitation and returned either way.
+ * manage_context account actions: the accounts are listed and unlinked for the request's
+ * authorization, and a link is opened by the client when it supports URL elicitation and
+ * returned either way.
  */
 
 jest.mock('../../../../src/accounts/chat-accounts', () => ({
   listChatAccounts: jest.fn(),
-  switchChatAccount: jest.fn(),
   unlinkChatAccount: jest.fn(),
 }));
 
 jest.mock('../../../../src/accounts/link', () => ({ startAccountLink: jest.fn() }));
 
-const mockSessions = {
-  getSessionInstanceUrl: jest.fn(),
-  setSessionInstanceUrl: jest.fn(),
-};
-jest.mock('../../../../src/session-manager', () => ({ getSessionManager: () => mockSessions }));
+const mockToolsListChanged = jest.fn();
+jest.mock('../../../../src/session-manager', () => ({
+  getSessionManager: () => ({ notifyToolsListChanged: mockToolsListChanged }),
+}));
 
-import type { Server } from '@modelcontextprotocol/server';
+import { isInputRequiredResult, type Server } from '@modelcontextprotocol/server';
 import {
   handleLinkAccount,
   handleListAccounts,
-  handleSwitchAccount,
   handleUnlinkAccount,
+  type AccountLinkResult,
 } from '../../../../src/entities/context/accounts';
-import {
-  listChatAccounts,
-  switchChatAccount,
-  unlinkChatAccount,
-} from '../../../../src/accounts/chat-accounts';
+import { listChatAccounts, unlinkChatAccount } from '../../../../src/accounts/chat-accounts';
 import { startAccountLink } from '../../../../src/accounts/link';
 import { runWithCaller, type Caller } from '../../../../src/configuration/caller';
-import { runWithMcpServer } from '../../../../src/mcp-server-context';
+import { runWithMcpServer, type RequestRound } from '../../../../src/mcp-server-context';
 import { HANDLER_TIMEOUT_MS } from '../../../../src/config';
 
 const mockList = listChatAccounts as jest.MockedFunction<typeof listChatAccounts>;
-const mockSwitch = switchChatAccount as jest.MockedFunction<typeof switchChatAccount>;
 const mockUnlink = unlinkChatAccount as jest.MockedFunction<typeof unlinkChatAccount>;
 const mockStart = startAccountLink as jest.MockedFunction<typeof startAccountLink>;
 
@@ -44,7 +38,6 @@ const personal = {
   label: 'alice-personal @ GitLab.com',
   instanceUrl: 'https://gitlab.com',
   primary: false,
-  active: true,
 };
 
 function caller(sessionKey: string): Caller {
@@ -69,8 +62,21 @@ function inChat<T>(
   sessionKey: string,
   server: ReturnType<typeof fakeServer>,
   fn: () => Promise<T>,
+  round?: RequestRound,
 ) {
-  return runWithMcpServer(server as unknown as Server, () => runWithCaller(caller(sessionKey), fn));
+  return runWithMcpServer(
+    server as unknown as Server,
+    () => runWithCaller(caller(sessionKey), fn),
+    undefined,
+    round,
+  );
+}
+
+/** The link a call answered with; a request for input fails the test. */
+async function linked(result: Promise<unknown>): Promise<AccountLinkResult> {
+  const value = await result;
+  expect(isInputRequiredResult(value)).toBe(false);
+  return value as AccountLinkResult;
 }
 
 describe('manage_context account actions', () => {
@@ -78,84 +84,11 @@ describe('manage_context account actions', () => {
     jest.clearAllMocks();
   });
 
-  it('lists the accounts of the calling chat', async () => {
+  it("lists the accounts of the request's authorization", async () => {
     mockList.mockResolvedValue([personal]);
 
     expect(await inChat('chat-1', fakeServer(), () => handleListAccounts())).toEqual([personal]);
-    expect(mockList).toHaveBeenCalledWith('chat-1');
-  });
-
-  // A session moved to another instance is told by the session manager; telling it here
-  // too would make the client fetch the list twice.
-  it('lets the session manager announce a switch to another instance', async () => {
-    mockSwitch.mockResolvedValue(personal);
-    mockSessions.getSessionInstanceUrl.mockReturnValue('https://git.corp.example.com');
-    const server = fakeServer();
-
-    const result = await inChat('chat-1', server, () =>
-      handleSwitchAccount({ action: 'switch_account', account: personal.id }),
-    );
-
-    expect(mockSwitch).toHaveBeenCalledWith('chat-1', personal.id);
-    expect(mockSessions.setSessionInstanceUrl).toHaveBeenCalledWith('chat-1', 'https://gitlab.com');
-    expect(server.sendToolListChanged).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ success: true, account: personal });
-    expect(result.message).toContain('other chats keep their account');
-  });
-
-  // Another account on the same instance can have other permissions: the list still changes.
-  it('announces a switch that keeps the instance itself', async () => {
-    mockSwitch.mockResolvedValue({ ...personal, instanceUrl: 'https://git.corp.example.com' });
-    mockSessions.getSessionInstanceUrl.mockReturnValue('https://git.corp.example.com');
-    const server = fakeServer();
-
-    await inChat('chat-1', server, () =>
-      handleSwitchAccount({ action: 'switch_account', account: personal.id }),
-    );
-
-    expect(mockSessions.setSessionInstanceUrl).not.toHaveBeenCalled();
-    expect(server.sendToolListChanged).toHaveBeenCalledTimes(1);
-  });
-
-  it('announces a switch of the sessionless stdio chat', async () => {
-    mockSwitch.mockResolvedValue(personal);
-    mockSessions.getSessionInstanceUrl.mockReturnValue(undefined);
-    const server = fakeServer();
-
-    await inChat('stdio', server, () =>
-      handleSwitchAccount({ action: 'switch_account', account: personal.id }),
-    );
-
-    expect(server.sendToolListChanged).toHaveBeenCalledTimes(1);
-  });
-
-  // The announcement is best effort: a client that cannot take it still has the switch.
-  it('switches when the tool list change cannot be announced', async () => {
-    mockSwitch.mockResolvedValue(personal);
-    mockSessions.getSessionInstanceUrl.mockReturnValue(undefined);
-    const server = fakeServer();
-    server.sendToolListChanged.mockRejectedValueOnce(new Error('transport closed'));
-
-    const result = await inChat('stdio', server, () =>
-      handleSwitchAccount({ action: 'switch_account', account: personal.id }),
-    );
-
-    expect(result).toMatchObject({ success: true, account: personal });
-  });
-
-  // Without a caller (no chat of its own) there is no session to move: the switch is
-  // announced to the client directly.
-  it('announces a switch made without a chat session', async () => {
-    mockSwitch.mockResolvedValue(personal);
-    const server = fakeServer();
-
-    await runWithMcpServer(server as unknown as Server, () =>
-      handleSwitchAccount({ action: 'switch_account', account: personal.id }),
-    );
-
-    expect(mockSwitch).toHaveBeenCalledWith(undefined, personal.id);
-    expect(mockSessions.getSessionInstanceUrl).not.toHaveBeenCalled();
-    expect(server.sendToolListChanged).toHaveBeenCalledTimes(1);
+    expect(mockList).toHaveBeenCalledWith();
   });
 
   describe('link_account', () => {
@@ -174,8 +107,10 @@ describe('manage_context account actions', () => {
       const server = fakeServer({ elicitation: { url: {} } });
       server.elicitInput.mockResolvedValue({ action: 'accept' });
 
-      const result = await inChat('chat-1', server, () =>
-        handleLinkAccount({ action: 'link_account', instance: 'https://gitlab.com' }),
+      const result = await linked(
+        inChat('chat-1', server, () =>
+          handleLinkAccount({ action: 'link_account', instance: 'https://gitlab.com' }),
+        ),
       );
 
       // The link keeps the elicitation and the chat that asked, to tell it when it completes.
@@ -205,8 +140,8 @@ describe('manage_context account actions', () => {
     it('names an instance without a label by its URL', async () => {
       mockStart.mockResolvedValueOnce({ ...start, instanceLabel: undefined });
 
-      const result = await inChat('chat-1', fakeServer(), () =>
-        handleLinkAccount({ action: 'link_account' }),
+      const result = await linked(
+        inChat('chat-1', fakeServer(), () => handleLinkAccount({ action: 'link_account' })),
       );
 
       expect(result.message).toContain('on https://gitlab.com');
@@ -228,12 +163,13 @@ describe('manage_context account actions', () => {
     it('returns the link for the user when the client cannot open it', async () => {
       const server = fakeServer({ elicitation: { form: {} } });
 
-      const result = await inChat('chat-1', server, () =>
-        handleLinkAccount({ action: 'link_account' }),
+      const result = await linked(
+        inChat('chat-1', server, () => handleLinkAccount({ action: 'link_account' })),
       );
 
-      // No elicitation to complete later.
-      expect(mockStart).toHaveBeenCalledWith(undefined, undefined);
+      // No elicitation to complete later, but the chat is still told of its new tool list:
+      // linking adds the `account` argument it would otherwise not know about.
+      expect(mockStart).toHaveBeenCalledWith(undefined, { mcpSessionId: 'chat-1' });
       expect(server.elicitInput).not.toHaveBeenCalled();
       expect(result).toMatchObject({ url: start.url, opened: false });
       expect(result.message).toContain('Open the link in the browser');
@@ -245,30 +181,142 @@ describe('manage_context account actions', () => {
       const failing = fakeServer({ elicitation: { url: {} } });
       failing.elicitInput.mockRejectedValue(new Error('client went away'));
 
-      const declined = await inChat('chat-1', declining, () =>
-        handleLinkAccount({ action: 'link_account' }),
+      const declined = await linked(
+        inChat('chat-1', declining, () => handleLinkAccount({ action: 'link_account' })),
       );
-      const failed = await inChat('chat-1', failing, () =>
-        handleLinkAccount({ action: 'link_account' }),
+      const failed = await linked(
+        inChat('chat-1', failing, () => handleLinkAccount({ action: 'link_account' })),
       );
 
       expect(declined.opened).toBe(false);
       expect(failed.opened).toBe(false);
       expect(failed.url).toBe(start.url);
     });
+
+    // A 2026-07-28 request has no server-to-client requests: the call returns the request
+    // to open the page, and the client calls again with the answer and the echoed link.
+    describe('on the 2026-07-28 protocol', () => {
+      const link = {
+        url: start.url,
+        instanceUrl: start.instanceUrl,
+        instanceLabel: start.instanceLabel,
+        expiresAt: '2026-10-17T12:10:00.000Z',
+      };
+      const opensLinks = () => fakeServer({ elicitation: { url: {} } });
+
+      it('asks for the sign-in page to be opened through the round', async () => {
+        const server = opensLinks();
+
+        const result = await inChat(
+          'stdio',
+          server,
+          () => handleLinkAccount({ action: 'link_account', instance: 'https://gitlab.com' }),
+          { modern: true },
+        );
+
+        // No chat to tell later: the client learns the outcome on the repeated call.
+        expect(mockStart).toHaveBeenCalledWith('https://gitlab.com');
+        expect(server.elicitInput).not.toHaveBeenCalled();
+        expect(isInputRequiredResult(result)).toBe(true);
+        expect(result).toMatchObject({
+          inputRequests: {
+            open_link: {
+              method: 'elicitation/create',
+              params: {
+                mode: 'url',
+                url: start.url,
+                message: expect.stringContaining('GitLab.com'),
+              },
+            },
+          },
+        });
+        expect(JSON.parse((result as { requestState: string }).requestState)).toEqual(link);
+      });
+
+      it.each([
+        ['accept', true],
+        ['decline', false],
+      ] as const)('reports the echoed link once the user answered %s', async (action, opened) => {
+        const result = await linked(
+          inChat('stdio', opensLinks(), () => handleLinkAccount({ action: 'link_account' }), {
+            modern: true,
+            requestState: JSON.stringify(link),
+            inputResponses: { open_link: { action } },
+          }),
+        );
+
+        // The repeated call starts no second link.
+        expect(mockStart).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ ...link, opened });
+      });
+
+      it('names an instance without a label by its URL in the request to open the page', async () => {
+        mockStart.mockResolvedValueOnce({ ...start, instanceLabel: undefined });
+
+        const result = await inChat(
+          'stdio',
+          opensLinks(),
+          () => handleLinkAccount({ action: 'link_account' }),
+          { modern: true },
+        );
+
+        expect(result).toMatchObject({
+          inputRequests: {
+            open_link: { params: { message: expect.stringContaining('https://gitlab.com') } },
+          },
+        });
+      });
+
+      it('returns the link at once to a client that cannot open pages', async () => {
+        const result = await linked(
+          inChat('stdio', fakeServer(), () => handleLinkAccount({ action: 'link_account' }), {
+            modern: true,
+          }),
+        );
+
+        expect(result).toMatchObject({ ...link, opened: false });
+      });
+
+      // An echo that is not a link the server started is not trusted as one.
+      it.each(['not json', JSON.stringify({ url: 1 })])(
+        'starts a new link for a malformed echo %j',
+        async (requestState) => {
+          const result = await inChat(
+            'stdio',
+            opensLinks(),
+            () => handleLinkAccount({ action: 'link_account' }),
+            { modern: true, requestState },
+          );
+
+          expect(mockStart).toHaveBeenCalledTimes(1);
+          expect(isInputRequiredResult(result)).toBe(true);
+        },
+      );
+    });
   });
 
   // Revoking the grant ends this server's access, not a browser sign-in; the message says so.
   it('unlinks an account and says its OAuth grant was revoked', async () => {
-    mockUnlink.mockResolvedValue({ ...personal, active: false });
+    mockUnlink.mockResolvedValue(personal);
 
     const result = await inChat('chat-1', fakeServer(), () =>
       handleUnlinkAccount({ action: 'unlink_account', account: personal.id }),
     );
 
-    expect(mockUnlink).toHaveBeenCalledWith('chat-1', personal.id);
+    expect(mockUnlink).toHaveBeenCalledWith(personal.id);
+    // One account fewer may drop the `account` argument from that chat's tools.
+    expect(mockToolsListChanged).toHaveBeenCalledWith(['chat-1']);
     expect(result.message).toBe(
       "alice-personal @ GitLab.com is no longer linked; this server's access to it (its OAuth grant) was revoked.",
     );
+  });
+
+  // Without a chat the change still reaches the clients listening for tool list changes.
+  it('announces the change to no particular chat when the request has none', async () => {
+    mockUnlink.mockResolvedValue(personal);
+
+    await handleUnlinkAccount({ action: 'unlink_account', account: personal.id });
+
+    expect(mockToolsListChanged).toHaveBeenCalledWith([]);
   });
 });

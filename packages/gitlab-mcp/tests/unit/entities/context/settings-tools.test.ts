@@ -81,7 +81,7 @@ describe('settings tools', () => {
     const result = await run('open_settings_panel');
     expect(result.structuredContent).toEqual({ opened: true });
     expect((result.content[0] as { text: string }).text).toContain(
-      'get_settings, update_settings and manage_context set_scope',
+      'get_settings and update_settings',
     );
   });
 });

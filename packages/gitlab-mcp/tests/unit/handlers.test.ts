@@ -20,6 +20,7 @@ import { ConfigurationService } from '../../src/configuration/service';
 import { resolveCaller } from '../../src/configuration/caller';
 import { runWithTokenAccount } from '../../src/accounts/token-account';
 import * as chatAccounts from '../../src/accounts/chat-accounts';
+import * as projectPermissions from '../../src/configuration/project-permissions';
 import { compileProjection, ProjectionError } from '../../src/utils/jmespath-projection';
 import * as projectionWorker from '../../src/utils/jmespath-projection-worker';
 import * as schemaUtils from '../../src/utils/schema-utils';
@@ -212,15 +213,24 @@ function getRegisteredHandler(
   }
   const handler = call[1] as McpHandler;
   // The SDK always hands a handler its full context; tests name only what they vary
-  // (the session, an abort signal), and the rest takes the SDK's shape.
+  // (the session, an abort signal, a 2026-07-28 envelope and round), and the rest takes the
+  // SDK's shape.
   return (request, extra) => {
-    const { signal, mcpReq, ...rest } = (extra ?? {}) as {
+    const { signal, envelope, inputResponses, requestState, ...rest } = (extra ?? {}) as {
       signal?: AbortSignal;
-      mcpReq?: Record<string, unknown>;
+      envelope?: Record<string, unknown>;
+      inputResponses?: Record<string, unknown>;
+      requestState?: string;
     };
     return handler(request, {
       ...rest,
-      mcpReq: { id: 1, signal: signal ?? new AbortController().signal, ...mcpReq },
+      mcpReq: {
+        id: 1,
+        signal: signal ?? new AbortController().signal,
+        envelope,
+        inputResponses,
+        requestState: () => requestState,
+      },
     });
   };
 }
@@ -319,7 +329,13 @@ describe('handlers', () => {
       jest.useRealTimers();
     });
 
-    // Catalog construction must observe the chat's scoped namespace on its selected host.
+    /** tools/list of a request whose own account works on `url`. */
+    const listOnUrl = () =>
+      runWithTokenAccount({ instanceUrl: url, token: 'fixture' }, () =>
+        getRegisteredHandler(mockServer, 'tools/list')({}, { sessionId: 'namespace-chat' }),
+      );
+
+    // Catalog construction must observe the account's scoped namespace on its host.
     it('builds the catalog inside the selected namespace context', async () => {
       const { currentNamespaceTier } = await import('../../src/services/namespace-tier-context');
       mockSettings.set(`token:${url}`, {
@@ -333,7 +349,7 @@ describe('handlers', () => {
         tiers.push(currentNamespaceTier(url)?.tier);
         return [];
       });
-      await getRegisteredHandler(mockServer, 'tools/list')({}, { sessionId: 'namespace-chat' });
+      await listOnUrl();
       expect(lookup).toHaveBeenCalledWith('paid/project', 'project');
       expect(tiers).toEqual(['ultimate']);
       expect(currentNamespaceTier(url)).toBeUndefined();
@@ -391,10 +407,7 @@ describe('handlers', () => {
         settings: { scope: { type: 'project', path: 'outside/project', includeSubgroups: false } },
       });
       try {
-        const result = await getRegisteredHandler(mockServer, 'tools/list')(
-          {},
-          { sessionId: 'namespace-chat' },
-        );
+        const result = await listOnUrl();
         expect(result.tools).toEqual([expect.objectContaining({ name: 'test_tool' })]);
         expect(lookup).not.toHaveBeenCalled();
         expect(read).toHaveBeenCalledTimes(1);
@@ -425,10 +438,7 @@ describe('handlers', () => {
         ];
       });
       try {
-        const result = await getRegisteredHandler(mockServer, 'tools/list')(
-          {},
-          { sessionId: 'namespace-chat' },
-        );
+        const result = await listOnUrl();
         expect(result.tools).toEqual([expect.objectContaining({ name: 'test_tool' })]);
         expect(tiers).toEqual([null]);
         expect(lookup).not.toHaveBeenCalled();
@@ -696,65 +706,257 @@ describe('handlers', () => {
     // name it initialized with.
     it("chooses the schema mode by the client a 2026-07-28 request's envelope names", async () => {
       const mode = jest.spyOn(schemaUtils, 'getSchemaMode');
+      const envelope = { 'io.modelcontextprotocol/clientInfo': { name: 'mcp-inspector' } };
       try {
         mockServer.getClientVersion.mockReturnValue(undefined);
-        await listToolsHandler(
-          { method: 'tools/list' },
-          {
-            mcpReq: {
-              envelope: { 'io.modelcontextprotocol/clientInfo': { name: 'mcp-inspector' } },
-            },
-          },
-        );
+        await listToolsHandler({ method: 'tools/list' }, { envelope });
         expect(mode).toHaveBeenLastCalledWith('mcp-inspector');
 
         mockServer.getClientVersion.mockReturnValue({ name: 'claude-code', version: '1' });
-        await listToolsHandler(
-          { method: 'tools/list' },
-          {
-            mcpReq: {
-              envelope: { 'io.modelcontextprotocol/clientInfo': { name: 'mcp-inspector' } },
-            },
-          },
-        );
+        await listToolsHandler({ method: 'tools/list' }, { envelope });
         expect(mode).toHaveBeenLastCalledWith('claude-code');
       } finally {
         mode.mockRestore();
       }
     });
 
-    describe('per-session instance URL resolution (#398)', () => {
-      it('should pass session instanceUrl to getAllToolDefinitions when sessionId is provided', async () => {
-        // Session targeting a non-default instance
-        mockSessionManager.getSessionInstanceUrl.mockReturnValue('https://custom.gitlab.com');
+    // With several accounts a call chooses one by argument; with one there is nothing to
+    // choose and the schemas stay as they are. manage_context keeps its own `account`.
+    describe('account argument', () => {
+      const tools = [
+        {
+          name: 'browse_projects',
+          description: '',
+          inputSchema: { type: 'object', properties: { action: { type: 'string' } } },
+        },
+        {
+          name: 'manage_context',
+          description: '',
+          inputSchema: { type: 'object', properties: { account: { type: 'string' } } },
+        },
+      ];
 
-        await listToolsHandler({ method: 'tools/list' }, { sessionId: 'sess-abc' });
+      beforeEach(() => {
+        mockRegistryManager.getAllToolDefinitions.mockReturnValue(tools);
+      });
 
-        expect(mockSessionManager.getSessionInstanceUrl).toHaveBeenCalledWith('sess-abc');
-        expect(mockRegistryManager.getAllToolDefinitions).toHaveBeenCalledWith(
-          'https://custom.gitlab.com',
-          'flat',
+      /** The listed input properties of a tool. */
+      const properties = (tool: unknown): Record<string, unknown> =>
+        (tool as { inputSchema: { properties: Record<string, unknown> } }).inputSchema.properties;
+
+      it('offers the account ids of an authorization with several accounts', async () => {
+        const list = jest.spyOn(chatAccounts, 'listChatAccounts').mockResolvedValue([
+          { id: 'own', label: 'own', instanceUrl: 'https://gitlab.example.com', primary: true },
+          { id: 'linked', label: 'linked', instanceUrl: 'https://gitlab.com', primary: false },
+        ]);
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+          const [browse, context] = result.tools ?? [];
+
+          expect(properties(browse).account).toMatchObject({
+            type: 'string',
+            enum: ['own', 'linked'],
+          });
+          expect(properties(browse).action).toEqual({ type: 'string' });
+          expect(properties(context).account).toEqual({ type: 'string' });
+        } finally {
+          list.mockRestore();
+        }
+      });
+
+      // A tool without parameters of its own still gets the choice of account.
+      it('offers the account argument to a tool that declares no properties', async () => {
+        mockRegistryManager.getAllToolDefinitions.mockReturnValue([
+          { name: 'get_profile', description: '', inputSchema: { type: 'object' } },
+        ]);
+        const list = jest.spyOn(chatAccounts, 'listChatAccounts').mockResolvedValue([
+          { id: 'own', label: 'own', instanceUrl: 'https://gitlab.example.com', primary: true },
+          { id: 'linked', label: 'linked', instanceUrl: 'https://gitlab.com', primary: false },
+        ]);
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(Object.keys(properties(result.tools?.[0]))).toEqual(['account']);
+        } finally {
+          list.mockRestore();
+        }
+      });
+
+      // A discriminated schema closes each branch (additionalProperties: false): a property
+      // declared only at the root would let no branch accept a call naming its account.
+      it('offers the account argument in every branch of a discriminated schema', async () => {
+        const branch = (action: string) => ({
+          type: 'object',
+          properties: { action: { const: action }, project_id: { type: 'string' } },
+          required: ['action'],
+          additionalProperties: false,
+        });
+        mockRegistryManager.getAllToolDefinitions.mockReturnValue([
+          {
+            name: 'browse_refs',
+            description: '',
+            inputSchema: { type: 'object', oneOf: [branch('list'), branch('get')] },
+          },
+        ]);
+        const list = jest.spyOn(chatAccounts, 'listChatAccounts').mockResolvedValue([
+          { id: 'own', label: 'own', instanceUrl: 'https://gitlab.example.com', primary: true },
+          { id: 'linked', label: 'linked', instanceUrl: 'https://gitlab.com', primary: false },
+        ]);
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+          const schema = result.tools?.[0].inputSchema as {
+            oneOf: Array<{ properties: Record<string, unknown>; additionalProperties: boolean }>;
+          };
+
+          expect(schema.oneOf).toHaveLength(2);
+          for (const option of schema.oneOf) {
+            expect(option.properties.account).toMatchObject({
+              type: 'string',
+              enum: ['own', 'linked'],
+            });
+            expect(option.additionalProperties).toBe(false);
+          }
+        } finally {
+          list.mockRestore();
+        }
+      });
+
+      it.each([
+        [
+          'a single account',
+          () =>
+            Promise.resolve([
+              { id: 'own', label: 'own', instanceUrl: 'https://gitlab.example.com', primary: true },
+            ]),
+        ],
+        [
+          'no signed-in account',
+          () => Promise.reject(new chatAccounts.AccountUnavailableError('not signed in')),
+        ],
+      ])('offers no account argument with %s', async (_case, accounts) => {
+        const list = jest.spyOn(chatAccounts, 'listChatAccounts').mockImplementation(accounts);
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(properties(result.tools?.[0])).not.toHaveProperty('account');
+        } finally {
+          list.mockRestore();
+        }
+      });
+
+      // The account list only adds an optional argument: like the settings and rights reads,
+      // a failure to read it lists the tools without it instead of failing tools/list.
+      it('lists the tools without the account argument when the accounts cannot be read', async () => {
+        const { logWarn } = jest.requireMock<{ logWarn: jest.Mock }>('../../src/logger');
+        const error = new Error('database down');
+        const list = jest.spyOn(chatAccounts, 'listChatAccounts').mockRejectedValue(error);
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(properties(result.tools?.[0])).not.toHaveProperty('account');
+          expect(logWarn).toHaveBeenCalledWith('Could not list the accounts for the tool list', {
+            err: error,
+          });
+        } finally {
+          list.mockRestore();
+        }
+      });
+    });
+
+    // The account's rights narrow what is listed; reading them is visibility only, so a
+    // failed read lists what the settings allow.
+    describe('account rights', () => {
+      const tools = [
+        {
+          name: 'browse_projects',
+          description: '',
+          inputSchema: { type: 'object', properties: {} },
+        },
+        {
+          name: 'manage_project',
+          description: '',
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ];
+
+      beforeEach(() => {
+        mockRegistryManager.getAllToolDefinitions.mockReturnValue(tools);
+      });
+
+      it('lists with the policy narrowed by the rights', async () => {
+        mockRegistryManager.isReadOnlyTool.mockImplementation((name: string) =>
+          name.startsWith('browse_'),
         );
+        const limits = jest
+          .spyOn(projectPermissions, 'withPermissionLimits')
+          .mockImplementation(async (policy) => ({ ...policy, readOnly: true }));
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(result.tools?.map((t) => t.name)).toEqual(['browse_projects']);
+          expect(limits).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ instanceUrl: 'https://gitlab.example.com' }),
+          );
+        } finally {
+          limits.mockRestore();
+        }
       });
 
-      it('should pass undefined to getAllToolDefinitions when sessionId is absent (registry resolves via OAuth context chain)', async () => {
-        // No extra.sessionId (e.g. stdio transport) — pass undefined so registry resolves
-        // via OAuth context URL → current URL → GITLAB_BASE_URL chain (#398).
-        await listToolsHandler({ method: 'tools/list' });
+      it('lists what the settings allow when the rights cannot be read', async () => {
+        const limits = jest
+          .spyOn(projectPermissions, 'withPermissionLimits')
+          .mockRejectedValue(new Error('graphql down'));
+        try {
+          const result = await listToolsHandler({ method: 'tools/list' }, {});
 
-        expect(mockSessionManager.getSessionInstanceUrl).not.toHaveBeenCalled();
-        expect(mockRegistryManager.getAllToolDefinitions).toHaveBeenCalledWith(undefined, 'flat');
+          expect(result.tools?.map((t) => t.name)).toEqual(['browse_projects', 'manage_project']);
+        } finally {
+          limits.mockRestore();
+        }
       });
+    });
 
-      it('should pass undefined to getAllToolDefinitions for unknown/expired sessionId (registry resolves via OAuth context chain)', async () => {
-        // SessionManager always sets instanceUrl on createSession(); undefined from
-        // getSessionInstanceUrl means the sessionId is unknown or expired. Pass it
-        // through so the registry's resolution chain is not short-circuited (#398).
-        mockSessionManager.getSessionInstanceUrl.mockReturnValue(undefined);
+    // The list may vary by authorization, never by connection (protocol 2026-07-28): it is
+    // built for the instance of the request's own account, whatever its session recorded.
+    describe("instance of the request's own account", () => {
+      it.each([[{ sessionId: 'sess-abc' }], [{}]])(
+        'lists the instance of the request, not of its session %j',
+        async (extra) => {
+          mockSessionManager.getSessionInstanceUrl.mockReturnValue('https://custom.gitlab.com');
 
-        await listToolsHandler({ method: 'tools/list' }, { sessionId: 'new-sess' });
+          await listToolsHandler({ method: 'tools/list' }, extra);
 
-        expect(mockRegistryManager.getAllToolDefinitions).toHaveBeenCalledWith(undefined, 'flat');
+          expect(mockSessionManager.getSessionInstanceUrl).not.toHaveBeenCalled();
+          expect(mockRegistryManager.getAllToolDefinitions).toHaveBeenCalledWith(
+            'https://gitlab.example.com',
+            'flat',
+          );
+        },
+      );
+
+      // An OAuth request lists for its token: the token's instance and the scopes it grants.
+      it("lists an OAuth request for its token's instance and scopes", async () => {
+        const oauth = require('../../src/oauth/index');
+        oauth.isOAuthEnabled.mockReturnValue(true);
+        oauth.getGitLabApiUrlFromContext.mockReturnValue('https://oauth.gitlab.example.com');
+        oauth.getTokenContext.mockReturnValue({
+          gitlabToken: 'fixture-only',
+          gitlabScopes: ['read_api'],
+        });
+        try {
+          await listToolsHandler({ method: 'tools/list' }, {});
+
+          expect(mockRegistryManager.getAllToolDefinitions).toHaveBeenCalledWith(
+            'https://oauth.gitlab.example.com',
+            'flat',
+            ['read_api'],
+          );
+        } finally {
+          oauth.isOAuthEnabled.mockReturnValue(false);
+          oauth.getGitLabApiUrlFromContext.mockReturnValue(undefined);
+          oauth.getTokenContext.mockReturnValue(null);
+        }
       });
     });
   });
@@ -814,10 +1016,8 @@ describe('handlers', () => {
       );
     });
 
-    // Account actions run as the connection's own account, not the one the chat switched
-    // to: pinning the session to that account's instance would list the wrong instance's
-    // tools until the next ordinary call.
-    it('keeps the session instance when a call manages accounts', async () => {
+    // Account actions run as the request's own account, so they record its instance.
+    it("records the request's own instance for a call managing accounts", async () => {
       mockRegistryManager.executeTool.mockResolvedValue({ accounts: [] });
 
       await callToolHandler(
@@ -825,7 +1025,40 @@ describe('handlers', () => {
         { sessionId: 'sess-xyz' },
       );
 
-      expect(mockSessionManager.setSessionInstanceUrl).not.toHaveBeenCalled();
+      expect(mockSessionManager.setSessionInstanceUrl).toHaveBeenCalledWith(
+        'sess-xyz',
+        'https://gitlab.example.com',
+      );
+    });
+
+    // A call naming another account runs on that account's instance; recording it would
+    // move the session's health notifications to an instance it does not belong to.
+    it('does not record the instance of a call naming another account', async () => {
+      const resolve = jest
+        .spyOn(chatAccounts, 'withAccount')
+        .mockImplementation((_account, fn) =>
+          runWithTokenAccount({ instanceUrl: 'https://gitlab.com', token: 'linked' }, fn),
+        );
+      try {
+        await callToolHandler(
+          {
+            params: {
+              name: 'browse_merge_requests',
+              arguments: { action: 'list', account: 'https://gitlab.com' },
+            },
+          },
+          { sessionId: 'sess-xyz' },
+        );
+
+        expect(mockSessionManager.setSessionInstanceUrl).not.toHaveBeenCalled();
+        expect(mockRegistryManager.executeTool).toHaveBeenCalledWith(
+          'browse_merge_requests',
+          { action: 'list' },
+          'https://gitlab.com',
+        );
+      } finally {
+        resolve.mockRestore();
+      }
     });
 
     it('should not update session instanceUrl when sessionId is absent (#398)', async () => {
@@ -2520,11 +2753,11 @@ describe('handlers', () => {
       expect(mockHealthMonitor.reportError).not.toHaveBeenCalled();
     }, 5000);
 
-    // Resolving the chat's account (a token refresh, a wait for another replica's refresh
+    // Resolving the call's account (a token refresh, a wait for another replica's refresh
     // lease) is part of the call: the timeout bounds it too.
     it('times out a call whose account resolution does not finish', async () => {
       const resolve = jest
-        .spyOn(chatAccounts, 'withChatAccount')
+        .spyOn(chatAccounts, 'withAccount')
         .mockImplementation(() => new Promise<never>(() => {}));
       try {
         const result = await callToolHandler(
@@ -2544,8 +2777,8 @@ describe('handlers', () => {
     it('does not run the tool once the call timed out during account resolution', async () => {
       let resumeResolution!: () => void;
       const resolve = jest
-        .spyOn(chatAccounts, 'withChatAccount')
-        .mockImplementation(async (_sessionId, fn) => {
+        .spyOn(chatAccounts, 'withAccount')
+        .mockImplementation(async (_account, fn) => {
           await new Promise<void>((done) => {
             resumeResolution = done;
           });
@@ -2573,7 +2806,7 @@ describe('handlers', () => {
     // the failure is logged, never left as an unhandled rejection.
     it('settles an account resolution that fails after the call timed out', async () => {
       let failResolution!: () => void;
-      const resolve = jest.spyOn(chatAccounts, 'withChatAccount').mockImplementation(
+      const resolve = jest.spyOn(chatAccounts, 'withAccount').mockImplementation(
         () =>
           new Promise<never>((_ok, fail) => {
             failResolution = () => fail(new chatAccounts.AccountUnavailableError('gone'));
@@ -2603,7 +2836,7 @@ describe('handlers', () => {
     // surfaces as the request's error.
     it('surfaces a failure of the account resolution that is not an unusable account', async () => {
       const resolve = jest
-        .spyOn(chatAccounts, 'withChatAccount')
+        .spyOn(chatAccounts, 'withAccount')
         .mockRejectedValueOnce(new Error('settings store down'));
       try {
         await expect(
@@ -3562,10 +3795,10 @@ describe('handlers', () => {
     });
 
     // Clearing a personal working scope must never remove the operator's project restriction.
-    it('keeps the operator allowlist when the caller selects everywhere', async () => {
+    it('keeps the operator allowlist when the caller works everywhere', async () => {
       runtimeConfig.GITLAB_ALLOWED_PROJECT_IDS.push('1');
       try {
-        await service().updateSession(staticCaller(), { scope: 'everywhere' });
+        await service().updateAccount(staticCaller(), { scope: null });
         const result = await callToolHandler(
           { params: { name: 'browse_projects', arguments: { action: 'get', project_id: '2' } } },
           { sessionId: 'sess-1' },
@@ -3707,7 +3940,7 @@ describe('handlers', () => {
           'manage_todos:mark_done',
         ],
       };
-      await service().updateSession(staticCaller(), { preset: 'guarded' });
+      await service().updateAccount(staticCaller(), { preset: 'guarded' });
 
       const result = await listToolsHandler({}, { sessionId: 'sess-1' });
 
@@ -3722,22 +3955,9 @@ describe('handlers', () => {
       });
     });
 
-    // A sessionless static-token chat (stdio) that switched to another configured instance:
-    // the list is filtered with that instance's settings, not the startup one's.
-    it('lists a sessionless caller with the settings of the instance it switched to', async () => {
-      const switched = 'https://other.example.com';
-      await service().updateAccount(resolveCaller(undefined, switched), { readOnly: true });
-
-      const result = await runWithTokenAccount({ instanceUrl: switched, token: 'other' }, () =>
-        listToolsHandler({}, {}),
-      );
-
-      expect(result.tools?.map((t) => t.name)).toEqual(['browse_merge_requests', 'manage_context']);
-    });
-
-    // Another chat initializing a configured instance moves the connection manager's latest
-    // instance; a chat that did not switch keeps its own instance and settings.
-    it('keeps a chat that did not switch on the server instance', async () => {
+    // A call naming another configured instance initializes it and moves the connection
+    // manager's latest instance; the list still follows the request's own account.
+    it("lists with the settings of the request's own instance, not the latest one used", async () => {
       mockConnectionManager.getCurrentInstanceUrl.mockReturnValue('https://other.example.com');
       try {
         await service().updateAccount(resolveCaller(undefined, 'https://other.example.com'), {
@@ -3752,30 +3972,12 @@ describe('handlers', () => {
       }
     });
 
-    // A chat whose chosen account cannot be used lists the connection's own tools, so it
-    // still sees manage_context to switch away; other failures of the list surface.
-    it('lists the connection tools while the chosen account cannot be used', async () => {
+    // A linked account that became unusable (unlinked, token removed, grant revoked) refuses
+    // the calls naming it, with the reason; the account actions run as the request's own
+    // account, so the broken one can still be unlinked.
+    it("refuses a call naming an unusable account and runs account actions as the request's own", async () => {
       const resolve = jest
-        .spyOn(chatAccounts, 'withChatAccount')
-        .mockRejectedValueOnce(new chatAccounts.AccountUnavailableError('account gone'))
-        .mockRejectedValueOnce(new Error('settings store down'));
-
-      try {
-        const result = await listToolsHandler({}, { sessionId: 'sess-1' });
-        expect(result.tools?.map((t) => t.name)).toContain('manage_context');
-        await expect(listToolsHandler({}, { sessionId: 'sess-1' })).rejects.toThrow(
-          'settings store down',
-        );
-      } finally {
-        resolve.mockRestore();
-      }
-    });
-
-    // A chat whose chosen account became unusable (unlinked, token removed, grant revoked)
-    // can still list, switch, link and unlink accounts; every other call is refused.
-    it('runs the account actions of a chat whose chosen account cannot be used', async () => {
-      const resolve = jest
-        .spyOn(chatAccounts, 'withChatAccount')
+        .spyOn(chatAccounts, 'withAccount')
         .mockRejectedValue(new chatAccounts.AccountUnavailableError('account gone'));
       mockRegistryManager.executeTool.mockResolvedValue({ success: true });
 
@@ -3784,36 +3986,142 @@ describe('handlers', () => {
           {
             params: {
               name: 'manage_context',
-              arguments: { action: 'switch_account', account: 'gitlab:1' },
+              arguments: { action: 'unlink_account', account: 'gitlab:1' },
             },
           },
           { sessionId: 'sess-1' },
         );
         expect(recovery.isError).toBeUndefined();
-        // It runs on the connection's own instance, never the unusable account's.
+        // manage_context keeps its own account argument (the one to unlink) as it is.
         expect(mockRegistryManager.executeTool).toHaveBeenCalledWith(
           'manage_context',
-          expect.objectContaining({ action: 'switch_account' }),
+          { action: 'unlink_account', account: 'gitlab:1' },
           'https://gitlab.example.com',
           undefined,
         );
+        expect(resolve).not.toHaveBeenCalled();
 
         mockRegistryManager.executeTool.mockClear();
         const refused = await callToolHandler(
-          { params: { name: 'browse_merge_requests', arguments: { action: 'list' } } },
+          {
+            params: {
+              name: 'browse_merge_requests',
+              arguments: { action: 'list', account: 'gitlab:1' },
+            },
+          },
           { sessionId: 'sess-1' },
         );
         expect(refused.isError).toBe(true);
         expect(refused.content?.[0].text).toContain('account gone');
+        expect(resolve).toHaveBeenCalledWith('gitlab:1', expect.any(Function));
         expect(mockRegistryManager.executeTool).not.toHaveBeenCalled();
       } finally {
         resolve.mockRestore();
       }
     });
 
+    // The account argument chooses who runs the call; it is not a parameter of the tool.
+    it('runs a call as the account it names, without passing the argument to the tool', async () => {
+      const resolve = jest
+        .spyOn(chatAccounts, 'withAccount')
+        .mockImplementation(async (_account, fn) => fn());
+      mockRegistryManager.executeTool.mockResolvedValue({ success: true });
+
+      try {
+        await callToolHandler(
+          {
+            params: {
+              name: 'browse_merge_requests',
+              arguments: { action: 'list', account: 'gitlab:2' },
+            },
+          },
+          { sessionId: 'sess-1' },
+        );
+
+        expect(resolve).toHaveBeenCalledWith('gitlab:2', expect.any(Function));
+        expect(mockRegistryManager.executeTool).toHaveBeenCalledWith(
+          'browse_merge_requests',
+          { action: 'list' },
+          expect.anything(),
+        );
+      } finally {
+        resolve.mockRestore();
+      }
+    });
+
+    // The settings panel shows the context of the account it configures: show runs as the
+    // account it names, while unlink_account keeps `account` as the one to remove.
+    it('shows the context of the account a show call names', async () => {
+      const resolve = jest
+        .spyOn(chatAccounts, 'withAccount')
+        .mockImplementation(async (_account, fn) => fn());
+      mockRegistryManager.executeTool.mockResolvedValue({ success: true });
+
+      try {
+        await callToolHandler(
+          {
+            params: { name: 'manage_context', arguments: { action: 'show', account: 'gitlab:2' } },
+          },
+          { sessionId: 'sess-1' },
+        );
+
+        expect(resolve).toHaveBeenCalledWith('gitlab:2', expect.any(Function));
+        expect(mockRegistryManager.executeTool).toHaveBeenCalledWith(
+          'manage_context',
+          { action: 'show' },
+          expect.anything(),
+        );
+      } finally {
+        resolve.mockRestore();
+      }
+    });
+
+    // A right the account lacks is named before the call reaches GitLab.
+    it('refuses a call the account has no right for, without running it', async () => {
+      const check = jest.spyOn(projectPermissions, 'permissionRejection').mockResolvedValue({
+        action: 'create_branch',
+        message: "'manage_ref create_branch' needs the pushCode permission",
+      });
+      try {
+        const result = await callToolHandler(
+          {
+            params: {
+              name: 'manage_ref',
+              arguments: { action: 'create_branch', project_id: 'team/app' },
+            },
+          },
+          { sessionId: 'sess-1' },
+        );
+
+        expect(result.isError).toBe(true);
+        expect(result.content?.[0].text).toContain('needs the pushCode permission');
+        expect(check).toHaveBeenCalledWith('manage_ref', {
+          action: 'create_branch',
+          project_id: 'team/app',
+        });
+        expect(mockRegistryManager.executeTool).not.toHaveBeenCalled();
+      } finally {
+        check.mockRestore();
+      }
+    });
+
+    // A malformed choice must never be read as "the request's own account".
+    it.each([[''], [42], [null]])('refuses the account argument %j', async (account) => {
+      const result = await callToolHandler(
+        {
+          params: { name: 'browse_merge_requests', arguments: { action: 'list', account } },
+        },
+        { sessionId: 'sess-1' },
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content?.[0].text).toContain("'account' must be an account id");
+      expect(mockRegistryManager.executeTool).not.toHaveBeenCalled();
+    });
+
     // The connection's instance fails to start while the health monitor still reports it
-    // reachable: listing and switching accounts need no GitLab connection, so the chat can
-    // still move to an account that works.
+    // reachable: listing and unlinking accounts need no GitLab connection, so the user can
+    // still manage them.
     it('runs the account actions when the instance cannot be initialized', async () => {
       mockConnectionManager.isConnected.mockReturnValue(false);
       mockConnectionManager.initialize.mockRejectedValue(new Error('Connection failed'));
@@ -3846,7 +4154,7 @@ describe('handlers', () => {
 
     // Reorder is a write even though it changes neither content nor labels.
     it('refuses direct reorder in read-only mode before any lookup or mutation', async () => {
-      await service().updateSession(staticCaller(), { readOnly: true });
+      await service().updateAccount(staticCaller(), { readOnly: true });
       const result = await callToolHandler(
         {
           params: {
@@ -3865,7 +4173,7 @@ describe('handlers', () => {
     // A hidden or stale client action must still respect the preset on direct invocation.
     it('refuses reorder when the preset denies it before calling GitLab', async () => {
       mockPresets.reorderDenied = { denied_actions: ['manage_work_item:reorder'] };
-      await service().updateSession(staticCaller(), { preset: 'reorderDenied' });
+      await service().updateAccount(staticCaller(), { preset: 'reorderDenied' });
       const result = await callToolHandler(
         {
           params: {
@@ -3882,7 +4190,7 @@ describe('handlers', () => {
     });
 
     it('refuses a direct call to a write tool in read-only mode without running it', async () => {
-      await service().updateSession(staticCaller(), { readOnly: true });
+      await service().updateAccount(staticCaller(), { readOnly: true });
 
       const result = await callToolHandler(
         { params: { name: 'manage_merge_request', arguments: { action: 'merge' } } },
@@ -3925,7 +4233,7 @@ describe('handlers', () => {
     });
 
     it('names only the tool when a refused call has no action', async () => {
-      await service().updateSession(staticCaller(), { readOnly: true });
+      await service().updateAccount(staticCaller(), { readOnly: true });
 
       const result = await callToolHandler(
         { params: { name: 'manage_merge_request', arguments: {} } },
@@ -4095,17 +4403,20 @@ describe('handlers', () => {
       }
     });
 
-    // Another chat of the same account keeps its own session settings.
-    it('applies a session override to its own session only', async () => {
-      await service().updateSession(staticCaller(), { readOnly: true });
+    // No chat state: a setting of the account applies to every chat of it, whichever
+    // session the request arrives on (or none, on the 2026-07-28 protocol).
+    it('applies the account settings to every session of the account', async () => {
+      await service().updateAccount(staticCaller(), { readOnly: true });
 
-      const other = await callToolHandler(
-        { params: { name: 'manage_merge_request', arguments: { action: 'merge' } } },
-        { sessionId: 'sess-2' },
-      );
-
-      expect(other.isError).toBeFalsy();
-      expect(mockRegistryManager.executeTool).toHaveBeenCalledTimes(1);
+      for (const sessionId of ['sess-2', undefined]) {
+        const other = await callToolHandler(
+          { params: { name: 'manage_merge_request', arguments: { action: 'merge' } } },
+          { sessionId },
+        );
+        expect(other.isError).toBe(true);
+        expect(other.content?.[0].text).toContain('read-only mode is on');
+      }
+      expect(mockRegistryManager.executeTool).not.toHaveBeenCalled();
     });
 
     // Running a call without knowing the caller's restrictions could bypass them.
@@ -4136,6 +4447,38 @@ describe('handlers', () => {
       );
 
       expect(seen).toMatchObject({ sessionKey: 'sess-1', oauth: false });
+    });
+
+    // A tool that asks for input on 2026-07-28 reads the round it runs in: the era comes
+    // from the request's envelope, the answers and its echoed state from the repeated call.
+    it.each([
+      [{}, { modern: false }],
+      [
+        {
+          envelope: { protocolVersion: '2026-07-28' },
+          inputResponses: { open_link: { action: 'accept' } },
+          requestState: '{"url":"x"}',
+        },
+        {
+          modern: true,
+          inputResponses: { open_link: { action: 'accept' } },
+          requestState: '{"url":"x"}',
+        },
+      ],
+    ])('runs the tool inside the round of its request %#', async (extra, round) => {
+      const { currentRequestRound } = jest.requireActual('../../src/mcp-server-context');
+      let seen: unknown;
+      mockRegistryManager.executeTool.mockImplementation(async () => {
+        seen = currentRequestRound();
+        return { ok: true };
+      });
+
+      await callToolHandler(
+        { params: { name: 'manage_context', arguments: { action: 'show' } } },
+        { sessionId: 'sess-1', ...extra },
+      );
+
+      expect(seen).toEqual(expect.objectContaining(round));
     });
 
     // A listing that names no target reads everything the account sees; in a scoped
@@ -4442,7 +4785,7 @@ describe('handlers', () => {
     // A project search has no projects scope: a mixed scope's groups search their projects,
     // and its own projects answer when they match.
     it('composes a global search of projects across a mixed scope', async () => {
-      await service().updateSession(staticCaller(), { preset: 'mixed' });
+      await service().updateAccount(staticCaller(), { preset: 'mixed' });
       mockPresets.mixed = { scope: { project: 'team/app', groups: ['other'] } };
       const project = {
         id: 1,
@@ -4477,7 +4820,7 @@ describe('handlers', () => {
     // Each project of the scope answers an issue search itself, so the global search is
     // composed from their searches instead of refused.
     it('composes a global issue search across a scope of several projects', async () => {
-      await service().updateSession(staticCaller(), { preset: 'several' });
+      await service().updateAccount(staticCaller(), { preset: 'several' });
       mockPresets.several = { scope: { projects: ['team/app', 'other/api'] } };
       mockRegistryManager.executeTool.mockResolvedValue({ scope: 'issues', results: [] });
 

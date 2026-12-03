@@ -3,6 +3,7 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { gzipSync } from 'zlib';
 import type { RequestHandler } from 'express';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { Server } from '@modelcontextprotocol/server';
 import type { Transport } from '@modelcontextprotocol/server';
 
@@ -106,6 +107,7 @@ jest.mock('../../src/session-manager', () => {
     createMcpServer: async () => toolServer(),
     getSessionManager: () => ({
       start: jest.fn(),
+      setListenNotifier: jest.fn(),
       touchSession: jest.fn(),
       removeSession: async (id: string) => {
         const server = mockServers.get(id);
@@ -262,6 +264,22 @@ describe('request bodies', () => {
     });
   });
 
+  // A body the JSON parser skips (not JSON) is still read to tell the protocol era apart:
+  // one above the limit is the client's error, never a server failure.
+  it('answers 413 for an oversized body that is not JSON', async () => {
+    await start(512);
+    const response = await post(await endpoint(), 'x'.repeat(513), {
+      'Content-Type': 'text/plain',
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: expect.stringMatching(/512.*MCP_REQUEST_BODY_LIMIT/) },
+    });
+    expect(mockToolCall).not.toHaveBeenCalled();
+  });
+
   // Parser errors other than size must keep their status rather than reaching the SDK.
   it('rejects malformed JSON with HTTP 400', async () => {
     await start();
@@ -369,6 +387,31 @@ it('does not open an SSE stream at /sse', async () => {
   const response = await fetch(baseUrl + '/sse', { headers: { Authorization: 'Bearer owner' } });
   expect(response.status).toBe(404);
   await response.text();
+});
+
+// A 2026-07-28 client discovers the server, then calls a tool with no session: every request
+// is served by a fresh server from the factory, on the same endpoint as 2025 clients.
+it('serves a 2026-07-28 client without a session', async () => {
+  await start();
+  const client = new Client(
+    { name: 'modern', version: '1' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } },
+  );
+  const transport = new StreamableHTTPClientTransport(new URL(baseUrl + '/mcp'), {
+    requestInit: { headers: { Authorization: 'Bearer owner' } },
+  });
+  await client.connect(transport);
+  try {
+    expect(client.getProtocolEra()).toBe('modern');
+    const result = await client.callTool({ name: 'note', arguments: { body: 'x' } });
+
+    expect(result.content).toEqual([{ type: 'text', text: 'accepted' }]);
+    expect(mockToolCall).toHaveBeenCalledWith({ body: 'x' });
+    expect(transport.sessionId).toBeUndefined();
+    expect(mockServers.size).toBe(0);
+  } finally {
+    await client.close();
+  }
 });
 
 // The root alias must retain the same successful large-request path in static mode.

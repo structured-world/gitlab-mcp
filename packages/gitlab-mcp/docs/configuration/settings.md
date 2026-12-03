@@ -1,34 +1,36 @@
 ---
 title: Settings
-description: "Per-account and per-chat settings for GitLab MCP Server: working preset, read-only mode, default project or group, and tool groups. Changed from the client's settings page, the connection panel, or with tools."
+description: "Per-account settings for GitLab MCP Server: working preset, read-only mode, project or group to work in, and tool groups, narrowed further by the account's own GitLab rights. Changed from the client's settings page, the connection panel, or with tools."
 head:
   - - meta
     - name: keywords
-      content: settings, preset, read-only, scope, tool groups, manage_context, update_settings, MCP App
+      content: settings, preset, read-only, scope, tool groups, permissions, update_settings, MCP App
 ---
 
 # Settings
 
-Each GitLab account that uses the server has its own settings, and each chat can change
-them for itself. Settings only narrow what the server administrator allows; they never
-widen it.
+Each GitLab account that uses the server has its own settings, which apply to every chat of
+that account. Settings only narrow what the server administrator allows; they never widen it.
+There are no per-chat settings: an MCP 2026-07-28 request carries no chat identity, and a
+setting kept for one connection would leak into every thread that shares it.
 
 For the configurable Codex plugin, its settings page also opens a private connection
 panel before authentication. That panel chooses local GitLab execution or an existing
 HTTP MCP server and manages credentials on this computer. Connection selection is
-separate from the three backend policy layers below. See [Codex setup](/guide/installation/codex).
+separate from the backend policy layers below. See [Codex setup](/guide/installation/codex).
 
-## Three layers
+## Layers
 
-| Layer   | Who sets it                                                              | Applies to                                                                                  | Kept                              |
-| ------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | --------------------------------- |
-| Server  | Administrator: environment variables and startup presets                 | Everyone                                                                                    | Server configuration              |
-| Account | The user, with `update_settings` or the client's settings page           | Every chat of that GitLab account, open ones at once, except where the chat chose otherwise | Durably (see [Storage](#storage)) |
-| Chat    | The user or the assistant, with `manage_context` or the connection panel | The current chat only                                                                       | Until the chat ends or is reset   |
+| Layer   | Who sets it                                                                      | Applies to                                          | Kept                              |
+| ------- | -------------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------- |
+| Server  | Administrator: environment variables and startup presets                         | Everyone                                            | Server configuration              |
+| Account | The user, with `update_settings`, the client's settings page or the panel        | Every chat of that GitLab account, open ones at once | Durably (see [Storage](#storage)) |
+| Rights  | GitLab: the account's role, custom roles included, in each project of its scope  | That account                                        | Read from GitLab for a minute     |
 
 The account is the GitLab user behind the connection: with OAuth, the user who signed in;
 with a static token, the token's instance. Two users of one server never see each other's
-settings, and a chat override never leaks into another chat.
+settings. A connection with several accounts (see [Accounts](/advanced/context-switching))
+keeps settings for each of them, and a call runs under the settings of the account it runs as.
 
 ## What can be set
 
@@ -40,13 +42,30 @@ settings, and a chat override never leaks into another chat.
 | `scopeIncludeSubgroups` | With a group scope, whether projects in its subgroups are included                                                               |
 | `tools_<group>`         | Turn a tool group off or on, for example `tools_wiki` or `tools_pipelines`. Groups the administrator turned off are not offered. |
 
-The effective restrictions combine all layers: a chat value replaces the account value for
-that chat. Read-only mode set by the server administrator or by the selected preset always
-applies; a chat cannot turn it off.
+The effective restrictions combine all layers. Read-only mode set by the server administrator
+or by the selected preset always applies; the account cannot turn it off.
 
 The tool list follows the same restrictions: tools they turn off are not listed, and actions
 the preset denies are left out of a tool's schema (a tool whose every action is denied is
 not listed).
+
+### The account's rights
+
+Under a scope made of projects, an action the account may not perform in any of them is left
+out of the tool list: a reporter does not see merge request creation, branch creation or
+project deletion there. The rights are read from GitLab (`userPermissions`), so custom roles
+count; several projects give the union of their rights. A call that names a project where the
+account lacks the right is refused before it reaches GitLab, naming the right, for example
+`'manage_wiki delete' needs the adminWiki permission in project "team/app"`.
+
+Only actions whose GitLab endpoint checks exactly one right are narrowed this way: creating
+and deleting branches, project wiki changes, pipeline creation from a ref, project snippets,
+merge request creation, and forking, archiving, transferring or deleting a project. Commits
+and file edits are not, because GitLab lets a target project's maintainers push to a fork's
+merge request branch without that fork's push right; neither are protected branches and tags,
+which custom roles grant separately. A group or namespace scope, a project given by numeric
+id, and a project GitLab does not show leave the list as the settings make it, and GitLab
+answers the call itself.
 
 Restrictions are applied when a tool runs, not only to the tool list: a direct call to a
 tool the settings turn off, or to a project or group outside the working scope, is refused
@@ -175,12 +194,12 @@ Clients that support MCP Apps show the connection panel when the `open_settings_
 tool runs; the server declares the `io.modelcontextprotocol/ui` extension for it. In the
 panel you can:
 
-- search your projects and groups and choose where to work, for this chat
-  (**Use in this chat**) or as the account's default for all chats (**Save for all chats**;
-  a chat that chose its own place keeps it), or let this chat work everywhere (**Work
-  everywhere in this chat**; the account's default and the chat's preset and read-only mode
-  stay);
-- see what the current chat can do: preset, read-only mode and tool groups that are off;
+- with several linked accounts, choose the account to configure; the panel opens on the
+  connection's own account, or on the one named in the `open_settings_panel` call, and
+  everything below applies to the chosen account only;
+- search your projects and groups and choose where your chats work (**Work here**), or let
+  them work everywhere you have access (the preset and read-only mode stay);
+- see what your chats can do: preset, read-only mode and tool groups that are off;
 - check the connection: account, GitLab version and tier, available tools, and what to do
   about problems such as an expired sign-in.
 
@@ -200,18 +219,16 @@ panels, and the assistant itself, can use them:
 // update_settings: change only the listed settings, for all chats of the account
 { "set": { "scope": "my-group", "scopeIncludeSubgroups": true, "tools_wiki": false } }
 
-// manage_context: change only this chat
-{ "action": "set_scope", "namespace": "my-group/my-project" }
-{ "action": "clear_scope" }
-{ "action": "switch_preset", "preset": "readonly" }
-{ "action": "reset" }
+// update_settings: work everywhere you have access again
+{ "set": { "scope": "" } }
 ```
 
 `update_settings` validates every value before saving anything; an invalid value saves
-nothing. `manage_context clear_scope` lets the chat work everywhere the account has access,
-also when the account has a default scope; its preset and read-only mode stay.
-`manage_context reset` drops all of the chat's overrides, so the chat uses the account
-settings again.
+nothing. To work in several repositories with different roles, either scope the account to
+their group (the list then follows the settings, not the rights, and each call is checked
+against the rights in its own project), or scope it to those projects (the list then shows
+what any of them allows), or link another account and name it per call (see
+[Accounts](/advanced/context-switching)).
 
 `check_connection` reports the account, the instance, the restrictions in effect and
 recommendations, and `find_scope_targets` finds projects and groups to scope to.
@@ -225,8 +242,7 @@ recommendations, and `find_scope_targets` finds projects and groups to scope to.
 | OAuth with sessions in memory (the default), or a local server with a static token | `~/.config/gitlab-mcp/settings/` of the user running the server, shared by every server process of that user; settings survive a restart even though memory sessions do not |
 
 Writes are compare-and-set: two chats editing different settings at the same time both
-keep their change. Chat overrides are held by the server process that serves the chat.
-The local settings directory keeps each saved state as a new numbered file, created only if
+keep their change. The local settings directory keeps each saved state as a new numbered file, created only if
 no other process saved that number first, so there is no lock: a server process that stops
 or is suspended mid-write never blocks the others or overwrites newer settings.
 
@@ -235,12 +251,13 @@ another preset is chosen, and `check_connection` reports it.
 
 ## Updates in open chats
 
-When settings change, the server sends `tools/list_changed` to the chats they affect, so
+When settings change, the server sends `tools/list_changed` to the MCP 2025 sessions of the
+account it holds, and to the `subscriptions/listen` streams of MCP 2026-07-28 clients, so
 clients refresh the tool list. Every call reads the settings as they are stored, so it
 always runs under the current ones.
 
 ## Related Documentation
 
 - [Read-Only Mode](/security/read-only) - Server-wide read-only mode
-- [Context Switching](/advanced/context-switching) - Accounts of a connection and how each chat switches between them
+- [Accounts](/advanced/context-switching) - Accounts of a connection and how a call chooses one
 - [Instance Configuration](/configuration/instances) - Configuring GitLab instances

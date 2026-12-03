@@ -96,17 +96,17 @@ describe('settings across replicas', () => {
     await first.close();
   });
 
-  it('keeps a chat override in its chat, on its replica', async () => {
+  // No chat state: the same chat answers alike on whichever replica its request lands.
+  it('resolves one chat alike on every replica', async () => {
     const shared = sharedStorage();
     const first = await startReplica(shared, dir);
     const second = await startReplica(shared, dir);
 
-    await first.service.updateSession(alice('chat-1'), { readOnly: true });
+    await first.service.updateAccount(alice('chat-1'), { readOnly: true });
 
     expect((await first.service.resolve(alice('chat-1'))).policy.readOnly).toBe(true);
-    expect((await first.service.resolve(alice('chat-2'))).policy.readOnly).toBe(false);
-    expect((await second.service.resolve(alice('chat-1'))).policy.readOnly).toBe(false);
-    expect((await first.service.resolve(bob('chat-1'))).policy.readOnly).toBe(false);
+    expect((await second.service.resolve(alice('chat-1'))).policy.readOnly).toBe(true);
+    expect((await second.service.resolve(bob('chat-1'))).policy.readOnly).toBe(false);
     await first.close();
   });
 
@@ -128,13 +128,12 @@ describe('settings across replicas', () => {
     await first.close();
   });
 
-  it('keeps account settings across a restart, and not chat overrides', async () => {
+  it('keeps account settings across a restart', async () => {
     const filePath = path.join(dir, 'sessions.json');
     const before = await startReplica(new FileStorageBackend({ filePath }), dir);
     await before.service.updateAccount(alice('chat-1'), {
       scope: { type: 'group', path: 'team', includeSubgroups: true },
     });
-    await before.service.updateSession(alice('chat-1'), { readOnly: true });
     await before.close();
 
     const after = await startReplica(new FileStorageBackend({ filePath }), dir);
@@ -142,7 +141,6 @@ describe('settings across replicas', () => {
 
     expect(resolved.account.scope).toEqual({ type: 'group', path: 'team', includeSubgroups: true });
     expect(resolved.accountVersion).toBe(1);
-    expect(resolved.session).toEqual({});
     expect(resolved.policy.readOnly).toBe(false);
     await after.close();
   });

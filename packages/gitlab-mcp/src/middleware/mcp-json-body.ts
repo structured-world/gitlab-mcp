@@ -1,4 +1,16 @@
-import express, { type RequestHandler } from 'express';
+import express, { type RequestHandler, type Response } from 'express';
+
+/** Answer a body above the limit with the JSON-RPC envelope a client can act on. */
+export function sendBodyTooLarge(res: Response, limit: number): void {
+  res.status(413).json({
+    jsonrpc: '2.0',
+    id: null,
+    error: {
+      code: -32600,
+      message: `JSON request exceeds ${limit} bytes; configure MCP_REQUEST_BODY_LIMIT to raise the limit.`,
+    },
+  });
+}
 
 /** Parse admitted MCP messages once and report size errors in the JSON-RPC envelope. */
 export function mcpJsonBodyParser(limit: number): RequestHandler {
@@ -11,14 +23,7 @@ export function mcpJsonBodyParser(limit: number): RequestHandler {
         'type' in error &&
         error.type === 'entity.too.large'
       ) {
-        res.status(413).json({
-          jsonrpc: '2.0',
-          id: null,
-          error: {
-            code: -32600,
-            message: `JSON request exceeds ${limit} bytes; configure MCP_REQUEST_BODY_LIMIT to raise the limit.`,
-          },
-        });
+        sendBodyTooLarge(res, limit);
         return;
       }
       next(error);

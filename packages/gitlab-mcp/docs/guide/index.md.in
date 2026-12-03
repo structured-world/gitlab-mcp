@@ -16,7 +16,7 @@ Advanced GitLab MCP server providing AI agents with comprehensive access to the 
 - **__TOOL_COUNT__ tools** across __TOOL_GROUP_COUNT__ registry groups covering the GitLab API
 - **CQRS pattern** — `browse_*` for read operations, `manage_*` for writes
 - **Multi-instance** — Connect to multiple GitLab instances with per-instance OAuth and rate limiting
-- **Multiple transports** — stdio, SSE, and StreamableHTTP
+- **MCP 2025 and 2026-07-28** — stdio and StreamableHTTP, sessions and stateless requests on the same endpoint
 - **OAuth 2.1** — Per-user authentication for teams via Claude Custom Connector
 - **Read-only mode** — Safe operation for production environments
 - **Auto-discovery** — Detects GitLab config from git remotes

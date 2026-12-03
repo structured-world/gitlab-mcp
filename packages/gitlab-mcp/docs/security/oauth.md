@@ -218,7 +218,7 @@ session returns `404`, so the client can initialize a new session.
 - **Registrations:** a registration that never completes an authorization expires after 24 hours; a client that obtained tokens keeps its registration. One source address may register at most 100 clients per hour: further requests get `429` with `Retry-After`, and no existing registration is removed. Behind a reverse proxy set `TRUST_PROXY` so the address is the client's, not the proxy's; otherwise all clients share one limit.
 - **Resource:** clients may send `resource` (RFC 8707) naming `<OAUTH_ISSUER>` or `<OAUTH_ISSUER>/mcp`; any other value fails with `invalid_target`. Access tokens carry that resource as `aud` (`<OAUTH_ISSUER>/mcp` when none was requested) and `OAUTH_ISSUER` as `iss`; both are checked on every request.
 - **Scope:** supported scopes are `mcp:tools` and `mcp:resources`; unknown values are ignored and no recognised value grants both. Tool calls require `mcp:tools`. A refresh may narrow the scope, never widen it.
-- **Transports:** in OAuth mode every request to the MCP endpoint (`/mcp` and `/`) requires the access token.
+- **Transports:** in OAuth mode every request to the MCP endpoint (`/mcp` and `/`) requires the access token, on MCP 2025 sessions and 2026-07-28 requests alike.
 - **Codes and refresh:** an authorization code is consumed on first use, and both grants require the `client_id` the code or refresh token was issued to.
 - **Issuer identification:** every redirect back to the client carries `iss` (RFC 9207).
 

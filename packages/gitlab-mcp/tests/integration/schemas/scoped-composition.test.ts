@@ -25,7 +25,7 @@ describe('Scoped composition - GitLab integration', () => {
 
   const policy = () => {
     const scope = { project, group, includeSubgroups: false };
-    return { ...buildPolicy(undefined, {}, {}), scope, scopeEnforcer: new ScopeEnforcer(scope) };
+    return { ...buildPolicy(undefined, {}), scope, scopeEnforcer: new ScopeEnforcer(scope) };
   };
   const run = (tool: string, args: Record<string, unknown>) => helper.executeTool(tool, args);
 

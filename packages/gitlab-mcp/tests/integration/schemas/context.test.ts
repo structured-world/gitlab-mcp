@@ -1,11 +1,11 @@
 /**
  * Context Management Integration Tests
  *
- * Tests the manage_context tool with real GitLab API for auto-detection
- * and scope enforcement functionality.
+ * Tests the manage_context tool with a real GitLab API: what the connection shows about its
+ * account, and that nothing can be changed for one chat.
  */
 
-import { IntegrationTestHelper, findTestProjectPath } from '../helpers/registry-helper';
+import { IntegrationTestHelper } from '../helpers/registry-helper';
 import { ContextManager } from '../../../src/entities/context/context-manager';
 import { ManageContextSchema } from '../../../src/entities/context/schema';
 
@@ -81,17 +81,10 @@ describe('manage_context Integration Tests', () => {
       expect(typeof result.readOnly).toBe('boolean');
       expect(typeof result.oauthMode).toBe('boolean');
 
+      // Nothing is kept per chat, so there is no starting state to return to.
+      expect(result).not.toHaveProperty('initialContext');
+
       console.log(`  Context retrieved: host=${result.host}, readOnly=${result.readOnly}`);
-    });
-
-    it('should include initial context for reset capability', async () => {
-      const result = (await helper.executeTool('manage_context', {
-        action: 'show',
-      })) as Record<string, unknown>;
-
-      expect(result).toHaveProperty('initialContext');
-      expect(result.initialContext).toHaveProperty('host');
-      expect(result.initialContext).toHaveProperty('apiUrl');
     });
   });
 
@@ -117,187 +110,6 @@ describe('manage_context Integration Tests', () => {
     });
   });
 
-  describe('action: switch_preset', () => {
-    it('should switch to a valid preset', async () => {
-      // First get available presets
-      const presets = (await helper.executeTool('manage_context', {
-        action: 'list_presets',
-      })) as Array<Record<string, unknown>>;
-
-      if (presets.length === 0) {
-        console.log('  Skipping: no presets available');
-        return;
-      }
-
-      const presetName = presets[0].name as string;
-
-      // Switch to preset
-      const result = (await helper.executeTool('manage_context', {
-        action: 'switch_preset',
-        preset: presetName,
-      })) as Record<string, unknown>;
-
-      expect(result.success).toBe(true);
-      expect(result.current).toBe(presetName);
-      // The switch applies to this session only.
-      expect(result.message).toBe(`Switched this session to preset '${presetName}'`);
-
-      console.log(`  Switched to preset: ${presetName}`);
-    });
-
-    it('should track previous preset on switch', async () => {
-      const presets = (await helper.executeTool('manage_context', {
-        action: 'list_presets',
-      })) as Array<Record<string, unknown>>;
-
-      if (presets.length < 2) {
-        console.log('  Skipping: need at least 2 presets');
-        return;
-      }
-
-      // Switch to first preset
-      await helper.executeTool('manage_context', {
-        action: 'switch_preset',
-        preset: presets[0].name,
-      });
-
-      // Switch to second preset
-      const result = (await helper.executeTool('manage_context', {
-        action: 'switch_preset',
-        preset: presets[1].name,
-      })) as Record<string, unknown>;
-
-      expect(result.previous).toBe(presets[0].name);
-      expect(result.current).toBe(presets[1].name);
-    });
-  });
-
-  describe('action: set_scope', () => {
-    it('should auto-detect group namespace', async () => {
-      // Use the test group that exists in the test environment
-      const testGroup = 'test';
-
-      const result = (await helper.executeTool('manage_context', {
-        action: 'set_scope',
-        namespace: testGroup,
-        includeSubgroups: true,
-      })) as Record<string, unknown>;
-
-      expect(result.success).toBe(true);
-      expect(result).toHaveProperty('scope');
-
-      const scope = result.scope as Record<string, unknown>;
-      expect(scope.type).toBe('group');
-      expect(scope.path).toBe(testGroup);
-      expect(scope.includeSubgroups).toBe(true);
-      expect(scope.detected).toBe(true);
-
-      console.log(
-        `  Scope set to group: ${testGroup} (includeSubgroups: ${scope.includeSubgroups})`,
-      );
-    });
-
-    it('should auto-detect project namespace', async () => {
-      // A project that exists: set_scope accepts only paths GitLab confirms.
-      const testProject = await findTestProjectPath(helper);
-      if (!testProject) throw new Error('No project under the test group to scope to');
-
-      const result = (await helper.executeTool('manage_context', {
-        action: 'set_scope',
-        namespace: testProject,
-        includeSubgroups: true,
-      })) as Record<string, unknown>;
-
-      expect(result.success).toBe(true);
-      expect(result).toHaveProperty('scope');
-
-      const scope = result.scope as Record<string, unknown>;
-      expect(scope.type).toBe('project');
-      expect(scope.path).toBe(testProject);
-      expect(scope.includeSubgroups).toBe(false); // Projects don't have subgroups
-
-      console.log(`  Scope set to project: ${testProject}`);
-    });
-
-    it('should respect includeSubgroups=false for groups', async () => {
-      const testGroup = 'test';
-
-      const result = (await helper.executeTool('manage_context', {
-        action: 'set_scope',
-        namespace: testGroup,
-        includeSubgroups: false,
-      })) as Record<string, unknown>;
-
-      expect(result.success).toBe(true);
-
-      const scope = result.scope as Record<string, unknown>;
-      expect(scope.includeSubgroups).toBe(false);
-
-      console.log(`  Scope set to group without subgroups: ${testGroup}`);
-    });
-
-    it('should update context with scope information', async () => {
-      const testGroup = 'test';
-
-      // Set scope
-      await helper.executeTool('manage_context', {
-        action: 'set_scope',
-        namespace: testGroup,
-        includeSubgroups: true,
-      });
-
-      // Get context and verify scope is present
-      const context = (await helper.executeTool('manage_context', {
-        action: 'show',
-      })) as Record<string, unknown>;
-
-      expect(context).toHaveProperty('scope');
-
-      const scope = context.scope as Record<string, unknown>;
-      expect(scope.type).toBe('group');
-      expect(scope.path).toBe(testGroup);
-    });
-  });
-
-  describe('action: reset', () => {
-    it('should reset context to initial state', async () => {
-      // Make some changes
-      const presets = (await helper.executeTool('manage_context', {
-        action: 'list_presets',
-      })) as Array<Record<string, unknown>>;
-
-      if (presets.length > 0) {
-        await helper.executeTool('manage_context', {
-          action: 'switch_preset',
-          preset: presets[0].name,
-        });
-      }
-
-      await helper.executeTool('manage_context', {
-        action: 'set_scope',
-        namespace: 'test',
-        includeSubgroups: true,
-      });
-
-      // Reset
-      const result = (await helper.executeTool('manage_context', {
-        action: 'reset',
-      })) as Record<string, unknown>;
-
-      expect(result.success).toBe(true);
-      // Reset drops the session overrides; the account settings (none here) apply again.
-      expect(result.message).toBe('Session context reset to the account settings');
-      expect(result).toHaveProperty('context');
-
-      // Verify reset state
-      const context = result.context as Record<string, unknown>;
-      expect(context.presetName).toBeUndefined();
-      expect(context.scope).toBeUndefined();
-
-      console.log('  Context reset to initial state');
-    });
-  });
-
   describe('schema validation', () => {
     it('should reject unknown actions', async () => {
       const input = { action: 'unknown_action' };
@@ -305,16 +117,14 @@ describe('manage_context Integration Tests', () => {
       expect(validation.success).toBe(false);
     });
 
-    it('should reject set_scope without namespace', async () => {
-      const input = { action: 'set_scope' };
-      const validation = ManageContextSchema.safeParse(input);
-      expect(validation.success).toBe(false);
-    });
-
-    it('should reject switch_preset without preset name', async () => {
-      const input = { action: 'switch_preset' };
-      const validation = ManageContextSchema.safeParse(input);
-      expect(validation.success).toBe(false);
-    });
+    // Preset, scope and the account of a call are account settings or call arguments;
+    // the actions that changed them for one chat are gone.
+    it.each(['set_scope', 'clear_scope', 'switch_preset', 'reset', 'switch_account'])(
+      'refuses the removed action %s before reaching GitLab',
+      async (action) => {
+        expect(ManageContextSchema.safeParse({ action }).success).toBe(false);
+        await expect(helper.executeTool('manage_context', { action })).rejects.toThrow();
+      },
+    );
   });
 });

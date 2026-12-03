@@ -66,7 +66,7 @@ section { border: 1px solid var(--border); border-radius: var(--radius); padding
 .muted { color: var(--text-muted); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 label { font-weight: 600; display: block; margin-bottom: 4px; }
-input[type="search"] { width: 100%; padding: 8px; border: 1px solid var(--border);
+input[type="search"], select { width: 100%; padding: 8px; border: 1px solid var(--border);
   border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; }
 button { padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--bg-muted); color: var(--text); font: inherit; cursor: pointer; }
@@ -99,8 +99,16 @@ const SCRIPT = String.raw`
   var REQUEST_TIMEOUT_MS = 30000;
   var nextId = 1;
   var pending = {};
-  // busy: a save is in flight; searching: a search is. A search never ends a save.
-  var state = { settings: null, context: null, selected: null, query: '', results: [], busy: false, searching: false };
+  // busy: the account is being chosen or a save is in flight; nothing can be changed then.
+  // searching: a search is in flight; a search never ends a save.
+  // accounts: the connection's accounts; account: the id of the one the panel configures,
+  // null with a single account; requested: an account the host asked for, not applied yet;
+  // accountsFailed: the accounts could not be listed; blocked: a requested account cannot be
+  // resolved, so nothing can be changed (a change would land on another account).
+  var state = { settings: null, context: null, selected: null, query: '', results: [], busy: true, searching: false,
+    accounts: [], account: null, requested: null, accountsFailed: false, blocked: false };
+  // Bumped on every switch of account: an answer for the previous account is dropped.
+  var accountGeneration = 0;
 
   function el(id) { return document.getElementById(id); }
   function text(node, value) { node.textContent = value == null ? '' : String(value); }
@@ -139,6 +147,10 @@ const SCRIPT = String.raw`
       return;
     }
     if (message.method === 'ui/notifications/host-context-changed') applyHostContext(message.params);
+    if (message.method === 'ui/notifications/tool-input') {
+      var input = message.params && message.params.arguments;
+      if (input && typeof input.account === 'string') requestAccount(input.account);
+    }
     if (message.method === 'ui/resource-teardown' && message.id !== undefined) {
       post({ jsonrpc: '2.0', id: message.id, result: {} });
     }
@@ -165,8 +177,13 @@ const SCRIPT = String.raw`
       .map(function (p) { return p.text; }).join('\n');
   }
 
+  // A call for the account the panel configures; with a single account it names none.
   function callTool(name, args) {
-    return request('tools/call', { name: name, arguments: args || {} }).then(function (result) {
+    var named = args || {};
+    if (state.account !== null) {
+      named = Object.assign({}, named, { account: state.account });
+    }
+    return request('tools/call', { name: name, arguments: named }).then(function (result) {
       if (result && result.isError) {
         var error = new Error(toolText(result) || 'The tool failed');
         error.toolError = true;
@@ -204,14 +221,11 @@ const SCRIPT = String.raw`
     var context = state.context;
     var settings = state.settings;
     if (!context || !settings) return;
-    text(el('chat-scope'), describeScope(context.scope));
-    var values = settings.values || {};
-    text(el('default-scope'), values.scope
-      ? values.scope + (values.scopeIncludeSubgroups ? '' : ' (not its subgroups)')
-      : 'Everywhere you have access');
+    // The effective scope: the account's own, else the one its preset defines.
+    text(el('account-scope'), describeScope(context.scope));
     text(el('access-preset'), context.presetName || 'None');
     text(el('access-readonly'), context.readOnly ? 'On: tools that change GitLab are off' : 'Off');
-    // What this chat has off: the account's choices and its preset's.
+    // What the account has off: its own choices and its preset's.
     var off = (context.disabledToolGroups || []).map(function (group) {
       return (settings.schema.properties['tools_' + group] || {}).title || group;
     });
@@ -288,10 +302,11 @@ const SCRIPT = String.raw`
     text(el('preview'), target
       ? 'Selected: ' + describeScope({ type: target.type, path: target.path, includeSubgroups: subgroups.checked })
       : 'Choose a project or group to work in.');
-    el('use-chat').disabled = !target || state.busy;
-    el('save-default').disabled = !target || state.busy;
-    el('cancel').disabled = !target || state.busy;
+    el('save-scope').disabled = !target || !writable();
+    el('cancel').disabled = !target || !writable();
   }
+
+  function writable() { return !state.busy && !state.blocked; }
 
   function select(target) {
     state.selected = target;
@@ -301,19 +316,28 @@ const SCRIPT = String.raw`
 
   function setBusy(busy) {
     state.busy = busy;
-    ['use-chat', 'save-default', 'work-everywhere', 'check-again'].forEach(function (id) {
-      el(id).disabled = busy;
+    renderControls();
+    document.body.setAttribute('aria-busy', busy ? 'true' : 'false');
+    // An account the host asked for meanwhile is applied now.
+    if (!busy) applyRequested();
+  }
+
+  // The account cannot change under a save: its result is read back for the same account.
+  function renderControls() {
+    ['work-everywhere', 'check-again', 'account'].forEach(function (id) {
+      el(id).disabled = !writable();
     });
     renderSelection();
-    document.body.setAttribute('aria-busy', busy ? 'true' : 'false');
   }
 
   // ---- Data: always the server's authoritative state ----
   function reload() {
+    var generation = accountGeneration;
     return Promise.all([
       callTool('get_settings', {}),
       callTool('manage_context', { action: 'show' }),
     ]).then(function (results) {
+      if (generation !== accountGeneration) return;
       state.settings = results[0];
       state.context = results[1].data || results[1];
       renderContext();
@@ -321,12 +345,100 @@ const SCRIPT = String.raw`
   }
 
   function checkHealth() {
+    var generation = accountGeneration;
     text(el('health-status'), 'Checking…');
     el('health-status').className = 'muted';
-    return callTool('check_connection', {}).then(renderHealth).catch(function (error) {
+    return callTool('check_connection', {}).then(function (check) {
+      if (generation === accountGeneration) renderHealth(check);
+    }).catch(function (error) {
+      if (generation !== accountGeneration) return;
       el('health-status').className = 'status-error';
       text(el('health-status'), explain(error));
     });
+  }
+
+  // ---- Accounts: with several, the panel configures the one chosen in its selector ----
+  function loadAccounts() {
+    return callTool('manage_context', { action: 'list_accounts' }).then(function (listed) {
+      var accounts = listed && Array.isArray(listed.data) ? listed.data : [];
+      state.accounts = accounts.length > 1 ? accounts : [];
+    }).catch(function () {
+      // Without the list the panel still configures the connection's own account, unless
+      // the host asked for another one.
+      state.accounts = [];
+      state.accountsFailed = true;
+    }).then(function () {
+      if (state.requested !== null && state.accountsFailed) { block(); return; }
+      var primary = state.accounts.filter(function (account) { return account.primary; })[0];
+      state.account = known(state.requested) ? state.requested
+        : primary ? primary.id
+        : state.accounts.length ? state.accounts[0].id : null;
+      state.requested = null;
+      renderAccounts();
+      // A search made meanwhile ran on the connection's own account.
+      if (state.account !== null) forgetPreviousAccount();
+    });
+  }
+
+  // The account the host asked for cannot be resolved: a change would land on the
+  // connection's own account instead, so nothing can be changed.
+  function block() {
+    state.blocked = true;
+    state.requested = null;
+    renderControls();
+    announce('The accounts of this connection could not be listed, so the account this panel was opened for cannot be chosen. Changes are off; open the panel again to retry.', 'error');
+  }
+
+  function known(id) {
+    return id !== null && state.accounts.some(function (account) { return account.id === id; });
+  }
+
+  function renderAccounts() {
+    var picker = el('account');
+    clear(picker);
+    state.accounts.forEach(function (account) {
+      var option = document.createElement('option');
+      option.value = account.id;
+      text(option, account.label);
+      option.selected = account.id === state.account;
+      picker.appendChild(option);
+    });
+    el('account-row').hidden = state.accounts.length === 0;
+  }
+
+  // Everything shown belongs to one account: switching drops the search, the selection and
+  // the notice of the previous one, and reads the new account's state.
+  function switchAccount(id) {
+    if (!known(id) || id === state.account || !writable()) return;
+    state.account = id;
+    accountGeneration++;
+    renderAccounts();
+    forgetPreviousAccount();
+    announce('');
+    Promise.all([reload(), checkHealth()]).catch(function (error) { announce(explain(error), 'error'); });
+  }
+
+  // A search and a selection belong to the account they were made for.
+  function forgetPreviousAccount() {
+    el('search').value = '';
+    search('');
+    state.selected = null;
+    renderSelection();
+  }
+
+  // The account the host says the panel was opened for: applied once the accounts are known
+  // and no save is in flight, and only once.
+  function requestAccount(id) {
+    if (state.accountsFailed) { block(); return; }
+    state.requested = id;
+    applyRequested();
+  }
+
+  function applyRequested() {
+    if (state.requested === null || !writable()) return;
+    var id = state.requested;
+    state.requested = null;
+    switchAccount(id);
   }
 
   var searchTimer = null;
@@ -355,43 +467,36 @@ const SCRIPT = String.raw`
     }, 300);
   }
 
-  function save(where) {
+  function save() {
     var target = state.selected;
-    if (!target) return;
+    if (!target || !writable()) return;
     var includeSubgroups = target.type === 'group' && el('subgroups').checked;
     setBusy(true);
     announce('Saving…');
-    var action = where === 'chat'
-      ? callTool('manage_context', { action: 'set_scope', namespace: target.path, includeSubgroups: includeSubgroups })
-      : callTool('update_settings', { set: { scope: target.path, scopeIncludeSubgroups: includeSubgroups } });
-    action.then(reload).then(function () {
-      // Success is reported from what the server now holds, not from the request.
-      var applied = where === 'chat'
-        ? state.context.scope && state.context.scope.path === target.path
-        : state.settings.values.scope === target.path;
-      if (applied) {
-        announce(where === 'chat'
-          ? 'This chat now works in ' + describeScope(state.context.scope) + '.'
-          : 'Your chats now work in ' + target.path + ', except chats that chose otherwise.', 'ok');
-        state.selected = null;
-        renderResults();
-      } else {
-        announce('The server did not keep this change. Check the settings and try again.', 'error');
-      }
-    }).catch(function (error) {
-      announce(explain(error), 'error');
-    }).then(function () { setBusy(false); });
+    callTool('update_settings', { set: { scope: target.path, scopeIncludeSubgroups: includeSubgroups } })
+      .then(reload).then(function () {
+        // Success is reported from what the server now holds, not from the request.
+        if (state.settings.values.scope === target.path) {
+          announce('Your chats now work in ' + describeScope(state.context.scope) + '.', 'ok');
+          state.selected = null;
+          renderResults();
+        } else {
+          announce('The server did not keep this change. Check the settings and try again.', 'error');
+        }
+      }).catch(function (error) {
+        announce(explain(error), 'error');
+      }).then(function () { setBusy(false); });
   }
 
   function workEverywhere() {
+    if (!writable()) return;
     setBusy(true);
     announce('Saving…');
-    // Only this chat's scope changes; its preset, read-only mode and the account's default
-    // stay as they are.
-    callTool('manage_context', { action: 'clear_scope' })
+    // Only the account's scope is cleared; its preset and read-only mode stay as they are.
+    callTool('update_settings', { set: { scope: '' } })
       .then(reload)
       .then(function () {
-        announce(state.context.scope ? 'A preset still limits where this chat works.' : 'This chat works everywhere you have access.',
+        announce(state.context.scope ? 'A preset still limits where your chats work.' : 'Your chats work everywhere you have access.',
           state.context.scope ? 'warning' : 'ok');
       })
       .catch(function (error) { announce(explain(error), 'error'); })
@@ -401,20 +506,21 @@ const SCRIPT = String.raw`
   function start() {
     el('search').addEventListener('input', function (event) { search(event.target.value); });
     el('subgroups').addEventListener('change', renderSelection);
-    el('use-chat').addEventListener('click', function () { save('chat'); });
-    el('save-default').addEventListener('click', function () { save('default'); });
+    el('save-scope').addEventListener('click', save);
     el('cancel').addEventListener('click', function () { state.selected = null; renderResults(); renderSelection(); announce(''); });
     el('work-everywhere').addEventListener('click', workEverywhere);
     el('check-again').addEventListener('click', checkHealth);
+    el('account').addEventListener('change', function (event) { switchAccount(event.target.value); });
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && !state.busy) reload().catch(function () {});
+      if (document.visibilityState === 'visible' && writable()) reload().catch(function () {});
     });
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(function () {
         notify('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
       }).observe(document.body);
     }
-    renderSelection();
+    // Nothing can be changed until the account is chosen (setBusy(false) below).
+    renderControls();
 
     request('ui/initialize', {
       appInfo: { name: 'gitlab-mcp-settings', version: VERSION },
@@ -430,7 +536,14 @@ const SCRIPT = String.raw`
       }
       el('loading').hidden = true;
       el('main').hidden = false;
-      return Promise.all([reload(), checkHealth()]);
+      return loadAccounts().then(function () {
+        // A blocked panel shows no other account's state as if it were the requested one.
+        if (state.blocked) return;
+        // The account is chosen: changes may go to it; the reads below may take a while.
+        var reads = Promise.all([reload(), checkHealth()]);
+        setBusy(false);
+        return reads;
+      });
     }).catch(function (error) {
       el('loading').hidden = true;
       announce(explain(error), 'error');
@@ -445,15 +558,19 @@ const SCRIPT = String.raw`
 const BODY = `
 <header>
   <h1>GitLab connection</h1>
-  <p class="muted">Choose where this chat works and check what the connection can do.</p>
+  <p class="muted">Choose where your chats work and check what the connection can do.</p>
 </header>
 <p id="loading" class="muted" role="status">Loading…</p>
 <div id="main" hidden>
+  <div id="account-row" hidden>
+    <label for="account">Account to configure</label>
+    <select id="account"></select>
+    <p class="muted">Each account has its own settings; the sections below are for this one.</p>
+  </div>
   <section aria-labelledby="where-title">
     <h2 id="where-title">Where to work</h2>
     <dl>
-      <dt>This chat</dt><dd id="chat-scope"></dd>
-      <dt>All chats</dt><dd id="default-scope"></dd>
+      <dt>Your chats</dt><dd id="account-scope"></dd>
     </dl>
     <div style="margin-top:12px">
       <label for="search">Find a project or group</label>
@@ -467,14 +584,13 @@ const BODY = `
       <label for="subgroups" style="display:inline;font-weight:normal">Include projects in subgroups</label>
     </div>
     <div class="row" style="margin-top:8px">
-      <button id="use-chat" class="primary" type="button">Use in this chat</button>
-      <button id="save-default" type="button">Save for all chats</button>
+      <button id="save-scope" class="primary" type="button">Work here</button>
       <button id="cancel" type="button">Cancel</button>
-      <button id="work-everywhere" type="button">Work everywhere in this chat</button>
+      <button id="work-everywhere" type="button">Work everywhere</button>
     </div>
   </section>
   <section aria-labelledby="access-title">
-    <h2 id="access-title">What this chat can do</h2>
+    <h2 id="access-title">What your chats can do</h2>
     <dl>
       <dt>Preset</dt><dd id="access-preset"></dd>
       <dt>Read-only</dt><dd id="access-readonly"></dd>

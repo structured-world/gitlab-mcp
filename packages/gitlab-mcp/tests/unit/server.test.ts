@@ -13,6 +13,7 @@ const mockSessionManager = {
   start: jest.fn(),
   createSession: jest.fn().mockResolvedValue(mockServer),
   adoptSession: jest.fn(),
+  setListenNotifier: jest.fn(),
   touchSession: jest.fn(),
   removeSession: jest.fn().mockResolvedValue(undefined),
   broadcastToolsListChanged: jest.fn().mockResolvedValue(undefined),
@@ -20,6 +21,16 @@ const mockSessionManager = {
   activeSessionCount: 0,
 };
 
+// The 2026-07-28 entry: a fetch-shaped handler wrapped for Node.
+const mockModernHandler = {
+  fetch: jest.fn(),
+  close: jest.fn().mockResolvedValue(undefined),
+  notify: { toolsChanged: jest.fn() },
+  bus: {},
+};
+const mockServeModern = jest.fn().mockResolvedValue(undefined);
+const mockIsLegacyRequest = jest.fn().mockResolvedValue(true);
+const mockToWebRequest = jest.fn().mockResolvedValue({});
 const mockStdioHandle = { close: jest.fn().mockResolvedValue(undefined) };
 
 const mockHttpServer = {
@@ -78,6 +89,8 @@ jest.mock('http', () => ({
 // Mock SDK components
 jest.mock('@modelcontextprotocol/server', () => ({
   Server: jest.fn(() => mockServer),
+  createMcpHandler: jest.fn(() => mockModernHandler),
+  isLegacyRequest: (...args: unknown[]) => mockIsLegacyRequest(...args),
 }));
 
 jest.mock('@modelcontextprotocol/server/stdio', () => ({
@@ -96,6 +109,8 @@ jest.mock('@modelcontextprotocol/node', () => ({
     lastStreamableOpts = opts as typeof lastStreamableOpts;
     return mockTransport;
   }),
+  toNodeHandler: jest.fn(() => mockServeModern),
+  toWebRequest: (...args: unknown[]) => mockToWebRequest(...args),
 }));
 
 // Mock config
@@ -177,8 +192,9 @@ jest.mock('../../src/entities/container_registry/regex', () => ({
   closeTagMatchers: jest.fn().mockResolvedValue(undefined),
   resetTagMatchers: jest.fn().mockResolvedValue(undefined),
 }));
-import { STDIO_SESSION_ID } from '../../src/session-manager';
+import { STDIO_SESSION_ID, createMcpServer } from '../../src/session-manager';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { createMcpHandler } from '@modelcontextprotocol/server';
 import { getCurrentRequestId } from '../../src/logging/request-tracker';
 import {
   sessionStore as mockSessionStore,
@@ -529,7 +545,7 @@ describe('server', () => {
       }
     });
 
-    describe('request contexts', () => {
+    describe('protocol 2026-07-28', () => {
       const mcpHandler = () =>
         mockApp.all.mock.calls.find(
           (call) => Array.isArray(call[0]) && call[0].includes('/mcp'),
@@ -543,9 +559,41 @@ describe('server', () => {
         locals,
       });
 
-      // The MCP handlers read the caller's token from the token context of the request.
-      it('serves a request in the token context of the authenticated account', async () => {
+      // One fresh server per request, stateless; its clients hear of tool list changes on
+      // the listen streams the handler serves, so the session manager publishes to it.
+      it('serves modern requests from a fresh server per request', async () => {
         await startServer();
+
+        expect(createMcpHandler).toHaveBeenCalledWith(
+          expect.any(Function),
+          expect.objectContaining({ legacy: 'reject', maxRequestBodySize: 10 * 1024 * 1024 }),
+        );
+        const factory = jest.mocked(createMcpHandler).mock.calls[0][0];
+        await factory({ era: 'modern' });
+        expect(createMcpServer).toHaveBeenCalled();
+        expect(mockSessionManager.setListenNotifier).toHaveBeenCalledWith(mockModernHandler.notify);
+      });
+
+      it('routes a request with the per-request envelope to the modern handler', async () => {
+        await startServer();
+        mockIsLegacyRequest.mockResolvedValueOnce(false);
+        const body = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+        const req = { headers: {}, method: 'POST', path: '/mcp', body };
+        const res = respond();
+
+        await mcpHandler()(req, res);
+
+        expect(mockIsLegacyRequest).toHaveBeenCalledWith({}, body, {
+          maxRequestBodySize: 10 * 1024 * 1024,
+        });
+        expect(mockServeModern).toHaveBeenCalledWith(req, res, body);
+        // No 2025 session is opened for it.
+        expect(mockSessionManager.createSession).not.toHaveBeenCalled();
+      });
+
+      it('runs a modern request in the token context of the authenticated account', async () => {
+        await startServer();
+        mockIsLegacyRequest.mockResolvedValueOnce(false);
         jest.mocked(runWithTokenContext).mockImplementationOnce((_context, fn) => fn());
         const locals = {
           oauthSessionId: 'oauth-session-123',
@@ -571,23 +619,62 @@ describe('server', () => {
           }),
           expect.any(Function),
         );
-        expect(mockTransport.handleRequest).toHaveBeenCalled();
+        expect(mockServeModern).toHaveBeenCalled();
       });
 
-      // The access log entry of a request collects what its handlers report.
-      it('serves a request inside its access log request context', async () => {
+      // The access log entry of a modern request collects what its handlers report.
+      it('serves a modern request inside its access log request context', async () => {
         await startServer();
+        mockIsLegacyRequest.mockResolvedValueOnce(false);
         let seen: string | undefined;
-        mockTransport.handleRequest.mockImplementationOnce(async () => {
+        mockServeModern.mockImplementationOnce(async () => {
           seen = getCurrentRequestId();
         });
 
         await mcpHandler()(
           { headers: {}, method: 'POST', path: '/mcp', body: {} },
-          respond({ accessLogRequestId: 'req-1' }),
+          respond({ accessLogRequestId: 'req-modern-1' }),
         );
 
-        expect(seen).toBe('req-1');
+        expect(seen).toBe('req-modern-1');
+      });
+
+      // A failed modern exchange is logged; the handler answers the client itself.
+      it('logs a failed modern request', async () => {
+        await startServer();
+        const options = jest.mocked(createMcpHandler).mock.calls[0][1];
+        const error = new Error('stream broke');
+
+        options?.onerror?.(error);
+
+        expect(mockLogWarn).toHaveBeenCalledWith('MCP 2026-07-28 request failed', { err: error });
+      });
+
+      // 2025 POSTs keep their session, and GET or DELETE of a session is never a modern
+      // request: the standalone stream is how 2025 clients hear of tool list changes.
+      it('keeps 2025 requests and session operations on the session transport', async () => {
+        await startServer();
+
+        await mcpHandler()({ headers: {}, method: 'POST', path: '/mcp', body: {} }, respond());
+        await mcpHandler()({ headers: {}, method: 'GET', path: '/mcp' }, respond());
+
+        expect(mockIsLegacyRequest).toHaveBeenCalledTimes(1);
+        expect(mockServeModern).not.toHaveBeenCalled();
+        expect(mockSessionManager.createSession).toHaveBeenCalledTimes(2);
+      });
+
+      // Only the size refusal is the client's error; any other failure to read the request
+      // stays a server failure instead of passing as a 413.
+      it('reports a failure to read the request that is not its size as a server error', async () => {
+        await startServer();
+        mockToWebRequest.mockRejectedValueOnce(new Error('socket reset'));
+        const res = respond();
+
+        await mcpHandler()({ headers: {}, method: 'POST', path: '/mcp', body: {} }, res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.status).not.toHaveBeenCalledWith(413);
+        expect(mockServeModern).not.toHaveBeenCalled();
       });
     });
 
@@ -2567,16 +2654,16 @@ describe('server', () => {
       mockExit.mockRestore();
     });
 
-    // The stdio connection is closed on shutdown.
-    it('closes the stdio entry on shutdown', async () => {
-      delete process.env.PORT;
+    // In-flight 2026-07-28 exchanges are aborted and their instances closed on shutdown.
+    it('closes the 2026-07-28 handler on shutdown', async () => {
+      process.env.PORT = '3000';
       await startServer();
       const mockExit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
       try {
         process.emit('SIGTERM');
         await new Promise((resolve) => setTimeout(resolve, 0));
 
-        expect(mockStdioHandle.close).toHaveBeenCalled();
+        expect(mockModernHandler.close).toHaveBeenCalled();
         expect(mockExit).toHaveBeenCalledWith(0);
       } finally {
         mockExit.mockRestore();
@@ -2584,17 +2671,17 @@ describe('server', () => {
     });
 
     // A serving entry that fails to close does not stop the rest of the shutdown.
-    it('shuts down the rest when the stdio entry fails to close', async () => {
-      delete process.env.PORT;
+    it('shuts down the rest when the 2026-07-28 handler fails to close', async () => {
+      process.env.PORT = '3000';
       await startServer();
       const error = new Error('close failed');
-      mockStdioHandle.close.mockRejectedValueOnce(error);
+      mockModernHandler.close.mockRejectedValueOnce(error);
       const mockExit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
       try {
         process.emit('SIGTERM');
         await new Promise((resolve) => setTimeout(resolve, 0));
 
-        expect(mockLogError).toHaveBeenCalledWith('Error closing the stdio serving entry', {
+        expect(mockLogError).toHaveBeenCalledWith('Error closing the MCP serving entries', {
           err: error,
         });
         expect(mockSessionManager.shutdown).toHaveBeenCalled();

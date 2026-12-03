@@ -7,13 +7,7 @@
 import type { Preset } from '../profiles/types';
 import type { Caller } from './caller';
 import { TOOL_GROUP_IDS } from './groups';
-import {
-  buildPolicy,
-  selectedPreset,
-  type EVERYWHERE,
-  type EffectivePolicy,
-  type SessionOverrides,
-} from './policy';
+import { buildPolicy, type EffectivePolicy } from './policy';
 import type { SettingsStore } from './settings-store';
 import {
   AccountSettingsSchema,
@@ -57,18 +51,11 @@ export interface AccountSettingsPatch {
   scopeIncludeSubgroups?: boolean;
 }
 
-export interface SessionOverridesPatch {
-  preset?: string | null;
-  readOnly?: boolean | null;
-  scope?: WorkingScope | typeof EVERYWHERE | null;
-}
-
 export interface ResolvedConfiguration {
   caller: Caller;
   /** Stored account settings; version 0 when the account never saved any. */
   account: AccountSettings;
   accountVersion: number;
-  session: SessionOverrides;
   policy: EffectivePolicy;
   /** The selected preset could not be loaded; the caller works read-only until it is fixed. */
   presetUnavailable?: string;
@@ -130,9 +117,10 @@ function applyPatch<T extends object>(base: T, patch: object): T {
 }
 
 export class ConfigurationService {
-  /** Session overrides by account and session: another account never sees them. */
-  private readonly overrides = new Map<string, SessionOverrides>();
-  /** Sessions of each account in this process, to notify them of account changes. */
+  /**
+   * MCP sessions of each account in this process: where a settings change is announced.
+   * Nothing is kept per session; the address only routes the notification.
+   */
   private readonly accountSessions = new Map<string, Set<string>>();
 
   constructor(
@@ -144,29 +132,28 @@ export class ConfigurationService {
   /** The caller's settings and the policy they produce. */
   async resolve(caller: Caller): Promise<ResolvedConfiguration> {
     this.track(caller);
-    const record = await (await this.store()).get(caller.accountKey);
+    return { caller, ...(await this.resolveAccount(caller.accountKey)) };
+  }
+
+  /** An account's settings and the policy they produce, by its settings key. */
+  async resolveAccount(accountKey: string): Promise<Omit<ResolvedConfiguration, 'caller'>> {
+    const record = await (await this.store()).get(accountKey);
     const account = record?.settings ?? {};
-    const session = this.overrides.get(this.overrideKey(caller)) ?? {};
-    const resolved = {
-      caller,
-      account,
-      accountVersion: record?.version ?? 0,
-      session,
-    };
-    const presetName = selectedPreset(account, session);
+    const resolved = { account, accountVersion: record?.version ?? 0 };
+    const presetName = account.preset;
     if (presetName === undefined) {
-      return { ...resolved, policy: buildPolicy(undefined, account, session) };
+      return { ...resolved, policy: buildPolicy(undefined, account) };
     }
     try {
       const preset = await this.presets.load(presetName);
-      return { ...resolved, policy: buildPolicy(preset, account, session) };
+      return { ...resolved, policy: buildPolicy(preset, account) };
     } catch {
       // The preset was removed after it was selected. Ignoring it could widen access (it may
       // have been read-only); failing every call would lock the caller out of the settings
       // that fix it. Read-only keeps both safe. Its scope and tool limits are not kept: the
       // caller chose the preset and may always choose none, so working read-only without
       // them is narrower than what the caller can set itself.
-      const policy = buildPolicy(undefined, account, { ...session, readOnly: true });
+      const policy = buildPolicy(undefined, { ...account, readOnly: true });
       return { ...resolved, policy: { ...policy, presetName }, presetUnavailable: presetName };
     }
   }
@@ -198,39 +185,17 @@ export class ConfigurationService {
     throw new ConfigurationError('The settings kept changing meanwhile; try again');
   }
 
-  /** Change what the caller's current session uses; other sessions keep theirs. */
-  async updateSession(caller: Caller, patch: SessionOverridesPatch): Promise<SessionOverrides> {
-    await this.validate(patch);
-    const key = this.overrideKey(caller);
-    const next = applyPatch(this.overrides.get(key) ?? {}, patch);
-    if (Object.keys(next).length === 0) this.overrides.delete(key);
-    else this.overrides.set(key, next);
-    this.track(caller);
-    await this.notify([caller.sessionKey]);
-    return next;
-  }
-
-  /** Drop the session's overrides: it uses the account settings again. */
-  async resetSession(caller: Caller): Promise<void> {
-    this.overrides.delete(this.overrideKey(caller));
-    await this.notify([caller.sessionKey]);
-  }
-
-  /** Forget a closed session. */
+  /** Stop announcing changes to a closed session. */
   forgetSession(sessionKey: string): void {
     for (const [accountKey, sessions] of this.accountSessions) {
       if (!sessions.delete(sessionKey)) continue;
-      this.overrides.delete(`${accountKey}\n${sessionKey}`);
       if (sessions.size === 0) this.accountSessions.delete(accountKey);
     }
   }
 
-  private async validate(patch: AccountSettingsPatch | SessionOverridesPatch): Promise<void> {
+  private async validate(patch: AccountSettingsPatch): Promise<void> {
     if (typeof patch.preset === 'string') await this.loadPreset(patch.preset);
-    const groups = [
-      ...(('disabledToolGroups' in patch ? patch.disabledToolGroups : undefined) ?? []),
-      ...Object.keys(('toolGroups' in patch ? patch.toolGroups : undefined) ?? {}),
-    ];
+    const groups = [...(patch.disabledToolGroups ?? []), ...Object.keys(patch.toolGroups ?? {})];
     const unknown = groups.filter((group) => !TOOL_GROUP_IDS.has(group));
     if (unknown.length > 0) {
       throw new ConfigurationError(`Unknown tool group: ${unknown.join(', ')}`);
@@ -245,10 +210,6 @@ export class ConfigurationService {
         `Unknown preset '${name}': ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-  }
-
-  private overrideKey(caller: Caller): string {
-    return `${caller.accountKey}\n${caller.sessionKey}`;
   }
 
   /** Record the caller's session under its account; returns the account's sessions. */

@@ -68,10 +68,13 @@ function linkedAccountId(sessionId: string, instance: string, userId: number): s
   return `linked:${sessionId}:${userId}@${instance}`;
 }
 
-/** The URL elicitation through which a chat's client opened a link. */
-export interface LinkElicitation {
+/**
+ * The chat that started a link, told of its new tool list once the account is linked; with
+ * `elicitationId`, also of the URL elicitation through which its client opened the link.
+ */
+export interface LinkOrigin {
   mcpSessionId: string;
-  elicitationId: string;
+  elicitationId?: string;
 }
 
 export interface AccountLinkStart {
@@ -160,12 +163,12 @@ async function storeLinkStep(
 
 /**
  * Start linking an account on `instance` (default: the session's own instance) to the
- * connection's session; returns the sign-in link for the user. With `elicitation`, the chat
- * whose client opens the link is told when the account is linked.
+ * connection's session; returns the sign-in link for the user. With `origin`, the chat that
+ * started the link is told when the account is linked.
  */
 export async function startAccountLink(
   instance: string | undefined,
-  elicitation?: LinkElicitation,
+  origin?: LinkOrigin,
 ): Promise<AccountLinkStart> {
   const config = loadOAuthConfig();
   if (!isOAuthEnabled() || !config) {
@@ -201,7 +204,7 @@ export async function startAccountLink(
     stage: 'verify',
     instance: target.baseUrl,
     instanceLabel: target.label,
-    ...elicitation,
+    ...origin,
   });
   logInfo('Account link started', {
     sessionId: truncateId(session.id),
@@ -658,21 +661,25 @@ async function connectAccount(
     res,
     200,
     'Account linked',
-    `${label} is linked to your GitLab MCP connection. Return to the chat and switch to it with manage_context switch_account.`,
+    `${label} is linked to your GitLab MCP connection. Return to the chat: its tools now take an account argument to work with it.`,
   );
   await announceLinked(link);
 }
 
 /**
- * Tell the chat whose client opened the link (MCP URL elicitation) that it completed. The
- * client's answer to the elicitation only meant consent to open it; this is how it learns
- * the outcome. Best effort: the callback may reach a replica that does not hold the chat.
+ * Tell the chat whose client opened the link (MCP URL elicitation) that it completed, and
+ * the clients that their tool list changed: a second account adds the `account` argument.
+ * The client's answer to the elicitation only meant consent to open it; this is how it
+ * learns the outcome. Best effort: the callback may reach a replica that does not hold the
+ * chat.
  */
 async function announceLinked(link: AccountLinkStep): Promise<void> {
-  if (!link.mcpSessionId || !link.elicitationId) return;
   try {
     const { getSessionManager } = await import('../session-manager');
-    await getSessionManager().notifyElicitationComplete(link.mcpSessionId, link.elicitationId);
+    const sessions = getSessionManager();
+    await sessions.notifyToolsListChanged(link.mcpSessionId ? [link.mcpSessionId] : []);
+    if (link.mcpSessionId && link.elicitationId)
+      await sessions.notifyElicitationComplete(link.mcpSessionId, link.elicitationId);
   } catch (error: unknown) {
     // The page is already sent: a failed announcement must not reach the error page.
     logWarn('Could not announce a completed account link', { err: error as Error });

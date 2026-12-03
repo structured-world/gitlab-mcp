@@ -163,12 +163,8 @@ If your team works in a specific group:
 > "Scope all my operations to the `my-org/backend` group"
 
 ```json
-// manage_context
-{
-  "action": "set_scope",
-  "namespace": "my-org/backend",
-  "includeSubgroups": true
-}
+// update_settings: for every chat of your account
+{ "set": { "scope": "my-org/backend", "scopeIncludeSubgroups": true } }
 ```
 
 ### Feature Flags

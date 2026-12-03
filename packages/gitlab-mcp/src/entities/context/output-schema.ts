@@ -7,7 +7,7 @@ const scope = z.object({
   includeSubgroups: z.boolean(),
   detected: z.boolean(),
 });
-const baseContext = z.object({
+const context = z.object({
   host: z.string(),
   apiUrl: z.string(),
   presetName: z.string().optional(),
@@ -16,7 +16,6 @@ const baseContext = z.object({
   scope: scope.optional(),
   oauthMode: z.boolean(),
 });
-const context = baseContext.extend({ initialContext: baseContext.optional() });
 const preset = z.object({
   name: z.string(),
   description: z.string().optional(),
@@ -33,12 +32,6 @@ const preset = z.object({
     })
     .optional(),
   features: z.record(z.string(), z.boolean()).optional(),
-});
-const switched = z.object({
-  success: z.boolean(),
-  previous: z.string().optional(),
-  current: z.string(),
-  message: z.string(),
 });
 const whoami = z.object({
   user: z
@@ -132,7 +125,6 @@ const account = z.object({
   instanceUrl: z.string(),
   username: z.string().optional(),
   primary: z.boolean(),
-  active: z.boolean(),
 });
 
 /** Object-root discriminated outputs, including list actions, for MCP 2025-11-25. */
@@ -140,24 +132,7 @@ const success = z.discriminatedUnion('action', [
   z.object({ action: z.literal('show'), data: context }),
   z.object({ action: z.literal('list_presets'), data: z.array(preset) }),
   z.object({ action: z.literal('whoami'), data: whoami }),
-  z.object({ action: z.literal('switch_preset'), data: switched }),
-  z.object({
-    action: z.literal('set_scope'),
-    data: z.object({ success: z.boolean(), scope, message: z.string() }),
-  }),
-  z.object({
-    action: z.literal('clear_scope'),
-    data: z.object({ success: z.boolean(), message: z.string(), context }),
-  }),
-  z.object({
-    action: z.literal('reset'),
-    data: z.object({ success: z.boolean(), message: z.string(), context }),
-  }),
   z.object({ action: z.literal('list_accounts'), data: z.array(account) }),
-  z.object({
-    action: z.literal('switch_account'),
-    data: z.object({ success: z.boolean(), account, message: z.string() }),
-  }),
   z.object({
     action: z.literal('link_account'),
     data: z.object({

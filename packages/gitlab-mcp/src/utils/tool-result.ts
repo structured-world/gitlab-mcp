@@ -1,9 +1,28 @@
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/server/validators/ajv';
-import type { CallToolResult } from '@modelcontextprotocol/server';
+import {
+  isInputRequiredResult,
+  type CallToolResult,
+  type InputRequiredResult,
+} from '@modelcontextprotocol/server';
 import { CallToolResultSchema } from '@modelcontextprotocol/core';
 import type { EnhancedToolDefinition } from '../types';
 
+/** What a tool call answers: its result, or (2026-07-28) the input it needs first. */
+export type ToolCallOutcome = CallToolResult | InputRequiredResult;
+
 const validators = new WeakMap<object, ReturnType<AjvJsonSchemaValidator['getValidator']>>();
+
+/**
+ * What tools/call answers for a tool's output: the input a native MCP tool asks for first,
+ * passed on as is (its output schema applies to the final result), else the formatted result.
+ */
+export function formatToolOutcome(
+  result: unknown,
+  tool: EnhancedToolDefinition | null,
+): ToolCallOutcome {
+  if (tool?.resultFormat === 'mcp' && isInputRequiredResult(result)) return result;
+  return formatToolResult(result, tool);
+}
 
 /** Preserve the published text contract unless a tool explicitly returns an MCP envelope. */
 export function formatToolResult(

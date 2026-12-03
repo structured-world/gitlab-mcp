@@ -1,4 +1,9 @@
-import { formatToolResult, errorToolResult } from '../../../src/utils/tool-result';
+import { inputRequired } from '@modelcontextprotocol/server';
+import {
+  formatToolOutcome,
+  formatToolResult,
+  errorToolResult,
+} from '../../../src/utils/tool-result';
 import type { EnhancedToolDefinition } from '../../../src/types';
 
 const native: EnhancedToolDefinition = {
@@ -68,5 +73,18 @@ describe('MCP result contract', () => {
       structuredContent: { error: { code: 'TIMEOUT', retryable: false } },
       isError: true,
     });
+  });
+
+  // A 2026-07-28 round asking for input has no result yet: the output schema applies to the
+  // result of the repeated call, and only a native MCP tool may ask.
+  it('passes on the input a native tool asks for, and formats everything else', () => {
+    const asking = inputRequired({ requestState: 'state' });
+
+    expect(formatToolOutcome(asking, native)).toBe(asking);
+    expect(formatToolOutcome(asking, null)).toEqual({
+      content: [{ type: 'text', text: JSON.stringify(asking, null, 2) }],
+    });
+    const result = { content: [], structuredContent: { items: [1] } };
+    expect(formatToolOutcome(result, native)).toBe(result);
   });
 });

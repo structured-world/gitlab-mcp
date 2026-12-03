@@ -903,6 +903,43 @@ describe('settings panel', () => {
       ]);
     });
 
+    // A search made before the account is chosen ran on the connection's own account: its
+    // results are dropped once the account is chosen, so none of them is saved to another.
+    it('drops a search made before the account was chosen', async () => {
+      const tools = twoAccountTools();
+      let answerAccounts: () => void = () => {};
+      const panel = startPanel({
+        tools: {
+          ...tools,
+          find_scope_targets: (args) => tools.find_scope_targets({ ...args, account: 'own' }),
+          manage_context: (args) =>
+            args.action === 'list_accounts'
+              ? new Promise((resolve) => {
+                  answerAccounts = () => resolve(tools.manage_context(args));
+                })
+              : tools.manage_context(args),
+        },
+      });
+      panel.hostSends({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-input',
+        params: { arguments: { account: 'hobby' } },
+      });
+      await waitFor(() => panel.toolCalls.some((c) => c.arguments.action === 'list_accounts'));
+      const input = panel.byId('search') as HTMLInputElement;
+      input.value = 'te';
+      input.dispatchEvent(new panel.dom.window.Event('input'));
+      await waitFor(() => (panel.byId('results').textContent ?? '').includes('Team'));
+
+      answerAccounts();
+      await panel.idle();
+
+      expect((panel.byId('account') as HTMLSelectElement).value).toBe('hobby');
+      expect(input.value).toBe('');
+      expect(panel.byId('results').childNodes).toHaveLength(0);
+      expect((panel.byId('save-scope') as HTMLButtonElement).disabled).toBe(true);
+    });
+
     // A panel opened for an account it cannot resolve must not change another one instead.
     it('allows no change when the requested account cannot be resolved', async () => {
       const tools = twoAccountTools();

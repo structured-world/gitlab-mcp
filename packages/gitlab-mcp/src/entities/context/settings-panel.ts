@@ -375,6 +375,8 @@ const SCRIPT = String.raw`
         : state.accounts.length ? state.accounts[0].id : null;
       state.requested = null;
       renderAccounts();
+      // A search made meanwhile ran on the connection's own account.
+      if (state.account !== null) forgetPreviousAccount();
     });
   }
 
@@ -411,12 +413,17 @@ const SCRIPT = String.raw`
     state.account = id;
     accountGeneration++;
     renderAccounts();
+    forgetPreviousAccount();
+    announce('');
+    Promise.all([reload(), checkHealth()]).catch(function (error) { announce(explain(error), 'error'); });
+  }
+
+  // A search and a selection belong to the account they were made for.
+  function forgetPreviousAccount() {
     el('search').value = '';
     search('');
     state.selected = null;
     renderSelection();
-    announce('');
-    Promise.all([reload(), checkHealth()]).catch(function (error) { announce(explain(error), 'error'); });
   }
 
   // The account the host says the panel was opened for: applied once the accounts are known

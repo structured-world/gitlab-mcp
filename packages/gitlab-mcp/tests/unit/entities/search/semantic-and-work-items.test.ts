@@ -224,6 +224,9 @@ describe('browse_search work_items scope', () => {
               updatedAt: '2026-01-02T00:00:00Z',
               closedAt: null,
               webUrl: 'https://gitlab.example.com/g/p/-/work_items/3',
+              project: { id: 'gid://gitlab/Project/7' },
+              namespace: { id: 'gid://gitlab/Namespaces::ProjectNamespace/70' },
+              reference: 'g/p#3',
             },
           ],
           pageInfo: { hasNextPage: true, endCursor: 'c1' },
@@ -275,9 +278,45 @@ describe('browse_search work_items scope', () => {
           updated_at: '2026-01-02T00:00:00Z',
           closed_at: null,
           web_url: 'https://gitlab.example.com/g/p/-/work_items/3',
+          project_id: 7,
+          references: { full: 'g/p#3' },
         },
       ],
     });
+  });
+
+  // A working scope keeps group search rows by their project, their group or their
+  // reference; an emulated row carries the same owner fields as a search result.
+  it('keeps the owner of each listed work item in the search result', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockRequest.mockResolvedValue({
+      group: {
+        id: 'gid://gitlab/Group/9',
+        workItems: {
+          nodes: [
+            {
+              id: 'gid://gitlab/WorkItem/5',
+              iid: '6',
+              title: 'Epic',
+              state: 'OPEN',
+              project: null,
+              namespace: { id: 'gid://gitlab/Group/9' },
+              reference: 'team&6',
+            },
+          ],
+          pageInfo: { hasNextPage: false },
+        },
+      },
+    });
+    const result = (await tool.handler({
+      action: 'group',
+      group_id: 'team',
+      scope: 'work_items',
+      search: 'x',
+    })) as { results: Array<Record<string, unknown>> };
+    expect(print(mockRequest.mock.calls[0][0] as DocumentNode)).toContain('reference(full: true)');
+    expect(result.results[0]).toMatchObject({ group_id: 9, references: { full: 'team&6' } });
+    expect(result.results[0]).not.toHaveProperty('project_id');
   });
 
   // A group search covers subgroups and projects; a numeric id is resolved to the

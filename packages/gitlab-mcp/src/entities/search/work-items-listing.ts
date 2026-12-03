@@ -27,6 +27,9 @@ interface ListedWorkItem {
   updatedAt?: string;
   closedAt?: string | null;
   webUrl?: string | null;
+  project?: { id: string } | null;
+  namespace?: { id: string } | null;
+  reference?: string;
 }
 
 interface ListedPage {
@@ -88,6 +91,9 @@ function listingDocument(
               updatedAt
               closedAt
               webUrl
+              project { id }
+              namespace { id }
+              reference(full: true)
             }
             pageInfo { hasNextPage endCursor }
           }
@@ -137,9 +143,18 @@ function listingState(state: ListingSearchInput['state']): 'opened' | 'closed' |
   return undefined;
 }
 
-/** One listed work item in the shape of a search result. */
+/**
+ * One listed work item in the shape of a search result, with the owner fields a working
+ * scope keeps group search rows by: its project, or for a group's own item its group, and
+ * its full reference. A project item's namespace is its project namespace, not a group.
+ */
 function toSearchResult(item: ListedWorkItem): Record<string, unknown> {
+  const owner = item.project
+    ? { project_id: Number(extractSimpleId(item.project.id)) }
+    : item.namespace && { group_id: Number(extractSimpleId(item.namespace.id)) };
   return {
+    ...owner,
+    ...(item.reference && { references: { full: item.reference } }),
     id: Number(extractSimpleId(item.id)),
     iid: Number(item.iid),
     title: item.title,

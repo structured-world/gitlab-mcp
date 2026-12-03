@@ -806,6 +806,25 @@ describe('multiTargetSearch', () => {
     });
   });
 
+  // A target's search that may be incomplete (a bounded local filter) is not taken for
+  // the end of its results: its reason reaches the merged answer.
+  it('keeps a partial target search partial in the merged answer', async () => {
+    const run = jest.fn(async (_tool: string, args: Record<string, unknown>) =>
+      args.project_id === 'team/a'
+        ? { results: [], partial: true, message: 'Checked 1000 work items.' }
+        : search([]),
+    );
+    const result = (await multiTargetSearch(
+      run,
+      { action: 'global', scope: 'work_items', search: 'x', confidential: true },
+      scope,
+      enforcer,
+    )) as { partial?: boolean; message?: string };
+    expect(result.partial).toBe(true);
+    expect(result.message).toContain('Checked 1000 work items.');
+    expect(run.mock.calls.filter(([, args]) => args.project_id === 'team/a')).toHaveLength(1);
+  });
+
   // Full pages are read on until the requested page holds its rows.
   it('reads further pages of a target to fill the page', async () => {
     let id = 0;

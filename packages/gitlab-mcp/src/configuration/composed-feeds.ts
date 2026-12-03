@@ -697,7 +697,8 @@ const scalarKey = (value: unknown): string =>
 
 /**
  * One target's search, appended until it holds `wanted` kept rows or ends: the first
- * `wanted` rows of the merge include at most `wanted` from each target.
+ * `wanted` rows of the merge include at most `wanted` from each target. A page the search
+ * marks partial may be short without being the end; reading stops there with its reason.
  */
 async function readSearchTarget(
   run: RunTool,
@@ -705,16 +706,21 @@ async function readSearchTarget(
   wanted: number,
   budget: Budget,
   keep: KeepRows | undefined,
-): Promise<{ rows: Row[]; bounded: boolean } | { answer: unknown }> {
+): Promise<{ rows: Row[]; bounded: boolean; reason?: string } | { answer: unknown }> {
   const rows: Row[] = [];
   let page = 1;
   while (rows.length < wanted) {
     if (budget.requests === MAX_REQUESTS) return { rows, bounded: true };
     budget.requests++;
     const answer = await run('browse_search', { ...args, page, per_page: PAGE_SIZE });
-    const results = (answer as { results?: unknown } | null)?.results;
+    const { results, partial, message } = (answer ?? {}) as {
+      results?: unknown;
+      partial?: unknown;
+      message?: unknown;
+    };
     if (!Array.isArray(results)) return { answer };
     rows.push(...((keep ? await keep(results) : results) as Row[]));
+    if (partial === true) return { rows, bounded: false, reason: String(message) };
     if (results.length < PAGE_SIZE) break;
     page++;
   }
@@ -830,10 +836,8 @@ async function searchTarget(
   const direct = await directGroupSearchRows(run, target.group, filters.scope, enforcer, lookups);
   const read = await readSearchTarget(run, args, wanted, budget, direct.keep);
   if ('answer' in read || direct.complete) return read;
-  return {
-    ...read,
-    reason: `Results of group '${target.group}' are kept to the direct projects read within the lookup bound; results of its other projects are not shown.`,
-  };
+  const bound = `Results of group '${target.group}' are kept to the direct projects read within the lookup bound; results of its other projects are not shown.`;
+  return { ...read, reason: read.reason ? `${bound} ${read.reason}` : bound };
 }
 
 /** A project of the scope as the search of projects finds it: itself when it matches. */

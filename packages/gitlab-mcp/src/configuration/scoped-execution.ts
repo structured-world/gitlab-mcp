@@ -241,19 +241,28 @@ async function directGroupSearch(
   const { keep, complete } = await directGroupSearchRows(run, group, args.scope, enforcer, {
     requests: 0,
   });
-  // The search tool answers with its rows under `results`.
+  // The search tool answers with its rows under `results`. A page it marks partial may be
+  // short without being the end, so its reason is kept on the scoped page.
+  const searchReasons: string[] = [];
   const rows: RunTool = async (tool, toolArgs) => {
     const answer = await run(tool, toolArgs);
-    const results = (answer as { results?: unknown } | undefined)?.results;
-    return Array.isArray(results) ? results : answer;
+    const { results, partial, message } = (answer ?? {}) as {
+      results?: unknown;
+      partial?: unknown;
+      message?: unknown;
+    };
+    if (!Array.isArray(results)) return answer;
+    if (partial === true) searchReasons.push(String(message));
+    return results as unknown[];
   };
-  const page = await fillScopedPage(rows, 'browse_search', args, keep);
-  const marked = complete
-    ? page
-    : withPartialReason(
-        page,
-        `Results are kept to the first ${DIRECT_PROJECTS_READ} direct projects of group '${group}'; results of its other projects are not shown.`,
-      );
+  let marked = await fillScopedPage(rows, 'browse_search', args, keep);
+  for (const reason of new Set(searchReasons)) marked = withPartialReason(marked, reason);
+  if (!complete) {
+    marked = withPartialReason(
+      marked,
+      `Results are kept to the first ${DIRECT_PROJECTS_READ} direct projects of group '${group}'; results of its other projects are not shown.`,
+    );
+  }
   return searchAnswer(marked, { group_id: args.group_id, scope: args.scope });
 }
 

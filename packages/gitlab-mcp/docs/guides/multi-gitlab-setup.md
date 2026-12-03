@@ -52,12 +52,14 @@ GITLAB_TOKEN=glpat-company-token
 GITLAB_COM_TOKEN=glpat-personal-token
 ```
 
-With a static token, every instance other than `GITLAB_API_URL` needs its own `tokenEnv` (here `GITLAB_COM_TOKEN`) in the [instances configuration](/configuration/instances); with OAuth, link the other account with `manage_context link_account`. Each one is then an account of the connection:
+With a static token, every instance other than `GITLAB_API_URL` needs its own `tokenEnv` (here `GITLAB_COM_TOKEN`) in the [instances configuration](/configuration/instances); with OAuth, link the other account with `manage_context link_account`. Each one is then an account of the connection, and `list_accounts` gives the id a call names it by:
 
 ```json
 // manage_context
 { "action": "list_accounts" }
 ```
+
+With a static token an account's id is its instance URL, here `https://gitlab.com`; with OAuth it is the opaque id `list_accounts` returns.
 
 ## Presets
 
@@ -79,8 +81,8 @@ A preset is the tool configuration of one account, kept for all of its chats.
 > "Use the `open-source` preset for my GitLab.com account"
 
 ```json
-// update_settings, as the GitLab.com account: for every chat of that account
-{ "set": { "preset": "open-source" }, "account": "gitlab:..." }
+// update_settings, as the GitLab.com account (static token): for every chat of that account
+{ "set": { "preset": "open-source" }, "account": "https://gitlab.com" }
 ```
 
 ## Scoping to a Namespace
@@ -144,14 +146,16 @@ account, shared by all its chats.
 4. Work on public projects...
 ```
 
-A call on a project that lies only in the GitLab.com account's working scope reaches that account without naming it.
+A call on a project named by its path that lies only in the GitLab.com account's working scope reaches that account without naming it; a project named by its numeric id stays on the company account.
 
 ### Back to Internal
 
 ```
-1. "Back to the company account": calls leave out `account` again
+1. "Back to the company account": calls name the company account in `account`
 2. "Continue reviewing internal MRs"
 ```
+
+Leaving `account` out also reaches the company account, except for a path that lies only in the GitLab.com account's working scope: that call goes to GitLab.com. Name the company account when a call must reach it.
 
 ## Configuration Tips
 

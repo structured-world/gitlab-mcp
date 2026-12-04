@@ -95,8 +95,9 @@ describe('manage_files edit', () => {
     });
   });
 
-  it('reads from start_branch and passes the commit options through', async () => {
+  it('reads from start_branch for a new branch and passes the commit options through', async () => {
     mockEnhancedFetch
+      .mockResolvedValueOnce(json({ message: '404 Branch Not Found' }, 404, 'Not Found'))
       .mockResolvedValueOnce(rawFile(values))
       .mockResolvedValueOnce(json({ id: NEW_COMMIT }, 201, 'Created'));
     await edit({
@@ -105,13 +106,34 @@ describe('manage_files edit', () => {
       author_name: 'Bot',
       author_email: 'bot@example.com',
     });
-    expect(mockEnhancedFetch.mock.calls[0][0]).toContain('/raw?ref=main');
-    expect(sentBody(1)).toMatchObject({
+    expect(mockEnhancedFetch.mock.calls[0][0]).toBe(
+      'https://gitlab.example.com/api/v4/projects/group%2Fproject/repository/branches/feature',
+    );
+    expect(mockEnhancedFetch.mock.calls[1][0]).toContain('/raw?ref=main');
+    expect(sentBody(2)).toMatchObject({
       branch: 'feature',
       start_branch: 'main',
       author_name: 'Bot',
       author_email: 'bot@example.com',
     });
+  });
+
+  it('edits an existing branch where the commit applies, not its start_branch', async () => {
+    // GitLab commits onto an existing branch and refuses a different start_branch for it, so
+    // the fragments must be matched against the branch itself.
+    mockEnhancedFetch
+      .mockResolvedValueOnce(json({ name: 'feature' }))
+      .mockResolvedValueOnce(rawFile(values))
+      .mockResolvedValueOnce(json({ id: NEW_COMMIT }, 201, 'Created'));
+    await edit({ branch: 'feature', start_branch: 'main' });
+    expect(mockEnhancedFetch.mock.calls[1][0]).toContain('/raw?ref=feature');
+    expect(sentBody(2)).not.toHaveProperty('start_branch');
+  });
+
+  it('propagates a failed branch lookup instead of guessing the base', async () => {
+    mockEnhancedFetch.mockResolvedValueOnce(json({ message: 'boom' }, 500, 'Server Error'));
+    await expect(edit({ branch: 'feature', start_branch: 'main' })).rejects.toThrow(/500/);
+    expect(mockEnhancedFetch).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a byte order mark and CRLF line endings in the committed content', async () => {

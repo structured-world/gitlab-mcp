@@ -114,6 +114,7 @@ read; read it whole to get base64.
 | `single` | Create or update a single file |
 | `batch` | Commit multiple files atomically |
 | `edit` | Edit an existing text file in place by replacing exact fragments; returns the unified diff and the new last_commit_id |
+| `patch` | Edit several existing text files by exact fragments in one commit; every edit is checked before anything is written, so one invalid edit or changed file commits nothing |
 | `upload` | Upload a file as markdown attachment |
 <!-- @autogen:end -->
 
@@ -163,6 +164,27 @@ read; read it whole to get base64.
 }
 ```
 
+```json [Patch several files]
+{
+  "action": "patch",
+  "project_id": "my-org/deploy",
+  "branch": "release-1.1",
+  "start_branch": "main",
+  "commit_message": "Release 1.1",
+  "files": [
+    {
+      "file_path": "chart/Chart.yaml",
+      "edits": [{ "old_text": "version: 1.0.0", "new_text": "version: 1.1.0" }]
+    },
+    {
+      "file_path": "chart/values.yaml",
+      "expected_last_commit_id": "2695effb5807a22ff3d138d593fd856244e155e7",
+      "edits": [{ "old_text": "tag: 1.0.0", "new_text": "tag: 1.1.0" }]
+    }
+  ]
+}
+```
+
 :::
 
 #### Editing a file in place
@@ -175,7 +197,9 @@ an exact `old_text` and its `new_text`, so unrelated lines cannot be dropped or 
   `old_text` must occur exactly once unless `replace_all` is set. A missing or ambiguous
   match, overlapping edits and an edit that changes nothing fail the whole call with the
   edit's index, and nothing is committed. Up to 50 edits are applied per call.
-- The file is read once from `start_branch` (or `branch`). If `expected_last_commit_id` is
+- The file is read once where the commit applies: `branch` when it exists, otherwise the
+  `start_branch` it is created from (GitLab commits onto an existing branch and refuses a
+  different start for it, so `start_branch` is then not sent). If `expected_last_commit_id` is
   given and the file changed since that version, the edit is refused before anything is
   written, with the current `last_commit_id` in the error. A commit id that is not the
   file's own last commit is accepted when the file did not change after it.
@@ -189,6 +213,31 @@ an exact `old_text` and its `new_text`, so unrelated lines cannot be dropped or 
 - Missing files, directories, Git LFS pointers, files that are not valid UTF-8 and files
   over 1 MiB (before or after the edit) are refused with a reason; create, delete, move and
   replace such files with `single` or `batch`.
+
+#### Editing several files in one commit
+
+`patch` applies the same exact-fragment edits to up to 20 existing text files and commits
+them together, instead of one commit per `edit` call or resending whole files with `batch`.
+
+- Each file is listed once, with its own `edits` and optional `expected_last_commit_id`.
+  Every file is read where the commit applies and every edit is checked before anything is
+  written; the files, encodings and sizes `edit` refuses are refused here too. If any file
+  is refused, nothing is committed and the error lists every refused file with its reason.
+- The commit carries the version each file was read at, so GitLab refuses all of it if any
+  of those files changed in between; commits to other files that moved the branch meanwhile
+  are kept.
+- `dry_run` returns each file's diff, `blob_id` and `last_commit_id`. The diffs share one
+  64 KiB budget in the order the files are listed; a diff that no longer fits is cut and
+  marked `diff_truncated`. A commit returns `commit_id` and each file's diff, `replacements`
+  and new `last_commit_id`.
+
+#### Starting a new branch elsewhere
+
+`batch` can start a new `branch` from `start_branch` or from a commit with `start_sha` (not
+both), and from the project this one was forked from with `start_project`; a `start_project`
+naming the project itself is the same as none. GitLab uses these only to create a branch:
+with `overwrite`, a branch that already exists is refused before anything is read, and for a
+new one the files are checked in the project and at the commit the branch starts from.
 
 ## Commits
 

@@ -292,7 +292,7 @@ See [role-based prompts](/prompts/by-role/developer) for workflows tailored to e
 | **Pipelines** | `browse_pipelines` (list, get, jobs, logs) | `manage_pipeline` (create, retry, cancel) |
 | **Jobs** | — (via browse_pipelines) | `manage_pipeline` (play_job, retry_job, cancel_job) |
 | **Variables** | `browse_variables` (list, get) | `manage_variable` (create, update, delete) |
-| **Files** | `browse_files` (tree, content, download_attachment) | `manage_files` (single, batch, upload) |
+| **Files** | `browse_files` (tree, content, download_attachment) | `manage_files` (single, batch, edit, patch, upload) |
 | **Work Items** | `browse_work_items` (list, get, list_discussions) | `manage_work_item` (create, update, delete, link, reorder) |
 | **Milestones** | `browse_milestones` (list, get, issues, burndown) | `manage_milestone` (create, update, delete, promote) |
 | **Labels** | `browse_labels` (list, get) | `manage_label` (create, update, delete) |

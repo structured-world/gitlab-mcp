@@ -561,8 +561,10 @@ describe('enforceArgsScope', () => {
 
   // A destination (fork target, cross-project MR target, job token allowlist entry) is
   // checked like the primary target: an allowed source must not reach an outside place.
+  // So is the project a commit starts from, which brings its files into the scope.
   it.each([
     [{ project: 'team/app' }, { project_id: 'team/app', target_project_id: 'other/api' }],
+    [{ project: 'me/fork' }, { project_id: 'me/fork', start_project: 'team/app' }],
     [{ group: 'team' }, { project_id: 'team/app', namespace_path: 'other' }],
     [{ group: 'team' }, { project_id: 'team/app', target_group_id: 'other' }],
     [{ group: 'team' }, { action: 'get', namespace_id: 'other' }],

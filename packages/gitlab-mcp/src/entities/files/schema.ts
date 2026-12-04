@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { flexibleBoolean, requiredId } from '../utils';
-import { EDIT_MAX_EDITS } from './edit';
+import { EDIT_MAX_EDITS, PATCH_MAX_FILES } from './edit';
 
 // ============================================================================
 // manage_files - CQRS Command Tool (discriminated union schema)
-// Actions: single, batch, edit, upload
+// Actions: single, batch, edit, patch, upload
 // Uses z.discriminatedUnion() for type-safe action handling.
 // Schema pipeline flattens to flat JSON Schema for AI clients that don't support oneOf.
 // ============================================================================
@@ -53,7 +53,19 @@ const BatchActionSchema = z.object({
     .describe(
       'If true, automatically detect which files exist and update them, create others (requires pre-check for each file via GET requests). If false or omitted, only create new files (fails if any file exists). Use true when batch includes mix of new and existing files. Note: Non-404 errors during any pre-check will fail the entire batch.',
     ),
-  start_branch: z.string().optional().describe('Base branch to start from'),
+  start_branch: z
+    .string()
+    .optional()
+    .describe('Branch to start a new branch from; mutually exclusive with start_sha'),
+  start_sha: z
+    .string()
+    .optional()
+    .describe('Commit SHA to start a new branch from; mutually exclusive with start_branch'),
+  start_project: requiredId
+    .optional()
+    .describe(
+      'Project this one was forked from, to start a new branch from its start_branch or start_sha (ID or path)',
+    ),
   author_email: z.string().optional().describe('Commit author email'),
   author_name: z.string().optional().describe('Commit author name'),
 });
@@ -96,7 +108,53 @@ const EditActionSchema = z.object({
       'last_commit_id the file was read at (browse_files content returns it); the edit is refused if the file changed since',
     ),
   dry_run: flexibleBoolean.optional().describe('Return the diff without committing'),
-  start_branch: z.string().optional().describe('Base branch to start from'),
+  start_branch: z
+    .string()
+    .optional()
+    .describe('Branch to start the target branch from when it does not exist yet'),
+  author_email: z.string().optional().describe('Commit author email'),
+  author_name: z.string().optional().describe('Commit author name'),
+});
+
+// --- Action: patch ---
+const PatchFileSchema = z.object({
+  file_path: z.string().describe('Path to an existing text file'),
+  edits: z
+    .array(TextEditSchema)
+    .min(1)
+    .max(EDIT_MAX_EDITS)
+    .describe(
+      `1 to ${EDIT_MAX_EDITS} replacements, each located in the original file; overlapping edits are refused`,
+    ),
+  expected_last_commit_id: z
+    .string()
+    .optional()
+    .describe(
+      'last_commit_id the file was read at (browse_files content returns it); the patch is refused if the file changed since',
+    ),
+});
+
+const PatchActionSchema = z.object({
+  action: z
+    .literal('patch')
+    .describe(
+      'Edit several existing text files by exact fragments in one commit; every edit is checked before anything is written, so one invalid edit or changed file commits nothing',
+    ),
+  project_id: projectIdField,
+  branch: z.string().describe('Target branch name'),
+  commit_message: z.string().describe('Commit message'),
+  files: z
+    .array(PatchFileSchema)
+    .min(1)
+    .max(PATCH_MAX_FILES)
+    .describe(`1 to ${PATCH_MAX_FILES} files, each listed once`),
+  dry_run: flexibleBoolean
+    .optional()
+    .describe('Return the diffs without committing; their total size is bounded'),
+  start_branch: z
+    .string()
+    .optional()
+    .describe('Branch to start the target branch from when it does not exist yet'),
   author_email: z.string().optional().describe('Commit author email'),
   author_name: z.string().optional().describe('Commit author name'),
 });
@@ -114,6 +172,7 @@ export const ManageFilesSchema = z.discriminatedUnion('action', [
   SingleActionSchema,
   BatchActionSchema,
   EditActionSchema,
+  PatchActionSchema,
   UploadActionSchema,
 ]);
 

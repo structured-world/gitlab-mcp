@@ -10,7 +10,7 @@ describe('Search - GitLab integration', () => {
   });
 
   // These scopes remain available per project even without a cross-project search backend.
-  it.each(['blobs', 'commits', 'notes', 'wiki_blobs'])(
+  it.each(['blobs', 'commits', 'notes', 'wiki_blobs', 'work_items'])(
     'searches the lifecycle project for %s',
     async (scope) => {
       const project = getTestData().project;

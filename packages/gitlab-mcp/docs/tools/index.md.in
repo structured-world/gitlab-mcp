@@ -129,7 +129,7 @@ and [code-owner approval](https://gitlab.com/gitlab-org/gitlab/-/blob/v16.0.0-ee
 
 | Tool | Type | Description |
 |------|------|-------------|
-| `browse_search` | Query | Search across GitLab |
+| `browse_search` | Query | Keyword search across GitLab (including every work item type), and semantic code search of a project |
 
 For global or group searches, `blobs` needs Advanced Search or exact code search;
 `commits`, `notes` and `wiki_blobs` need Advanced Search. Availability depends on

@@ -73,9 +73,20 @@ export async function directGroupSearchRows(
     rows.filter((row) => {
       const { project_id, group_id } = row as Row;
       if (project_id !== undefined && project_id !== null) return projects.ids.has(project_id);
-      return group_id !== undefined && group_id === groupId;
+      if (group_id !== undefined && group_id !== null) return group_id === groupId;
+      // A group's own work item (an epic) has no project and tells its group only in its reference.
+      const owner = referenceOwner(row as Row);
+      return owner !== undefined && enforcer.isGroupAllowed(owner);
     });
   return { keep, complete: named && projects.complete };
+}
+
+/** The namespace path a row's full reference names ("group/sub#6", "group&6"), if any. */
+function referenceOwner(row: Row): string | undefined {
+  const full = (row.references as { full?: unknown } | undefined)?.full;
+  if (typeof full !== 'string') return undefined;
+  const end = Math.max(full.lastIndexOf('#'), full.lastIndexOf('&'));
+  return end > 0 ? full.slice(0, end) : undefined;
 }
 
 /**

@@ -775,6 +775,94 @@ describe('multiTargetSearch', () => {
     expect(result.results.map(({ id }) => id)).toEqual([2, 'a1']);
   });
 
+  // Work items search orders like issues (lib/gitlab/search_results.rb apply_sort), so the
+  // merge orders them by the requested time instead of keeping target order.
+  it('orders work items across targets by the requested time', async () => {
+    const run = jest.fn(async (_tool: string, args: Record<string, unknown>) =>
+      search([
+        args.project_id === 'team/a'
+          ? { id: 1, updated_at: '2026-01-01T00:00:00Z' }
+          : { id: 2, updated_at: '2026-02-01T00:00:00Z' },
+      ]),
+    );
+    expect(
+      await multiTargetSearch(
+        run,
+        {
+          action: 'global',
+          scope: 'work_items',
+          search: 'x',
+          order_by: 'updated_at',
+          sort: 'desc',
+          per_page: 1,
+        },
+        scope,
+        enforcer,
+      ),
+    ).toEqual({
+      scope: 'work_items',
+      count: 1,
+      results: [{ id: 2, updated_at: '2026-02-01T00:00:00Z' }],
+    });
+  });
+
+  // A target's search that may be incomplete (a bounded local filter) is not taken for
+  // the end of its results: its reason reaches the merged answer.
+  it('keeps a partial target search partial in the merged answer', async () => {
+    const run = jest.fn(async (_tool: string, args: Record<string, unknown>) =>
+      args.project_id === 'team/a'
+        ? { results: [], partial: true, message: 'Checked 1000 work items.' }
+        : search([]),
+    );
+    const result = (await multiTargetSearch(
+      run,
+      { action: 'global', scope: 'work_items', search: 'x', confidential: true },
+      scope,
+      enforcer,
+    )) as { partial?: boolean; message?: string };
+    expect(result.partial).toBe(true);
+    expect(result.message).toContain('Checked 1000 work items.');
+    expect(run.mock.calls.filter(([, args]) => args.project_id === 'team/a')).toHaveLength(1);
+  });
+
+  // A group read only in part and a partial search page are two reasons; both are kept.
+  it('keeps both the direct projects bound and a partial search page reason', async () => {
+    let next = 0;
+    const wide = { group: 'ops', includeSubgroups: false };
+    const run = jest.fn(async (tool: string) => {
+      if (tool === 'browse_namespaces') return { id: 10 };
+      if (tool === 'browse_projects') {
+        return Array.from({ length: 100 }, () => ({
+          id: next++,
+          path_with_namespace: `ops/p${next}`,
+        }));
+      }
+      return { results: [], partial: true, message: 'Checked 1000 work items.' };
+    });
+    const result = (await multiTargetSearch(
+      run,
+      { action: 'global', scope: 'work_items', search: 'x', confidential: true },
+      wide,
+      new ScopeEnforcer(wide),
+    )) as { partial?: boolean; message?: string };
+    expect(result.partial).toBe(true);
+    expect(result.message).toContain(
+      "Results of group 'ops' are kept to the direct projects read within the lookup bound; results of its other projects are not shown. Checked 1000 work items.",
+    );
+  });
+
+  // A target search answering nothing at all is passed on, not read as an empty page.
+  it('passes on a target search that answers nothing', async () => {
+    expect(
+      await multiTargetSearch(
+        jest.fn().mockResolvedValue(undefined),
+        { action: 'global', scope: 'issues', search: 'x' },
+        scope,
+        enforcer,
+      ),
+    ).toBeUndefined();
+  });
+
   // Full pages are read on until the requested page holds its rows.
   it('reads further pages of a target to fill the page', async () => {
     let id = 0;

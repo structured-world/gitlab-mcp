@@ -93,6 +93,21 @@ describe('directGroupSearchRows', () => {
     expect(complete).toBe(false);
     expect(keep([{ project_id: 1 }, { group_id: 10 }])).toEqual([{ group_id: 10 }]);
   });
+
+  // A group's own work item (an epic) has no project_id and no group_id; its reference
+  // tells the group, so the scope group's epics stay and its subgroups' are left out.
+  it('keeps work items of the group itself by their reference', async () => {
+    const run = jest.fn(async (tool: string) => (tool === 'browse_namespaces' ? { id: 10 } : []));
+
+    const { keep } = await directGroupSearchRows(run, 'team', 'work_items', groupOnly, {
+      requests: 0,
+    });
+
+    const own = { project_id: null, references: { full: 'team&4' } };
+    const subgroup = { project_id: null, references: { full: 'team/sub&5' } };
+    const unplaced = { project_id: null, references: { full: 'no-reference' } };
+    expect(keep([own, subgroup, unplaced])).toEqual([own]);
+  });
 });
 
 describe('keepNodes', () => {

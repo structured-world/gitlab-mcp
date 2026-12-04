@@ -105,24 +105,24 @@ describe('Project and group response credentials', () => {
     });
   });
 
-  // REST search can also return project metadata and must use the same filter at every scope.
-  it.each([
-    { action: 'global' },
-    { action: 'group', group_id: 'test' },
-    { action: 'project', project_id: 'test/project' },
-  ])('filters project search results for $action', async (args) => {
-    mockOk([secretEntity()]);
-    const result = await searchToolRegistry
-      .get('browse_search')!
-      .handler({ ...args, scope: 'projects', search: 'example' });
-    const scopeFields = Object.fromEntries(
-      Object.entries(args).filter(([key]) => key !== 'action'),
-    );
-    expect(result).toStrictEqual({
-      ...scopeFields,
-      scope: 'projects',
-      count: 1,
-      results: [safeEntity],
-    });
-  });
+  // REST search returns project metadata at the scopes that accept 'projects' (global and group;
+  // a project search has no such scope) and must use the same filter there.
+  it.each([{ action: 'global' }, { action: 'group', group_id: 'test' }])(
+    'filters project search results for $action',
+    async (args) => {
+      mockOk([secretEntity()]);
+      const result = await searchToolRegistry
+        .get('browse_search')!
+        .handler({ ...args, scope: 'projects', search: 'example' });
+      const scopeFields = Object.fromEntries(
+        Object.entries(args).filter(([key]) => key !== 'action'),
+      );
+      expect(result).toStrictEqual({
+        ...scopeFields,
+        scope: 'projects',
+        count: 1,
+        results: [safeEntity],
+      });
+    },
+  );
 });

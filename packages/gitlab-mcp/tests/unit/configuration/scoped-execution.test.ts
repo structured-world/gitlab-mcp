@@ -1616,6 +1616,33 @@ describe('executeScoped', () => {
     expect(await executeScoped(run, 'browse_search', args, groupOnlyPolicy)).toEqual(expected);
   });
 
+  // A search page that may be incomplete (a bounded local filter) is short without being
+  // the end; the scoped page keeps its reason instead of reading it as exhaustion.
+  it('keeps the reason of a partial search page for a group without subgroups', async () => {
+    const run = jest.fn(async (tool: string) => {
+      if (tool === 'browse_namespaces') return { id: 10 };
+      if (tool === 'browse_projects') return [{ id: 1, path_with_namespace: 'team/app' }];
+      return {
+        scope: 'work_items',
+        count: 1,
+        results: [{ project_id: 1, title: 'direct' }],
+        partial: true,
+        message: 'Checked 1000 work items.',
+      };
+    });
+
+    const result = (await executeScoped(
+      run,
+      'browse_search',
+      { action: 'global', scope: 'work_items', search: 'x', confidential: true },
+      groupOnlyPolicy,
+    )) as { results: unknown[]; partial?: boolean; message?: string };
+
+    expect(result.results).toEqual([{ project_id: 1, title: 'direct' }]);
+    expect(result.partial).toBe(true);
+    expect(result.message).toContain('Checked 1000 work items.');
+  });
+
   it('passes on a group search answer that is not a list', async () => {
     const run = jest.fn(async (tool: string) =>
       tool === 'browse_search' ? { message: 'search failed' } : { message: 'not a list' },
@@ -1629,6 +1656,22 @@ describe('executeScoped', () => {
         groupOnlyPolicy,
       ),
     ).toEqual({ message: 'search failed' });
+  });
+
+  // A search answering nothing at all is passed on, not read as an empty page.
+  it('passes on a group search that answers nothing', async () => {
+    const run = jest.fn(async (tool: string) =>
+      tool === 'browse_search' ? undefined : { message: 'not a list' },
+    );
+
+    expect(
+      await executeScoped(
+        run,
+        'browse_search',
+        { action: 'global', scope: 'issues', search: 'x' },
+        groupOnlyPolicy,
+      ),
+    ).toBeUndefined();
   });
 
   // Against the search tool itself, not a stand-in: its answer wraps the rows, and those are

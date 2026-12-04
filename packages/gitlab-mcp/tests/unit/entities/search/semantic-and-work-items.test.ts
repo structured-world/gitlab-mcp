@@ -244,7 +244,7 @@ describe('browse_search work_items scope', () => {
               reference: 'g/p#3',
             },
           ],
-          pageInfo: { hasNextPage: true, endCursor: 'c1' },
+          pageInfo: { hasNextPage: false, endCursor: 'c1' },
         },
       },
     });
@@ -502,6 +502,78 @@ describe('browse_search work_items scope', () => {
     expect(mockRequest).toHaveBeenCalledTimes(10);
     expect(mockRequest.mock.calls[0][1]).toMatchObject({ first: 100 });
     expect(result).toMatchObject({ count: 0, results: [], partial: true });
+  });
+
+  // A deep offset page is reached through GitLab's largest listing pages within a request
+  // bound, not one request per offset page; past the bound the answer says it stopped.
+  it('reaches a deep offset page within the listing read bound', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    let next = 0;
+    mockRequest.mockImplementation(async () => ({
+      project: {
+        id: 'gid://gitlab/Project/7',
+        workItems: {
+          nodes: Array.from({ length: 100 }, () => ({
+            id: `gid://gitlab/WorkItem/${++next}`,
+            iid: String(next),
+            title: 't',
+            state: 'OPEN',
+          })),
+          pageInfo: { hasNextPage: true, endCursor: `c${next}` },
+        },
+      },
+    }));
+    const reached = await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'x',
+      page: 1000,
+      per_page: 1,
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(10);
+    expect(mockRequest.mock.calls[0][1]).toMatchObject({ first: 100 });
+    expect(reached).toMatchObject({ count: 1, results: [{ iid: 1000 }] });
+    expect(reached).not.toHaveProperty('partial');
+
+    mockRequest.mockClear();
+    next = 0;
+    const beyond = await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'x',
+      page: 1001,
+      per_page: 1,
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(10);
+    expect(beyond).toMatchObject({ count: 0, results: [], partial: true });
+  });
+
+  // GitLab may list fewer items than asked while more follow (items the account cannot
+  // see are left out); the search page is filled from the next listing page.
+  it('fills a search page from the next listing page after a short one', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    const page = (n: number, hasNextPage: boolean) => ({
+      project: {
+        id: 'gid://gitlab/Project/7',
+        workItems: {
+          nodes: [{ id: `gid://gitlab/WorkItem/${n}`, iid: String(n), title: 't', state: 'OPEN' }],
+          pageInfo: { hasNextPage, endCursor: `c${n}` },
+        },
+      },
+    });
+    mockRequest.mockResolvedValueOnce(page(1, true)).mockResolvedValueOnce(page(2, false));
+    const result = await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'x',
+      per_page: 2,
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+    expect(mockRequest.mock.calls[1][1]).toMatchObject({ after: 'c1', first: 2 });
+    expect(result).toMatchObject({ count: 2, results: [{ iid: 1 }, { iid: 2 }] });
   });
 
   // The end of the listing ends a locally filtered read: a short page there is complete.

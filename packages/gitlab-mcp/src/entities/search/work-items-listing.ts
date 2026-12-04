@@ -286,6 +286,8 @@ export async function searchWorkItemsByListing(input: ListingSearchInput): Promi
       if (results.length === input.per_page) return respond(false);
     }
     if (!pageInfo.hasNextPage || !pageInfo.endCursor) return respond(false);
+    // A bounded read can end short of a full page without reaching the end of the
+    // listing: callers that compose search pages read `partial`, not the row count.
     if (read >= LOCAL_SCAN_PAGES) return respond(true);
     after = pageInfo.endCursor;
   }

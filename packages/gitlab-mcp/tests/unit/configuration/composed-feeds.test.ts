@@ -825,6 +825,44 @@ describe('multiTargetSearch', () => {
     expect(run.mock.calls.filter(([, args]) => args.project_id === 'team/a')).toHaveLength(1);
   });
 
+  // A group read only in part and a partial search page are two reasons; both are kept.
+  it('keeps both the direct projects bound and a partial search page reason', async () => {
+    let next = 0;
+    const wide = { group: 'ops', includeSubgroups: false };
+    const run = jest.fn(async (tool: string) => {
+      if (tool === 'browse_namespaces') return { id: 10 };
+      if (tool === 'browse_projects') {
+        return Array.from({ length: 100 }, () => ({
+          id: next++,
+          path_with_namespace: `ops/p${next}`,
+        }));
+      }
+      return { results: [], partial: true, message: 'Checked 1000 work items.' };
+    });
+    const result = (await multiTargetSearch(
+      run,
+      { action: 'global', scope: 'work_items', search: 'x', confidential: true },
+      wide,
+      new ScopeEnforcer(wide),
+    )) as { partial?: boolean; message?: string };
+    expect(result.partial).toBe(true);
+    expect(result.message).toContain(
+      "Results of group 'ops' are kept to the direct projects read within the lookup bound; results of its other projects are not shown. Checked 1000 work items.",
+    );
+  });
+
+  // A target search answering nothing at all is passed on, not read as an empty page.
+  it('passes on a target search that answers nothing', async () => {
+    expect(
+      await multiTargetSearch(
+        jest.fn().mockResolvedValue(undefined),
+        { action: 'global', scope: 'issues', search: 'x' },
+        scope,
+        enforcer,
+      ),
+    ).toBeUndefined();
+  });
+
   // Full pages are read on until the requested page holds its rows.
   it('reads further pages of a target to fill the page', async () => {
     let id = 0;

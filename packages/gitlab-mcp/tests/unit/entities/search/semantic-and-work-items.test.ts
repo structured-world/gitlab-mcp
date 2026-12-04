@@ -2,7 +2,11 @@ import { print, type DocumentNode } from 'graphql';
 import { searchToolRegistry } from '../../../../src/entities/search/registry';
 import { BrowseSearchSchema } from '../../../../src/entities/search/schema-readonly';
 import { gitlab, GitLabApiError } from '../../../../src/utils/gitlab-api';
-import { graphqlSupports, instanceAtLeast } from '../../../../src/entities/instance-version';
+import {
+  currentInstance,
+  graphqlSupports,
+  instanceAtLeast,
+} from '../../../../src/entities/instance-version';
 import { StructuredToolError } from '../../../../src/utils/error-handler';
 
 jest.mock('../../../../src/utils/gitlab-api', () => {
@@ -32,6 +36,7 @@ jest.mock('../../../../src/config', () => ({
 const mockGet = gitlab.get as jest.Mock;
 const mockAtLeast = instanceAtLeast as jest.MockedFunction<typeof instanceAtLeast>;
 const mockSupports = graphqlSupports as jest.MockedFunction<typeof graphqlSupports>;
+const mockCurrentInstance = currentInstance as jest.MockedFunction<typeof currentInstance>;
 const tool = searchToolRegistry.get('browse_search')!;
 
 /** The structured payload a tool error carries, for asserting what the agent sees. */
@@ -129,6 +134,16 @@ describe('browse_search semantic action', () => {
     const failure = await structuredFailure({ action: 'semantic', project_id: 'g/p', search: 'x' });
     expect(failure).toMatchObject({ http_status: 422, gitlab_error: 'Indexing in progress' });
     expect(failure.message).toContain('Indexing in progress');
+  });
+
+  // GitLab may refuse an unindexed project without a reason; the agent still learns why.
+  it('reports a project without embeddings when GitLab gives no reason', async () => {
+    mockGet.mockRejectedValue(new GitLabApiError(422, '', 'GitLab API error: 422'));
+    const failure = await structuredFailure({ action: 'semantic', project_id: 'g/p', search: 'x' });
+    expect(failure).toMatchObject({ http_status: 422 });
+    expect(failure.message).toBe(
+      "Project 'g/p' cannot be searched semantically yet: it has no embeddings.",
+    );
   });
 
   // A missing project is GitLab's ordinary 404, not the feature being unavailable.
@@ -487,6 +502,129 @@ describe('browse_search work_items scope', () => {
     expect(mockRequest).toHaveBeenCalledTimes(10);
     expect(mockRequest.mock.calls[0][1]).toMatchObject({ first: 100 });
     expect(result).toMatchObject({ count: 0, results: [], partial: true });
+  });
+
+  // The end of the listing ends a locally filtered read: a short page there is complete.
+  it('answers a complete page when a locally filtered listing ends', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockSupports.mockImplementation(
+      (...args: Array<string | undefined>) => args.join('|') !== 'Project|workItems|confidential',
+    );
+    mockRequest.mockResolvedValue({
+      project: {
+        id: 'gid://gitlab/Project/7',
+        workItems: {
+          nodes: [
+            {
+              id: 'gid://gitlab/WorkItem/1',
+              iid: '1',
+              title: 'a',
+              state: 'OPEN',
+              confidential: true,
+            },
+            {
+              id: 'gid://gitlab/WorkItem/2',
+              iid: '2',
+              title: 'b',
+              state: 'OPEN',
+              confidential: false,
+            },
+          ],
+          pageInfo: { hasNextPage: false, endCursor: 'end' },
+        },
+      },
+    });
+    const result = await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'a',
+      confidential: true,
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      project_id: 'g/p',
+      scope: 'work_items',
+      count: 1,
+      results: [expect.objectContaining({ iid: 1, confidential: true })],
+    });
+  });
+
+  // A listing that filters confidentiality itself gets the filter as a query argument.
+  it('passes confidentiality to a listing that filters it', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockRequest.mockResolvedValue({
+      project: {
+        id: 'gid://gitlab/Project/7',
+        workItems: { nodes: [], pageInfo: { hasNextPage: false } },
+      },
+    });
+    await tool.handler({
+      action: 'project',
+      project_id: 'g/p',
+      scope: 'work_items',
+      search: 'a',
+      confidential: false,
+      per_page: 7,
+    });
+    const [document, variables] = mockRequest.mock.calls[0] as [
+      DocumentNode,
+      Record<string, unknown>,
+    ];
+    expect(print(document)).toContain('confidential: $confidential');
+    expect(variables).toMatchObject({ confidential: false, first: 7 });
+  });
+
+  // GraphQL takes a full path; a numeric project id is resolved through REST first.
+  it('resolves a numeric project id to its full path', async () => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockGet.mockResolvedValue({ id: 7, path_with_namespace: 'g/p' });
+    mockRequest.mockResolvedValue({
+      project: {
+        id: 'gid://gitlab/Project/7',
+        workItems: { nodes: [], pageInfo: { hasNextPage: false } },
+      },
+    });
+    await tool.handler({ action: 'project', project_id: '7', scope: 'work_items', search: 'a' });
+    expect(mockGet).toHaveBeenCalledWith('projects/7');
+    expect(mockRequest.mock.calls[0][1]).toMatchObject({ fullPath: 'g/p' });
+  });
+
+  // GitLab answers a missing or inaccessible owner with null, not an error.
+  it.each([
+    ['project', { project_id: 'g/missing' }, "Project 'g/missing'"],
+    ['group', { group_id: 'g/missing' }, "Group 'g/missing'"],
+  ])('reports a %s GitLab does not find as not found', async (owner, target, named) => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockRequest.mockResolvedValue({ [owner]: null });
+    const failure = await structuredFailure({
+      action: owner,
+      ...target,
+      scope: 'work_items',
+      search: 'x',
+    });
+    expect(failure).toMatchObject({
+      error_code: 'NOT_FOUND',
+      http_status: 404,
+      resource_type: owner,
+      resource_id: 'g/missing',
+    });
+    expect(failure.message).toBe(`${named} was not found or is not accessible.`);
+  });
+
+  // A refusal names the detected version, or says it is unknown when it was not detected.
+  it.each([
+    ['an instance-wide search', { action: 'global' }],
+    ['a listing without text search', { action: 'project', project_id: 'g/p' }],
+  ])('refuses %s with an unknown instance version', async (_, target) => {
+    mockAtLeast.mockImplementation((version) => version !== '18.11');
+    mockSupports.mockReturnValue(false);
+    mockCurrentInstance.mockReturnValueOnce(undefined);
+    const failure = await structuredFailure({ ...target, scope: 'work_items', search: 'x' });
+    expect(failure).toMatchObject({
+      error_code: 'VERSION_RESTRICTED',
+      detected_version: 'unknown',
+    });
   });
 
   // A filter the instance's listing lacks would be dropped from the query; it is refused.

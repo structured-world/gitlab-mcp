@@ -1658,6 +1658,22 @@ describe('executeScoped', () => {
     ).toEqual({ message: 'search failed' });
   });
 
+  // A search answering nothing at all is passed on, not read as an empty page.
+  it('passes on a group search that answers nothing', async () => {
+    const run = jest.fn(async (tool: string) =>
+      tool === 'browse_search' ? undefined : { message: 'not a list' },
+    );
+
+    expect(
+      await executeScoped(
+        run,
+        'browse_search',
+        { action: 'global', scope: 'issues', search: 'x' },
+        groupOnlyPolicy,
+      ),
+    ).toBeUndefined();
+  });
+
   // Against the search tool itself, not a stand-in: its answer wraps the rows, and those are
   // what the group scope keeps.
   it('keeps the rows the search tool returns for a group without subgroups', async () => {

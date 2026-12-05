@@ -44,8 +44,9 @@ interface PatchedFile {
 
 /**
  * Throw when any file was refused: one refusal as it is, several in one error, so a caller
- * fixes every file in one round. A failed request (not a refusal) is thrown first; the
- * refusals of other files are appended to it, with the failure kept as the cause.
+ * fixes every file in one round. A failed request (not a refusal) is thrown as the same
+ * error, its message led by the refusals of the other files: its own line stays last, where
+ * the error classification parses the GitLab status from, and its class, code and cause stay.
  */
 function assertNoRefusals(outcomes: readonly PromiseSettledResult<unknown>[]): void {
   const failures = outcomes.flatMap((outcome) =>
@@ -58,10 +59,12 @@ function assertNoRefusals(outcomes: readonly PromiseSettledResult<unknown>[]): v
   const failed = failures.find((reason) => !(reason instanceof EditRefusal));
   if (failed !== undefined) {
     if (refusals.length === 0) throw failed;
-    const message = failed instanceof Error ? failed.message : String(failed);
-    throw new Error(`${message}\nOther files cannot be patched either:\n${listed}`, {
-      cause: failed,
-    });
+    const count = refusals.length === 1 ? '1 file' : `${refusals.length} files`;
+    const lead = `manage_files patch: nothing was committed; besides the failure below, ${count} cannot be patched:\n${listed}`;
+    if (!(failed instanceof Error))
+      throw new Error(`${lead}\n${String(failed)}`, { cause: failed });
+    failed.message = `${lead}\n${failed.message}`;
+    throw failed;
   }
   if (refusals.length === 1) throw refusals[0];
   if (refusals.length > 1)

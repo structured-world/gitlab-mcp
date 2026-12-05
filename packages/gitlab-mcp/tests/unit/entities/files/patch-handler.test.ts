@@ -1,5 +1,6 @@
 import { filesToolRegistry } from '../../../../src/entities/files/registry';
 import { DIFF_MAX_BYTES, PATCH_MAX_FILES } from '../../../../src/entities/files/edit';
+import { classifyError, parseGitLabApiError } from '../../../../src/utils/error-handler';
 import { installFetchMock, mockEnhancedFetch } from '../../helpers/fetch-mock';
 
 jest.mock('../../../../src/utils/fetch', () => ({ enhancedFetch: jest.fn() }));
@@ -249,23 +250,48 @@ describe('manage_files patch', () => {
     );
   });
 
-  it('reports a failed read first and keeps the refusals of the other files', async () => {
+  it('keeps the refusals of the other files on the failed read, still classified by status', async () => {
     route({
       [VALUES_RAW]: () => json({ message: 'boom' }, 500, 'Internal Server Error'),
       [CHART_RAW]: () => json({ message: '404 File Not Found' }, 404, 'Not Found'),
     });
-    // The request failure leads; the refusal it would otherwise hide still reaches the caller,
-    // so the next attempt fixes that file too. The original failure stays as the cause.
+    // The refusal the failure would otherwise hide still reaches the caller, so the next
+    // attempt fixes that file too; the failure's own line stays last, so its status is still
+    // parsed and it is still classified as a transient server error.
     const error = await patch().catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(Error);
-    const { message, cause } = error as Error;
-    expect(message).toMatch(/^[^\n]*500/);
-    expect(message).toContain(
-      '\nOther files cannot be patched either:\n- manage_files patch: chart/Chart.yaml: not a file at main; patch changes existing files, create one with action single',
+    const { message } = error as Error;
+    expect(message).toBe(
+      [
+        'manage_files patch: nothing was committed; besides the failure below, 1 file cannot be patched:',
+        '- manage_files patch: chart/Chart.yaml: not a file at main; patch changes existing files, create one with action single',
+        'GitLab API error: 500 Internal Server Error - {"message":"boom"}',
+      ].join('\n'),
     );
-    expect(cause).toBeInstanceOf(Error);
-    expect((cause as Error).message).toMatch(/500/);
+    expect(parseGitLabApiError(message)?.status).toBe(500);
+    expect(classifyError(error)).toBe('transient');
     expect(sent(COMMIT)).toHaveLength(0);
+  });
+
+  it('counts every refused file ahead of the failed read', async () => {
+    route({
+      [VALUES_RAW]: () => json({ message: 'boom' }, 502, 'Bad Gateway'),
+      [CHART_RAW]: () => json({ message: '404 File Not Found' }, 404, 'Not Found'),
+      'GET /repository/files/chart%2FNOTES.txt/raw?ref=main': () =>
+        json({ message: '404 File Not Found' }, 404, 'Not Found'),
+    });
+    const error = await patch({
+      files: [
+        { file_path: 'chart/values.yaml', edits: [{ old_text: 'a', new_text: 'b' }] },
+        { file_path: 'chart/Chart.yaml', edits: [{ old_text: 'a', new_text: 'b' }] },
+        { file_path: 'chart/NOTES.txt', edits: [{ old_text: 'a', new_text: 'b' }] },
+      ],
+    }).catch((reason: unknown) => reason);
+    const { message } = error as Error;
+    expect(message.split('\n')[0]).toBe(
+      'manage_files patch: nothing was committed; besides the failure below, 2 files cannot be patched:',
+    );
+    expect(parseGitLabApiError(message)?.status).toBe(502);
   });
 
   it('propagates a failed read as it is when no other file was refused', async () => {
@@ -274,9 +300,9 @@ describe('manage_files patch', () => {
       [CHART_RAW]: () => rawFile(chart, 'c1'),
     });
     const error = await patch().catch((reason: unknown) => reason);
-    expect((error as Error).message).toMatch(/500/);
-    expect((error as Error).message).not.toContain('Other files');
-    expect((error as Error).cause).toBeUndefined();
+    expect((error as Error).message).toBe(
+      'GitLab API error: 500 Internal Server Error - {"message":"boom"}',
+    );
   });
 
   it('propagates other commit failures as they are', async () => {
@@ -343,7 +369,11 @@ describe('manage_files patch', () => {
     });
     const error = await patch().catch((reason: unknown) => reason);
     expect((error as Error).message).toBe(
-      'socket hang up\nOther files cannot be patched either:\n- manage_files patch: chart/Chart.yaml: not a file at main; patch changes existing files, create one with action single',
+      [
+        'manage_files patch: nothing was committed; besides the failure below, 1 file cannot be patched:',
+        '- manage_files patch: chart/Chart.yaml: not a file at main; patch changes existing files, create one with action single',
+        'socket hang up',
+      ].join('\n'),
     );
     expect((error as Error).cause).toBe('socket hang up');
   });

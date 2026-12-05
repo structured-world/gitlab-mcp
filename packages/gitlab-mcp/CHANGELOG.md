@@ -4,6 +4,26 @@
 
 * exempt stdio session from idle timeout cleanup ([#363](https://github.com/structured-world/gitlab-mcp/issues/363)) ([ca563bd](https://github.com/structured-world/gitlab-mcp/commit/ca563bda9aa969d5d7680d3d89c2c72f32344838)), closes [#361](https://github.com/structured-world/gitlab-mcp/issues/361)
 
+## [14.0.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.8.0...gitlab-mcp-v14.0.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **context:** the HTTP+SSE endpoints GET /sse and POST /messages are removed; clients connect over Streamable HTTP at /mcp.
+* the HTTP+SSE endpoints GET /sse and POST /messages are removed; clients connect over Streamable HTTP at /mcp.
+
+### Features
+
+* **context:** serve MCP 2026-07-28 over HTTP with account-level context ([#820](https://github.com/structured-world/gitlab-mcp/issues/820)) ([f227608](https://github.com/structured-world/gitlab-mcp/commit/f2276081ebbd96c1cb2c8c655337b9514ca8cba4))
+* **files:** commit exact-fragment edits of several files at once ([#825](https://github.com/structured-world/gitlab-mcp/issues/825)) ([804bb59](https://github.com/structured-world/gitlab-mcp/commit/804bb59e1b250dde4bd735437a9c60615a66a6cb))
+* **search:** add semantic code search and work_items scope ([#824](https://github.com/structured-world/gitlab-mcp/issues/824)) ([0d17d5a](https://github.com/structured-world/gitlab-mcp/commit/0d17d5a7fefe562214d818cdbbf414f51d9d7755))
+* serve MCP through the v2 SDK and drop the HTTP+SSE transport ([#823](https://github.com/structured-world/gitlab-mcp/issues/823)) ([471f86a](https://github.com/structured-world/gitlab-mcp/commit/471f86a62836a2e150f58a4e79d3ca280e2621cd))
+
+
+### Bug Fixes
+
+* **deps:** update minor-and-patch dependencies with jmespath 1.6.0 ([#816](https://github.com/structured-world/gitlab-mcp/issues/816)) ([b922753](https://github.com/structured-world/gitlab-mcp/commit/b922753c8e996515dc9cd402039d067ff2cd96fc))
+
 ## [13.8.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.7.0...gitlab-mcp-v13.8.0) (2026-11-30)
 
 

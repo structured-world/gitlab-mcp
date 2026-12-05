@@ -1,0 +1,336 @@
+import { gql } from 'graphql-tag';
+import type { TypedDocumentNode } from '@graphql-typed-document-node/core';
+import type { GraphQLClient } from '../../graphql/client';
+import { extractSimpleId } from '../../utils/idConversion';
+import { graphqlSupports } from '../instance-version';
+import { fetchWorkItem, lookupQueries, type WorkItemLookup } from './lookup';
+import type {
+  CommentWorkItemInput,
+  ReplyWorkItemInput,
+  ResolveWorkItemThreadInput,
+} from './schema';
+
+interface Thread {
+  id: string;
+  resolvable: boolean;
+  resolved: boolean;
+  notes: { nodes: Array<{ system: boolean; internal: boolean | null }> };
+}
+
+interface Page<T> {
+  nodes: T[];
+  pageInfo: { hasNextPage: boolean; endCursor: string | null };
+}
+
+interface Widget {
+  type: string;
+  discussions?: Page<Thread> | null;
+}
+
+interface Target {
+  id: string;
+  userPermissions: { createNote?: boolean; markNoteAsInternal?: boolean } | null;
+  widgets: Widget[];
+}
+
+interface CreatedNote {
+  id: string;
+  internal: boolean | null;
+  url: string | null;
+  discussion: { id: string } | null;
+}
+
+// The permissions arrive in later schemas (createNote in 17.0, markNoteAsInternal before
+// 18.0); older instances drop them and leave the checks to GitLab.
+const PERMISSIONS = 'userPermissions { createNote @optional markNoteAsInternal @optional }';
+
+// A page of threads with what a reply or a resolution has to check on each.
+const THREAD_PAGE = `... on WorkItemWidgetNotes {
+  discussions(first: 100, after: $after, filter: ALL_NOTES) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id resolvable resolved notes(first: 1) { nodes { system internal } } }
+  }
+}`;
+
+const TARGET = lookupQueries<Target, Record<string, unknown>>(
+  'WorkItemNoteTarget',
+  `id ${PERMISSIONS} widgets { type }`,
+);
+
+// A reply or a resolution reads the work item with its first page of threads.
+const TARGET_WITH_THREADS = lookupQueries<Target, Record<string, unknown>>(
+  'WorkItemThreadTarget',
+  `id ${PERMISSIONS} widgets { type ${THREAD_PAGE} }`,
+  ', $after: String',
+);
+
+const THREADS: TypedDocumentNode<
+  { item: { widgets: Widget[] } | null },
+  { id: string; after?: string }
+> = gql`
+  query WorkItemNoteThreads($id: WorkItemID!, $after: String) {
+    item: workItem(id: $id) { widgets { type ${THREAD_PAGE} } }
+  }
+`;
+
+const CREATE_NOTE: TypedDocumentNode<
+  { createNote: { errors: string[]; note: CreatedNote | null } | null },
+  { input: Record<string, unknown> }
+> = gql`
+  mutation CreateWorkItemNote($input: CreateNoteInput!) {
+    createNote(input: $input) {
+      errors
+      note {
+        id
+        internal
+        url
+        discussion {
+          id
+        }
+      }
+    }
+  }
+`;
+
+const RESOLVE_THREAD: TypedDocumentNode<
+  {
+    discussionToggleResolve: {
+      errors: string[];
+      discussion: { id: string; resolved: boolean } | null;
+    } | null;
+  },
+  { input: { id: string; resolve: boolean } }
+> = gql`
+  mutation ResolveWorkItemThread($input: DiscussionToggleResolveInput!) {
+    discussionToggleResolve(input: $input) {
+      errors
+      discussion {
+        id
+        resolved
+      }
+    }
+  }
+`;
+
+/** Pages of 100 threads read to find one; a work item with more is refused, not guessed. */
+const THREAD_PAGES = 50;
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * The first line GitLab would run as a quick action: a line starting with / and a letter,
+ * outside a fenced code block, where GitLab does not look for commands.
+ */
+export function quickActionLine(body: string): string | undefined {
+  let fence: string | undefined;
+  for (const line of body.replace(/\r/g, '').split('\n')) {
+    const marker = FENCE.exec(line)?.[1];
+    if (fence !== undefined) {
+      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      continue;
+    }
+    if (marker !== undefined) fence = marker;
+    else if (/^\/[A-Za-z]/.test(line)) return line;
+  }
+  return undefined;
+}
+
+function refuseQuickActions(body: string): void {
+  const line = quickActionLine(body);
+  if (line !== undefined)
+    throw new Error(
+      `The note has a line GitLab would run as a quick action (${line.slice(0, 40)}); indent it or put it in a code block. Nothing was posted`,
+    );
+}
+
+/** The work item, if it is visible and takes notes; with its first page of threads if asked. */
+async function readTarget(
+  client: GraphQLClient,
+  lookup: WorkItemLookup,
+  withThreads = false,
+): Promise<Target> {
+  if (withThreads && !graphqlSupports('WorkItemWidgetNotes', 'discussions'))
+    throw new Error('This GitLab instance does not expose work item discussions');
+  const target = await fetchWorkItem(
+    client,
+    withThreads ? TARGET_WITH_THREADS : TARGET,
+    lookup,
+    {},
+  );
+  if (!target) throw new Error('Work item not found or not accessible');
+  if (!target.widgets.some((widget) => widget.type === 'NOTES'))
+    throw new Error('This work item does not have a notes widget, so it takes no notes');
+  return target;
+}
+
+/** Refuse what GitLab would refuse, or would quietly post with a wider visibility. */
+function assertCanPost(target: Target, internal: boolean): void {
+  if (target.userPermissions?.createNote === false)
+    throw new Error('You do not have permission to comment on this work item');
+  if (!internal) return;
+  const allowed = target.userPermissions?.markNoteAsInternal;
+  if (allowed === false)
+    throw new Error(
+      'Internal notes need at least the Reporter role on this work item. Nothing was posted',
+    );
+  // GitLab posts a requested internal note publicly when the author may not mark it.
+  if (allowed === undefined)
+    throw new Error(
+      'This GitLab instance cannot tell whether you may post internal notes, and would post the note publicly if not. Nothing was posted',
+    );
+}
+
+/** A discussion ID as GitLab returns it from list_discussions. */
+function discussionGid(id: string): string {
+  return id.startsWith('gid://') ? id : `gid://gitlab/Discussion/${id}`;
+}
+
+/**
+ * The thread of this work item with the given ID. Older GitLab (18.0 included) looks the
+ * discussion of a reply up anywhere and posts the reply to that discussion's own item, and
+ * discussionToggleResolve never checks the item, so ownership is checked here against the
+ * item's own discussions.
+ */
+async function findThread(client: GraphQLClient, target: Target, id: string): Promise<Thread> {
+  const wanted = discussionGid(id);
+  // The first page came with the work item; later ones are read by its global ID.
+  let widgets = target.widgets;
+  for (let page = 1; ; page++) {
+    const discussions = widgets.find((widget) => widget.type === 'NOTES')?.discussions;
+    if (!discussions) throw new Error('GitLab did not return the discussions of this work item');
+    const thread = discussions.nodes.find((node) => node.id === wanted);
+    if (thread) return thread;
+    const { hasNextPage, endCursor } = discussions.pageInfo;
+    if (!hasNextPage || !endCursor)
+      throw new Error(
+        `Discussion ${id} is not a thread of this work item; find it with browse_work_items list_discussions`,
+      );
+    if (page === THREAD_PAGES) break;
+    const { item } = await client.request(THREADS, { id: target.id, after: endCursor });
+    widgets = item?.widgets ?? [];
+  }
+  throw new Error(
+    `Discussion ${id} is not among the first ${THREAD_PAGES * 100} threads of this work item`,
+  );
+}
+
+/**
+ * Send a write once. A GraphQL error or a 4xx answer means GitLab refused it; anything else
+ * (a timeout, a lost connection, a 5xx) leaves its outcome unknown, so it is not retried.
+ */
+async function writeOnce<T, V>(
+  client: GraphQLClient,
+  document: TypedDocumentNode<T, V>,
+  variables: V,
+  what: string,
+): Promise<T> {
+  try {
+    return await client.request(document, variables);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const status = /^GraphQL request failed: (\d{3})/.exec(message)?.[1];
+    if (message.startsWith('GraphQL errors:') || (status !== undefined && Number(status) < 500))
+      throw error;
+    throw new Error(
+      `GitLab did not confirm whether ${what} (${message}). Check browse_work_items list_discussions before trying again`,
+      { cause: error },
+    );
+  }
+}
+
+async function createNote(
+  client: GraphQLClient,
+  input: Record<string, unknown>,
+): Promise<CreatedNote> {
+  const { createNote: result } = await writeOnce(
+    client,
+    CREATE_NOTE,
+    { input },
+    'the note was posted',
+  );
+  if (result?.errors.length)
+    throw new Error(`GitLab refused the note: ${result.errors.join('; ')}`);
+  if (!result?.note) throw new Error('GitLab did not create the note');
+  return result.note;
+}
+
+function noteResult(target: Target, note: CreatedNote) {
+  return {
+    work_item_id: extractSimpleId(target.id),
+    discussion_id: note.discussion?.id ?? null,
+    note_id: note.id,
+    internal: note.internal === true,
+    url: note.url,
+  };
+}
+
+/** Add a comment to a work item. */
+export async function commentOnWorkItem(client: GraphQLClient, input: CommentWorkItemInput) {
+  refuseQuickActions(input.body);
+  const target = await readTarget(client, input);
+  assertCanPost(target, input.internal === true);
+  const note = await createNote(client, {
+    noteableId: target.id,
+    body: input.body,
+    ...(input.internal !== undefined && { internal: input.internal }),
+  });
+  return noteResult(target, note);
+}
+
+/** Reply to a thread of a work item; the reply takes the thread's visibility. */
+export async function replyOnWorkItem(client: GraphQLClient, input: ReplyWorkItemInput) {
+  refuseQuickActions(input.body);
+  const target = await readTarget(client, input, true);
+  const thread = await findThread(client, target, input.discussion_id);
+  const first = thread.notes.nodes[0];
+  if (first?.system)
+    throw new Error('This thread is a system note, which takes no replies. Nothing was posted');
+  const internalThread = first?.internal === true;
+  if (input.internal === true && !internalThread)
+    throw new Error(
+      'A reply takes the visibility of its thread, and this thread is not internal; post an internal comment instead. Nothing was posted',
+    );
+  // GitLab refuses a reply to an internal thread from an author who may not see internal
+  // notes, so only a known lack of permission is refused here.
+  assertCanPost(target, false);
+  if (internalThread && target.userPermissions?.markNoteAsInternal === false)
+    throw new Error(
+      'This thread is internal, and replying to it needs at least the Reporter role. Nothing was posted',
+    );
+  const note = await createNote(client, {
+    noteableId: target.id,
+    discussionId: thread.id,
+    body: input.body,
+  });
+  return noteResult(target, note);
+}
+
+/** Resolve or reopen a resolvable thread of a work item. */
+export async function resolveWorkItemThread(
+  client: GraphQLClient,
+  input: ResolveWorkItemThreadInput,
+) {
+  const target = await readTarget(client, input, true);
+  const thread = await findThread(client, target, input.discussion_id);
+  if (!thread.resolvable)
+    throw new Error(
+      'This thread cannot be resolved: GitLab resolves threads, not single comments or system notes',
+    );
+  const result = {
+    work_item_id: extractSimpleId(target.id),
+    discussion_id: thread.id,
+    resolved: input.resolved,
+  };
+  if (thread.resolved === input.resolved) return { ...result, changed: false };
+  const { discussionToggleResolve: toggled } = await writeOnce(
+    client,
+    RESOLVE_THREAD,
+    { input: { id: thread.id, resolve: input.resolved } },
+    `the thread was ${input.resolved ? 'resolved' : 'reopened'}`,
+  );
+  if (toggled?.errors.length)
+    throw new Error(`GitLab refused to change the thread: ${toggled.errors.join('; ')}`);
+  if (toggled?.discussion?.resolved !== input.resolved)
+    throw new Error(`GitLab did not ${input.resolved ? 'resolve' : 'reopen'} the thread`);
+  return { ...result, changed: true };
+}

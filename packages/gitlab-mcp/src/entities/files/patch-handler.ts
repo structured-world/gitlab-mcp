@@ -44,20 +44,29 @@ interface PatchedFile {
 
 /**
  * Throw when any file was refused: one refusal as it is, several in one error, so a caller
- * fixes every file in one round. A failed request (not a refusal) is thrown first, unchanged.
+ * fixes every file in one round. A failed request (not a refusal) is thrown first; the
+ * refusals of other files are appended to it, with the failure kept as the cause.
  */
 function assertNoRefusals(outcomes: readonly PromiseSettledResult<unknown>[]): void {
   const failures = outcomes.flatMap((outcome) =>
     outcome.status === 'rejected' ? [outcome.reason as unknown] : [],
   );
+  const refusals = failures.filter(
+    (reason): reason is EditRefusal => reason instanceof EditRefusal,
+  );
+  const listed = refusals.map((refusal) => `- ${refusal.message}`).join('\n');
   const failed = failures.find((reason) => !(reason instanceof EditRefusal));
-  if (failed !== undefined) throw failed;
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
+  if (failed !== undefined) {
+    if (refusals.length === 0) throw failed;
+    const message = failed instanceof Error ? failed.message : String(failed);
+    throw new Error(`${message}\nOther files cannot be patched either:\n${listed}`, {
+      cause: failed,
+    });
+  }
+  if (refusals.length === 1) throw refusals[0];
+  if (refusals.length > 1)
     throw new EditRefusal(
-      `manage_files patch: ${failures.length} files cannot be patched, nothing was committed:\n${failures
-        .map((reason) => `- ${(reason as EditRefusal).message}`)
-        .join('\n')}`,
+      `manage_files patch: ${refusals.length} files cannot be patched, nothing was committed:\n${listed}`,
     );
 }
 
@@ -161,7 +170,9 @@ export async function patchRepositoryFiles(input: PatchFilesInput) {
             content: file.text,
             encoding: 'text',
             // The version read above, never the caller's: GitLab skips the check for an id
-            // it does not know, so only a known id makes the write conditional.
+            // it does not know, so only a known id makes the write conditional. GitLab
+            // compares it with the file's last commit on the branch head when it applies the
+            // commit, not when we read, so a change to this file in between refuses it all.
             last_commit_id: file.read.last_commit_id,
           })),
         },

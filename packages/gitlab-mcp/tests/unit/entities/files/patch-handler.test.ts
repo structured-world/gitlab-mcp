@@ -249,13 +249,34 @@ describe('manage_files patch', () => {
     );
   });
 
-  it('propagates a failed read as it is, even when another file was refused', async () => {
+  it('reports a failed read first and keeps the refusals of the other files', async () => {
     route({
       [VALUES_RAW]: () => json({ message: 'boom' }, 500, 'Internal Server Error'),
       [CHART_RAW]: () => json({ message: '404 File Not Found' }, 404, 'Not Found'),
     });
-    await expect(patch()).rejects.toThrow(/500/);
+    // The request failure leads; the refusal it would otherwise hide still reaches the caller,
+    // so the next attempt fixes that file too. The original failure stays as the cause.
+    const error = await patch().catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(Error);
+    const { message, cause } = error as Error;
+    expect(message).toMatch(/^[^\n]*500/);
+    expect(message).toContain(
+      '\nOther files cannot be patched either:\n- manage_files patch: chart/Chart.yaml: not a file at main; patch changes existing files, create one with action single',
+    );
+    expect(cause).toBeInstanceOf(Error);
+    expect((cause as Error).message).toMatch(/500/);
     expect(sent(COMMIT)).toHaveLength(0);
+  });
+
+  it('propagates a failed read as it is when no other file was refused', async () => {
+    route({
+      [VALUES_RAW]: () => json({ message: 'boom' }, 500, 'Internal Server Error'),
+      [CHART_RAW]: () => rawFile(chart, 'c1'),
+    });
+    const error = await patch().catch((reason: unknown) => reason);
+    expect((error as Error).message).toMatch(/500/);
+    expect((error as Error).message).not.toContain('Other files');
+    expect((error as Error).cause).toBeUndefined();
   });
 
   it('propagates other commit failures as they are', async () => {
@@ -313,6 +334,18 @@ describe('manage_files patch', () => {
     expect(result.files[1].diff_truncated).toBe(true);
     const total = result.files.reduce((sum, file) => sum + Buffer.byteLength(file.diff), 0);
     expect(total).toBeLessThanOrEqual(DIFF_MAX_BYTES);
+  });
+
+  it('reports a failed read that is not an Error together with the refusals', async () => {
+    mockEnhancedFetch.mockImplementation((url: string | URL | Request) => {
+      if (String(url).includes('values.yaml')) return Promise.reject('socket hang up');
+      return Promise.resolve(json({ message: '404 File Not Found' }, 404, 'Not Found'));
+    });
+    const error = await patch().catch((reason: unknown) => reason);
+    expect((error as Error).message).toBe(
+      'socket hang up\nOther files cannot be patched either:\n- manage_files patch: chart/Chart.yaml: not a file at main; patch changes existing files, create one with action single',
+    );
+    expect((error as Error).cause).toBe('socket hang up');
   });
 
   it('reads a new branch at start_branch and commits it from there', async () => {

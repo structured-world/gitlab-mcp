@@ -1,14 +1,17 @@
 import { print, type DocumentNode } from 'graphql';
 import { workitemsToolRegistry } from '../../../../src/entities/workitems/registry';
 import { quickActionLine } from '../../../../src/entities/workitems/notes';
+import { GraphQLResponseError } from '../../../../src/graphql/client';
 
 const mockRequest = jest.fn();
 const mockUnsupported = new Set<string>();
+let mockVersion: string | undefined;
 jest.mock('../../../../src/services/ConnectionManager', () => ({
   ConnectionManager: { getInstance: () => ({ getClient: () => ({ request: mockRequest }) }) },
 }));
 jest.mock('../../../../src/entities/instance-version', () => ({
   graphqlSupports: (type: string, field?: string) => !mockUnsupported.has(`${type}.${field}`),
+  currentInstance: () => (mockVersion ? { version: mockVersion, tier: null } : undefined),
 }));
 
 const manage = workitemsToolRegistry.get('manage_work_item')!.handler;
@@ -80,6 +83,7 @@ function sent(operation: string): Array<Record<string, unknown>> {
 beforeEach(() => {
   mockRequest.mockReset();
   mockUnsupported.clear();
+  mockVersion = '19.6.1';
 });
 
 describe('manage_work_item comment', () => {
@@ -183,6 +187,22 @@ describe('manage_work_item comment', () => {
     expect(mockRequest).not.toHaveBeenCalled();
   });
 
+  // GitLab before 16.7 runs a command inside a ~~~ block; an unknown version may be one.
+  it.each([
+    ['16.6.0', true],
+    [undefined, true],
+    ['16.7.0', false],
+  ])('judges a ~~~ block by the instance version (%s)', async (version, refused) => {
+    mockVersion = version;
+    route({
+      WorkItemNoteTargetByIid: [{ container: { item: target() } }],
+      CreateWorkItemNote: [created()],
+    });
+    const result = manage({ action: 'comment', ...lookup, body: '~~~\n/close\n~~~' });
+    if (refused) await expect(result).rejects.toThrow('quick action (/close)');
+    else await expect(result).resolves.toMatchObject({ note_id: 'gid://gitlab/Note/5' });
+  });
+
   it.each([
     ['', 'empty body'],
     ['x'.repeat(1_000_001), 'body over the GitLab limit'],
@@ -198,7 +218,7 @@ describe('manage_work_item comment', () => {
     expect(mockRequest).not.toHaveBeenCalled();
   });
 
-  it('reports GitLab refusing the note and a note it did not create', async () => {
+  it('reports GitLab refusing the note', async () => {
     route({
       WorkItemNoteTargetByIid: [{ container: { item: target() } }],
       CreateWorkItemNote: [{ createNote: { errors: ['Note is too long'], note: null } }],
@@ -206,12 +226,48 @@ describe('manage_work_item comment', () => {
     await expect(manage({ action: 'comment', ...lookup, body: 'Hi' })).rejects.toThrow(
       'GitLab refused the note: Note is too long',
     );
+  });
+
+  // An answer without the note and without errors does not prove that nothing was posted.
+  it.each([[{ createNote: { errors: [], note: null } }], [{ createNote: null }]])(
+    'marks an answer without the note as unconfirmed (%j)',
+    async (answer) => {
+      route({
+        WorkItemNoteTargetByIid: [{ container: { item: target() } }],
+        CreateWorkItemNote: [answer],
+      });
+      await expect(manage({ action: 'comment', ...lookup, body: 'Hi' })).rejects.toThrow(
+        'GitLab did not confirm whether the note was posted',
+      );
+    },
+  );
+
+  // GitLab saves the note before it resolves the selected fields, so an error raised while
+  // resolving them comes with the note already posted.
+  it('reports the note when GitLab posts it and then fails on a selected field', async () => {
     route({
       WorkItemNoteTargetByIid: [{ container: { item: target() } }],
-      CreateWorkItemNote: [{ createNote: { errors: [], note: null } }],
+      CreateWorkItemNote: [
+        new GraphQLResponseError(['Internal error resolving url'], {
+          createNote: { errors: [], note: { ...created().createNote.note, url: null } },
+        }),
+      ],
+    });
+    await expect(manage({ action: 'comment', ...lookup, body: 'Hi' })).resolves.toMatchObject({
+      note_id: 'gid://gitlab/Note/5',
+      url: null,
+    });
+  });
+
+  it('marks an error raised while GitLab ran the mutation as unconfirmed', async () => {
+    route({
+      WorkItemNoteTargetByIid: [{ container: { item: target() } }],
+      CreateWorkItemNote: [
+        new GraphQLResponseError(['Internal server error'], { createNote: null }),
+      ],
     });
     await expect(manage({ action: 'comment', ...lookup, body: 'Hi' })).rejects.toThrow(
-      'GitLab did not create the note',
+      'GitLab did not confirm whether the note was posted (GraphQL errors: Internal server error)',
     );
   });
 
@@ -227,13 +283,18 @@ describe('manage_work_item comment', () => {
     expect(sent('CreateWorkItemNote')).toHaveLength(1);
   });
 
+  // GitLab answers a request it did not run (invalid, over a limit) with errors and no data.
   it.each([
-    'GraphQL errors: The resource that you are attempting to access does not exist',
-    'GraphQL request failed: 403 Forbidden',
-  ])('passes on a definite refusal as it is (%s)', async (message) => {
+    [
+      new GraphQLResponseError(['Field createNote is missing an argument'], undefined),
+      'GraphQL errors: Field createNote is missing an argument',
+    ],
+    [new GraphQLResponseError(['Query has complexity of 300'], null), 'complexity of 300'],
+    [new Error('GraphQL request failed: 403 Forbidden'), 'GraphQL request failed: 403 Forbidden'],
+  ])('passes on a definite refusal as it is (%#)', async (error, message) => {
     route({
       WorkItemNoteTargetByIid: [{ container: { item: target() } }],
-      CreateWorkItemNote: [new Error(message)],
+      CreateWorkItemNote: [error],
     });
     await expect(manage({ action: 'comment', ...lookup, body: 'Hi' })).rejects.toThrow(message);
   });
@@ -252,27 +313,68 @@ describe('manage_work_item comment', () => {
 });
 
 describe('quickActionLine', () => {
-  it.each([
-    ['/assign @me', '/assign @me'],
-    ['Text\r\n/label ~bug\r\n', '/label ~bug'],
-    ['```\n/close\n```\n/reopen', '/reopen'],
-    ['~~~~\n```\n/close\n~~~~\n/due today', '/due today'],
-  ])('finds the command line in %j', (body, line) => {
-    expect(quickActionLine(body)).toBe(line);
+  // GitLab 16.7+ runs a command only in a top-level Markdown paragraph.
+  describe('with Markdown parsing', () => {
+    it.each([
+      ['/assign @me', '/assign @me'],
+      ['Text\r\n/label ~bug\r\n', '/label ~bug'],
+      ['```\n/close\n```\n/reopen', '/reopen'],
+      ['~~~~\n```\n/close\n~~~~\n/due today', '/due today'],
+      // Text after a closing fence keeps the block open, so the next fence closes it.
+      ['~~~\ncode\n~~~ trailing\n~~~\n/close', '/close'],
+      ['```\n```text\n```\n/close', '/close'],
+      // A backtick fence cannot carry a backtick in its info string: this is a paragraph.
+      ['```not`valid\n/close', '/close'],
+      // An indented fence may belong to a list item that the next line ends.
+      ['- item\n  ```\n/close\n  ```', '/close'],
+      // HTML and >>> quotes can hold a fence-looking line without opening a fence.
+      ['<!--\n\n```\n-->\n/close', '/close'],
+      ['>>>\n```\n>>>\n/close', '/close'],
+    ])('finds the command line in %j', (body, line) => {
+      expect(quickActionLine(body, ['markdown'])).toBe(line);
+    });
+
+    it.each([
+      'Plain text',
+      '  /close is indented',
+      '> /close in a quote',
+      'see /usr/bin',
+      '/ alone',
+      '/123',
+      '```sh\n/usr/bin/env node\n```',
+      '```\n/close never closed',
+      '~~~\n/close\n~~~',
+      '```\n/close\n   ```  \t',
+    ])('allows %j', (body) => {
+      expect(quickActionLine(body, ['markdown'])).toBeUndefined();
+    });
   });
 
-  // GitLab only runs a command at the very start of a paragraph line outside code blocks.
-  it.each([
-    'Plain text',
-    '  /close is indented',
-    '> /close in a quote',
-    'see /usr/bin',
-    '/ alone',
-    '/123',
-    '```sh\n/usr/bin/env node\n```',
-    '```\n/close never closed',
-  ])('allows %j', (body) => {
-    expect(quickActionLine(body)).toBeUndefined();
+  // GitLab before 16.7 skips only closed ``` blocks, inline code, HTML blocks and >>> quotes.
+  describe('with the pattern parsing of GitLab before 16.7', () => {
+    it.each([
+      ['~~~\n/close\n~~~', '/close'],
+      ['```\n/close never closed', '/close never closed'],
+      ['```\n/close\n```  \n/x', '/close'],
+      ['x `\n```\ny`\n/close\n```', '/close'],
+    ])('finds the command line in %j', (body, line) => {
+      expect(quickActionLine(body, ['patterns'])).toBe(line);
+    });
+
+    it.each([
+      '```sh\n/usr/bin/env node\n```',
+      'text `\n/close\n` text',
+      '<div>\n/close\n</div>',
+      '>>>\n/close\n>>>',
+      '  /close is indented',
+    ])('allows %j', (body) => {
+      expect(quickActionLine(body, ['patterns'])).toBeUndefined();
+    });
+  });
+
+  it('refuses what either parsing would run when the version is unknown', () => {
+    expect(quickActionLine('~~~\n/close\n~~~', ['markdown', 'patterns'])).toBe('/close');
+    expect(quickActionLine('>>>\n```\n>>>\n/close', ['markdown', 'patterns'])).toBe('/close');
   });
 });
 
@@ -487,8 +589,10 @@ describe('manage_work_item resolve_thread', () => {
       { errors: [], discussion: { id: THREAD, resolved: false } },
       'GitLab did not resolve the thread',
     ],
-    [null, 'GitLab did not resolve the thread'],
-  ])('reports a change GitLab did not make (%j)', async (toggled, error) => {
+    // Without the thread in the answer the change may still have been made.
+    [null, 'GitLab did not confirm whether the thread was resolved'],
+    [{ errors: [], discussion: null }, 'GitLab did not confirm whether the thread was resolved'],
+  ])('reports a change GitLab did not make or confirm (%j)', async (toggled, error) => {
     route({
       WorkItemThreadTargetByIid: [withThreads([thread(THREAD)])],
       ResolveWorkItemThread: [{ discussionToggleResolve: toggled }],

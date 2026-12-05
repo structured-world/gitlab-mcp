@@ -1,8 +1,9 @@
 import { gql } from 'graphql-tag';
 import type { TypedDocumentNode } from '@graphql-typed-document-node/core';
-import type { GraphQLClient } from '../../graphql/client';
+import { GraphQLResponseError, type GraphQLClient } from '../../graphql/client';
 import { extractSimpleId } from '../../utils/idConversion';
-import { graphqlSupports } from '../instance-version';
+import { parseVersion } from '../../utils/version';
+import { currentInstance, graphqlSupports } from '../instance-version';
 import { fetchWorkItem, lookupQueries, type WorkItemLookup } from './lookup';
 import type {
   CommentWorkItemInput,
@@ -115,28 +116,76 @@ const RESOLVE_THREAD: TypedDocumentNode<
 /** Pages of 100 threads read to find one; a work item with more is refused, not guessed. */
 const THREAD_PAGES = 50;
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-
 /**
- * The first line GitLab would run as a quick action: a line starting with / and a letter,
- * outside a fenced code block, where GitLab does not look for commands.
+ * How GitLab finds the quick actions of a note: from 16.7 in the top-level paragraphs of
+ * the Markdown document, before that with patterns over the raw text.
  */
-export function quickActionLine(body: string): string | undefined {
+export type QuickActionSyntax = 'markdown' | 'patterns';
+
+const COMMAND = /^\/[A-Za-z]/;
+// A fence opened at column 0 is top-level: list items and quotes need a prefix or an indent.
+const OPEN_FENCE = /^(`{3,}|~{3,})(.*)$/;
+// CommonMark 0.31 4.5: a closing fence is indented up to 3 spaces and followed only by spaces or tabs.
+const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+// HTML blocks and >>> quotes hold lines without a prefix and end on markers of their own,
+// so a fence-looking line inside one may open nothing.
+const PREFIXLESS_CONTAINER = /^ {0,3}(?:<|>>>)/;
+
+/** A command line outside every code fence GitLab's Markdown parser would see. */
+function markdownQuickActionLine(lines: string[]): string | undefined {
+  const fencesTrusted = !lines.some((line) => PREFIXLESS_CONTAINER.test(line));
   let fence: string | undefined;
-  for (const line of body.replace(/\r/g, '').split('\n')) {
-    const marker = FENCE.exec(line)?.[1];
+  for (const line of lines) {
     if (fence !== undefined) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      const close = CLOSE_FENCE.exec(line)?.[1];
+      if (close?.[0] === fence[0] && close.length >= fence.length) fence = undefined;
       continue;
     }
-    if (marker !== undefined) fence = marker;
-    else if (/^\/[A-Za-z]/.test(line)) return line;
+    const open = fencesTrusted ? OPEN_FENCE.exec(line) : null;
+    // CommonMark 0.31 4.5: the info string of a backtick fence holds no backtick.
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = open[1];
+    else if (COMMAND.test(line)) return line;
+  }
+  return undefined;
+}
+
+// The scan of Gitlab::QuickActions::Extractor before 16.7: closed ``` blocks, inline code
+// (across lines too), HTML blocks and >>> quotes are skipped, left to right; a line starting
+// with / anywhere else is a command.
+const PATTERN_SCAN =
+  /^```[\s\S]+?\n```$|`[\s\S]+?`|^<[^>]+?>\n[\s\S]+?\n<\/[^>]+?>$|^>>>[\s\S]+?\n>>>$|^(\/[A-Za-z].*)$/gm;
+
+function patternQuickActionLine(body: string): string | undefined {
+  for (const match of body.matchAll(PATTERN_SCAN)) if (match[1] !== undefined) return match[1];
+  return undefined;
+}
+
+/** The syntaxes the instance may use; both when its version is unknown. */
+function instanceQuickActionSyntaxes(): QuickActionSyntax[] {
+  const version = currentInstance()?.version;
+  if (!version || version === 'unknown') return ['markdown', 'patterns'];
+  return [parseVersion(version) >= parseVersion('16.7') ? 'markdown' : 'patterns'];
+}
+
+/**
+ * The first line GitLab would run as a quick action under any of the syntaxes: a line
+ * starting with / and a letter where that syntax looks for commands. Unsure cases count as
+ * commands, so a note is refused rather than acted on.
+ */
+export function quickActionLine(body: string, syntaxes: QuickActionSyntax[]): string | undefined {
+  const text = body.replace(/\r/g, '');
+  for (const syntax of syntaxes) {
+    const line =
+      syntax === 'markdown'
+        ? markdownQuickActionLine(text.split('\n'))
+        : patternQuickActionLine(text);
+    if (line !== undefined) return line;
   }
   return undefined;
 }
 
 function refuseQuickActions(body: string): void {
-  const line = quickActionLine(body);
+  const line = quickActionLine(body, instanceQuickActionSyntaxes());
   if (line !== undefined)
     throw new Error(
       `The note has a line GitLab would run as a quick action (${line.slice(0, 40)}); indent it or put it in a code block. Nothing was posted`,
@@ -214,9 +263,18 @@ async function findThread(client: GraphQLClient, target: Target, id: string): Pr
   );
 }
 
+function unconfirmed(what: string, detail?: string, cause?: unknown): Error {
+  return new Error(
+    `GitLab did not confirm whether ${what}${detail ? ` (${detail})` : ''}. Check browse_work_items list_discussions before trying again`,
+    { cause },
+  );
+}
+
 /**
- * Send a write once. A GraphQL error or a 4xx answer means GitLab refused it; anything else
- * (a timeout, a lost connection, a 5xx) leaves its outcome unknown, so it is not retried.
+ * Send a write once. GraphQL errors without data (the request was not run) or a 4xx answer
+ * mean GitLab refused it. GraphQL errors with the mutation's payload come after the write,
+ * which is returned. Anything else (errors from inside the mutation, a timeout, a lost
+ * connection, a 5xx) leaves the outcome unknown, so it is not retried.
  */
 async function writeOnce<T, V>(
   client: GraphQLClient,
@@ -227,14 +285,15 @@ async function writeOnce<T, V>(
   try {
     return await client.request(document, variables);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = /^GraphQL request failed: (\d{3})/.exec(message)?.[1];
-    if (message.startsWith('GraphQL errors:') || (status !== undefined && Number(status) < 500))
-      throw error;
-    throw new Error(
-      `GitLab did not confirm whether ${what} (${message}). Check browse_work_items list_discussions before trying again`,
-      { cause: error },
-    );
+    if (error instanceof GraphQLResponseError) {
+      if (error.data == null) throw error;
+      if (Object.values(error.data).some((payload) => payload != null)) return error.data as T;
+    } else {
+      const message = error instanceof Error ? error.message : String(error);
+      const status = /^GraphQL request failed: (\d{3})/.exec(message)?.[1];
+      if (status !== undefined && Number(status) < 500) throw error;
+    }
+    throw unconfirmed(what, error instanceof Error ? error.message : String(error), error);
   }
 }
 
@@ -242,15 +301,12 @@ async function createNote(
   client: GraphQLClient,
   input: Record<string, unknown>,
 ): Promise<CreatedNote> {
-  const { createNote: result } = await writeOnce(
-    client,
-    CREATE_NOTE,
-    { input },
-    'the note was posted',
-  );
+  const what = 'the note was posted';
+  const { createNote: result } = await writeOnce(client, CREATE_NOTE, { input }, what);
   if (result?.errors.length)
     throw new Error(`GitLab refused the note: ${result.errors.join('; ')}`);
-  if (!result?.note) throw new Error('GitLab did not create the note');
+  // Without errors, an answer that lacks the note does not show that none was posted.
+  if (!result?.note) throw unconfirmed(what);
   return result.note;
 }
 
@@ -268,6 +324,8 @@ function noteResult(target: Target, note: CreatedNote) {
 export async function commentOnWorkItem(client: GraphQLClient, input: CommentWorkItemInput) {
   refuseQuickActions(input.body);
   const target = await readTarget(client, input);
+  // createNote takes no permission precondition, so a role lost between this read and the
+  // write still gets the note posted publicly; the result then reports internal: false.
   assertCanPost(target, input.internal === true);
   const note = await createNote(client, {
     noteableId: target.id,
@@ -322,15 +380,17 @@ export async function resolveWorkItemThread(
     resolved: input.resolved,
   };
   if (thread.resolved === input.resolved) return { ...result, changed: false };
+  const what = `the thread was ${input.resolved ? 'resolved' : 'reopened'}`;
   const { discussionToggleResolve: toggled } = await writeOnce(
     client,
     RESOLVE_THREAD,
     { input: { id: thread.id, resolve: input.resolved } },
-    `the thread was ${input.resolved ? 'resolved' : 'reopened'}`,
+    what,
   );
   if (toggled?.errors.length)
     throw new Error(`GitLab refused to change the thread: ${toggled.errors.join('; ')}`);
-  if (toggled?.discussion?.resolved !== input.resolved)
+  if (!toggled?.discussion) throw unconfirmed(what);
+  if (toggled.discussion.resolved !== input.resolved)
     throw new Error(`GitLab did not ${input.resolved ? 'resolve' : 'reopen'} the thread`);
   return { ...result, changed: true };
 }

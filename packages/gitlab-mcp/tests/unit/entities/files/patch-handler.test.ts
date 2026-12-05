@@ -1,6 +1,8 @@
 import { filesToolRegistry } from '../../../../src/entities/files/registry';
 import { DIFF_MAX_BYTES, PATCH_MAX_FILES } from '../../../../src/entities/files/edit';
+import Ajv2020 from 'ajv/dist/2020';
 import { classifyError, parseGitLabApiError } from '../../../../src/utils/error-handler';
+import { flattenDiscriminatedUnion } from '../../../../src/utils/schema-utils';
 import { installFetchMock, mockEnhancedFetch } from '../../helpers/fetch-mock';
 
 jest.mock('../../../../src/utils/fetch', () => ({ enhancedFetch: jest.fn() }));
@@ -404,5 +406,37 @@ describe('manage_files patch', () => {
       }),
     ).rejects.toThrow();
     expect(mockEnhancedFetch).not.toHaveBeenCalled();
+  });
+
+  it('advertises a flat schema a client can build both patch and batch requests from', () => {
+    // batch and patch both name their list `files` with different items: the flat schema the
+    // default mode advertises must accept each, as clients validate against it before calling.
+    const flat = flattenDiscriminatedUnion(filesToolRegistry.get('manage_files')!.inputSchema);
+    const validate = new Ajv2020({ strict: false }).compile(flat);
+    const base = { project_id: 'group/project', branch: 'main', commit_message: 'Release 1.1' };
+    const patchRequest = {
+      ...base,
+      action: 'patch',
+      files: [
+        {
+          file_path: 'chart/values.yaml',
+          edits: [{ old_text: 'cpu: 500m', new_text: 'cpu: 750m', replace_all: false }],
+          expected_last_commit_id: 'v1',
+        },
+      ],
+    };
+    const batchRequest = {
+      ...base,
+      action: 'batch',
+      files: [{ file_path: 'chart/values.yaml', content: 'replicas: 3\n' }],
+    };
+    expect({ valid: validate(patchRequest), errors: validate.errors }).toEqual({
+      valid: true,
+      errors: null,
+    });
+    expect({ valid: validate(batchRequest), errors: validate.errors }).toEqual({
+      valid: true,
+      errors: null,
+    });
   });
 });

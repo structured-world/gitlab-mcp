@@ -349,6 +349,126 @@ describe('schema-utils', () => {
       expect(result.required).not.toContain('title');
     });
 
+    it('makes a property optional when a later branch does not have it at all', () => {
+      // A parameter required by the first action but absent from another must not be
+      // demanded of that other action's calls.
+      const result = flattenDiscriminatedUnion({
+        oneOf: [
+          {
+            type: 'object',
+            properties: { action: { const: 'single' }, file_path: { type: 'string' } },
+            required: ['action', 'file_path'],
+          },
+          {
+            type: 'object',
+            properties: { action: { const: 'batch' }, files: { type: 'array' } },
+            required: ['action', 'files'],
+          },
+        ],
+      });
+      expect(result.required).toEqual(['action']);
+    });
+
+    it('merges object items of a parameter two actions define differently', () => {
+      // Both actions name their list `files`: the flat schema must accept either item shape,
+      // requiring only what both require and staying closed over the united properties.
+      const item = (properties: Record<string, object>, required: string[]) => ({
+        type: 'array',
+        items: { type: 'object', properties, required, additionalProperties: false },
+      });
+      const result = flattenDiscriminatedUnion({
+        oneOf: [
+          {
+            type: 'object',
+            properties: {
+              action: { const: 'batch' },
+              files: item({ file_path: { type: 'string' }, content: { type: 'string' } }, [
+                'file_path',
+                'content',
+              ]),
+            },
+            required: ['action', 'files'],
+          },
+          {
+            type: 'object',
+            properties: {
+              action: { const: 'patch' },
+              files: item(
+                {
+                  file_path: { type: 'string', description: 'Path of the file to change' },
+                  edits: { type: 'array', items: { type: 'object' } },
+                },
+                ['file_path', 'edits'],
+              ),
+            },
+            required: ['action', 'files'],
+          },
+        ],
+      });
+      expect(result.required).toEqual(['action', 'files']);
+      expect(result.properties?.files?.items).toEqual({
+        type: 'object',
+        properties: {
+          file_path: { type: 'string', description: 'Path of the file to change' },
+          content: { type: 'string' },
+          edits: { type: 'array', items: { type: 'object' } },
+        },
+        required: ['file_path'],
+        additionalProperties: false,
+      });
+    });
+
+    it('opens a merged object when either definition allows other properties', () => {
+      const result = flattenDiscriminatedUnion({
+        oneOf: [
+          {
+            type: 'object',
+            properties: {
+              action: { const: 'a' },
+              options: { type: 'object', properties: { x: { type: 'string' } }, required: ['x'] },
+            },
+          },
+          {
+            type: 'object',
+            properties: {
+              action: { const: 'b' },
+              options: {
+                type: 'object',
+                properties: { y: { type: 'string' } },
+                additionalProperties: false,
+              },
+            },
+          },
+        ],
+      });
+      expect(result.properties?.options).toEqual({
+        type: 'object',
+        properties: { x: { type: 'string' }, y: { type: 'string' } },
+      });
+    });
+
+    it('keeps the first definition of a parameter whose types differ', () => {
+      const result = flattenDiscriminatedUnion({
+        oneOf: [
+          {
+            type: 'object',
+            properties: { action: { const: 'a' }, ref: { type: 'string' } },
+          },
+          {
+            type: 'object',
+            properties: {
+              action: { const: 'b' },
+              ref: { type: 'number', description: 'A longer description wins' },
+            },
+          },
+        ],
+      });
+      expect(result.properties?.ref).toMatchObject({
+        type: 'string',
+        description: expect.stringContaining('A longer description wins'),
+      });
+    });
+
     it('should handle branches with enum action values', () => {
       // Schema where action is defined with enum instead of const
       const schemaWithEnumAction: TestJSONSchema = {

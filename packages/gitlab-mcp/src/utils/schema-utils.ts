@@ -147,6 +147,57 @@ function dropUnionActions(
 }
 
 /**
+ * Merge two definitions of one parameter from different actions into a schema both satisfy.
+ * Objects (and arrays of objects) merge recursively like the flat schema itself: properties
+ * are united and only those required by both stay required, so each action's own values stay
+ * valid; the action's handler still validates them exactly. Any other pair keeps the first
+ * definition, with the longer description.
+ */
+function mergePropertySchemas(
+  first: JSONSchemaProperty,
+  second: JSONSchemaProperty,
+): JSONSchemaProperty {
+  const merged: JSONSchemaProperty = { ...first };
+  if (second.description && second.description.length > (first.description ?? '').length) {
+    merged.description = second.description;
+  }
+  const isObject = (schema: JSONSchemaProperty): boolean =>
+    schema.type === 'object' && typeof schema.properties === 'object';
+  const isArray = (schema: JSONSchemaProperty): boolean =>
+    schema.type === 'array' && typeof schema.items === 'object' && schema.items !== null;
+
+  if (isArray(first) && isArray(second)) {
+    merged.items = mergePropertySchemas(
+      first.items as JSONSchemaProperty,
+      second.items as JSONSchemaProperty,
+    );
+    return merged;
+  }
+  if (!isObject(first) || !isObject(second)) return merged;
+
+  const firstProps = first.properties as Record<string, JSONSchemaProperty>;
+  const secondProps = second.properties as Record<string, JSONSchemaProperty>;
+  const properties: Record<string, JSONSchemaProperty> = { ...firstProps };
+  for (const [name, definition] of Object.entries(secondProps)) {
+    properties[name] = properties[name]
+      ? mergePropertySchemas(properties[name], definition)
+      : definition;
+  }
+  merged.properties = properties;
+  const secondRequired = new Set((second.required as string[] | undefined) ?? []);
+  const required = ((first.required as string[] | undefined) ?? []).filter((name) =>
+    secondRequired.has(name),
+  );
+  if (required.length > 0) merged.required = required;
+  else delete merged.required;
+  // Every property either side allows is listed, so closing the merged object stays exact.
+  if (first.additionalProperties !== false || second.additionalProperties !== false) {
+    delete merged.additionalProperties;
+  }
+  return merged;
+}
+
+/**
  * Flatten a discriminated union JSON schema to a flat object schema
  *
  * This is needed because Claude API doesn't support oneOf/anyOf at root level.
@@ -169,14 +220,18 @@ export function flattenDiscriminatedUnion(schema: JSONSchema): JSONSchema {
   const actionValues: string[] = [];
   const totalBranches = schema.oneOf.length;
 
-  // Collect required properties that are required in ALL branches
-  const requiredInAllBranches: Set<string> = new Set();
-  let firstBranch = true;
+  // Properties required in ALL branches: a property a branch does not require, or does not
+  // have at all, is optional in the flat schema. `action` is required separately below.
+  const branches = schema.oneOf;
+  const requiredInAllBranches = new Set(
+    (branches[0].required ?? []).filter(
+      (name) =>
+        name !== 'action' && branches.every((branch) => (branch.required ?? []).includes(name)),
+    ),
+  );
 
   for (const branch of schema.oneOf) {
     if (!branch.properties) continue;
-
-    const branchRequired = new Set(branch.required ?? []);
 
     for (const [propName, propDef] of Object.entries(branch.properties)) {
       // Track action values
@@ -195,27 +250,9 @@ export function flattenDiscriminatedUnion(schema: JSONSchema): JSONSchema {
         propertyBranches.set(propName, 1);
       } else {
         propertyBranches.set(propName, (propertyBranches.get(propName) ?? 0) + 1);
-        // Merge descriptions if different (take longest)
-        const existingDesc = allProperties[propName].description ?? '';
-        if (propDef.description && propDef.description.length > existingDesc.length) {
-          allProperties[propName].description = propDef.description;
-        }
-      }
-
-      // Track shared required properties
-      if (firstBranch) {
-        if (branchRequired.has(propName)) {
-          requiredInAllBranches.add(propName);
-        }
-      } else {
-        // Remove from shared required if not required in this branch
-        if (!branchRequired.has(propName)) {
-          requiredInAllBranches.delete(propName);
-        }
+        allProperties[propName] = mergePropertySchemas(allProperties[propName], propDef);
       }
     }
-
-    firstBranch = false;
   }
 
   // Build flat schema

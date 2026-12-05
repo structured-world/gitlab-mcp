@@ -402,7 +402,7 @@ function identifierOf(value: unknown): string | undefined {
 
 /**
  * Arguments that name a project. Destinations count too: a cross-project merge request or
- * job token target.
+ * job token target, and the project a commit starts from, whose files it brings in.
  */
 const PROJECT_FIELDS = [
   'project_id',
@@ -412,6 +412,7 @@ const PROJECT_FIELDS = [
   'namespacePath',
   'fullPath',
   'target_project_id',
+  'start_project',
 ];
 
 /** Of those, the ones that name a project or a group (labels, wiki, milestones of either). */

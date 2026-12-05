@@ -1,5 +1,6 @@
 import { filesToolRegistry } from '../../../../src/entities/files/registry';
-import { EDIT_MAX_FILE_BYTES } from '../../../../src/entities/files/edit';
+import { EDIT_MAX_FILE_BYTES, type TextEdit } from '../../../../src/entities/files/edit';
+import { applyFileEdits, EditRefusal } from '../../../../src/entities/files/edit-handler';
 import { installFetchMock, mockEnhancedFetch } from '../../helpers/fetch-mock';
 
 jest.mock('../../../../src/utils/fetch', () => ({ enhancedFetch: jest.fn() }));
@@ -46,6 +47,23 @@ function sentBody(call: number): Record<string, unknown> {
   const init = mockEnhancedFetch.mock.calls[call][1];
   return JSON.parse(String(init?.body)) as Record<string, unknown>;
 }
+
+describe('applyFileEdits', () => {
+  it('passes on a failure that is not an edit refusal, rather than disguising it as one', () => {
+    // A malformed edit the schema would have rejected is a programming error, not a refusal
+    // the caller can fix by changing old_text, so it must not read as "nothing was committed".
+    const malformed = [{ new_text: 'x' } as unknown as TextEdit];
+    const target = { action: 'edit', project_id: 'group/project', file_path: 'f.txt' } as const;
+    let thrown: unknown;
+    try {
+      applyFileEdits(target, 'a\n', malformed);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(TypeError);
+    expect(thrown).not.toBeInstanceOf(EditRefusal);
+  });
+});
 
 describe('manage_files edit', () => {
   it('previews the diff with dry_run and commits nothing', async () => {
@@ -95,8 +113,9 @@ describe('manage_files edit', () => {
     });
   });
 
-  it('reads from start_branch and passes the commit options through', async () => {
+  it('reads from start_branch for a new branch and passes the commit options through', async () => {
     mockEnhancedFetch
+      .mockResolvedValueOnce(json({ message: '404 Branch Not Found' }, 404, 'Not Found'))
       .mockResolvedValueOnce(rawFile(values))
       .mockResolvedValueOnce(json({ id: NEW_COMMIT }, 201, 'Created'));
     await edit({
@@ -105,13 +124,34 @@ describe('manage_files edit', () => {
       author_name: 'Bot',
       author_email: 'bot@example.com',
     });
-    expect(mockEnhancedFetch.mock.calls[0][0]).toContain('/raw?ref=main');
-    expect(sentBody(1)).toMatchObject({
+    expect(mockEnhancedFetch.mock.calls[0][0]).toBe(
+      'https://gitlab.example.com/api/v4/projects/group%2Fproject/repository/branches/feature',
+    );
+    expect(mockEnhancedFetch.mock.calls[1][0]).toContain('/raw?ref=main');
+    expect(sentBody(2)).toMatchObject({
       branch: 'feature',
       start_branch: 'main',
       author_name: 'Bot',
       author_email: 'bot@example.com',
     });
+  });
+
+  it('edits an existing branch where the commit applies, not its start_branch', async () => {
+    // GitLab commits onto an existing branch and refuses a different start_branch for it, so
+    // the fragments must be matched against the branch itself.
+    mockEnhancedFetch
+      .mockResolvedValueOnce(json({ name: 'feature' }))
+      .mockResolvedValueOnce(rawFile(values))
+      .mockResolvedValueOnce(json({ id: NEW_COMMIT }, 201, 'Created'));
+    await edit({ branch: 'feature', start_branch: 'main' });
+    expect(mockEnhancedFetch.mock.calls[1][0]).toContain('/raw?ref=feature');
+    expect(sentBody(2)).not.toHaveProperty('start_branch');
+  });
+
+  it('propagates a failed branch lookup instead of guessing the base', async () => {
+    mockEnhancedFetch.mockResolvedValueOnce(json({ message: 'boom' }, 500, 'Server Error'));
+    await expect(edit({ branch: 'feature', start_branch: 'main' })).rejects.toThrow(/500/);
+    expect(mockEnhancedFetch).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a byte order mark and CRLF line endings in the committed content', async () => {

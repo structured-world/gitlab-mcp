@@ -530,7 +530,10 @@ describe('Files Registry', () => {
 
         it('should include optional commit parameters', async () => {
           const mockCommit = { id: 'def456', title: 'Commit with author' };
-          mockEnhancedFetch.mockResolvedValueOnce(mockResponse(mockCommit));
+          // start_branch seeds the target branch only while it does not exist yet.
+          mockEnhancedFetch
+            .mockResolvedValueOnce(mockResponse(null, false, 404, 'Not Found - Branch Not Found'))
+            .mockResolvedValueOnce(mockResponse(mockCommit));
 
           const tool = filesToolRegistry.get('manage_files')!;
           await tool.handler({
@@ -549,7 +552,10 @@ describe('Files Registry', () => {
             ],
           });
 
-          const call = mockEnhancedFetch.mock.calls[0];
+          expect(mockEnhancedFetch.mock.calls[0][0]).toBe(
+            'https://gitlab.example.com/api/v4/projects/test%2Fproject/repository/branches/feature',
+          );
+          const call = mockEnhancedFetch.mock.calls[1];
           const body = JSON.parse(call[1]?.body as string);
           expect(body.start_branch).toBe('main');
           expect(body.author_email).toBe('author@example.com');
@@ -1007,10 +1013,13 @@ describe('Files Registry', () => {
         });
 
         it('should re-throw 404 with non-file-specific message in batch mode', async () => {
-          // Mock existence check (GET) - 404 but for ref/branch, not file
-          mockEnhancedFetch.mockResolvedValueOnce(
-            mockResponse(null, false, 404, "Not Found - ref 'invalid-ref' not found"),
-          );
+          // The target branch is new, so files are checked at start_branch; that check
+          // answers 404 for the ref, not the file.
+          mockEnhancedFetch
+            .mockResolvedValueOnce(mockResponse(null, false, 404, 'Not Found - Branch Not Found'))
+            .mockResolvedValueOnce(
+              mockResponse(null, false, 404, "Not Found - ref 'invalid-ref' not found"),
+            );
 
           const tool = filesToolRegistry.get('manage_files')!;
 
@@ -1026,8 +1035,9 @@ describe('Files Registry', () => {
             }),
           ).rejects.toThrow('GitLab API error: 404 Not Found');
 
-          // Should have attempted 1 GET request before re-throwing
-          expect(mockEnhancedFetch).toHaveBeenCalledTimes(1);
+          // The branch lookup and one file check, then the re-throw before any commit.
+          expect(mockEnhancedFetch).toHaveBeenCalledTimes(2);
+          expect(mockEnhancedFetch.mock.calls[1][0]).toContain('ref=invalid-ref');
         });
       });
     });

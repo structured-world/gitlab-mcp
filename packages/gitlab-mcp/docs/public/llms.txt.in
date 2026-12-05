@@ -35,7 +35,7 @@ Optional: GITLAB_API_URL (defaults to https://gitlab.com)
 
 ## Repository (Files)
 - browse_files: Tree listing (directory structure), file content reading, download attachments.
-- manage_files: Create/update single files, batch commit multiple files, upload attachments.
+- manage_files: Create/update single files, batch commit multiple files, edit exact fragments of one or several files in one commit, upload attachments.
 
 ## Repository (Commits & Branches)
 - browse_commits: List commits with filters, get commit details and stats, view commit diffs.

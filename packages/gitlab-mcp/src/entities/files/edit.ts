@@ -1,11 +1,16 @@
 /** Largest file an edit reads and writes, in bytes. */
 export const EDIT_MAX_FILE_BYTES = 1024 * 1024;
-/** Most edits one call applies. */
+/** Most edits one call applies to a file. */
 export const EDIT_MAX_EDITS = 50;
+/** Most files one patch commits. */
+export const PATCH_MAX_FILES = 20;
 /** Unchanged lines shown around each change in the diff. */
 const DIFF_CONTEXT_LINES = 3;
-/** Most UTF-8 bytes of diff returned; hunks past it are dropped and the diff marked truncated. */
-const DIFF_MAX_BYTES = 64 * 1024;
+/**
+ * Most UTF-8 bytes of diff one call returns, across all its files; hunks past it are dropped
+ * and the diff marked truncated.
+ */
+export const DIFF_MAX_BYTES = 64 * 1024;
 const NO_NEWLINE_MARKER = String.raw`\ No newline at end of file`;
 
 /** One requested replacement. */
@@ -51,6 +56,8 @@ export interface EditResult {
   replacements: number[];
   diff: string;
   diff_truncated: boolean;
+  /** UTF-8 size of the diff, which a multi-file preview takes from its shared budget. */
+  diff_bytes: number;
 }
 
 /**
@@ -134,16 +141,17 @@ interface Change {
   newTo: number;
 }
 
-/** Diff lines being written and their UTF-8 size, each line's newline included. */
+/** Diff lines being written, their UTF-8 size (each line's newline included) and its limit. */
 interface DiffOutput {
   lines: string[];
   bytes: number;
+  limit: number;
 }
 
 /** Append one line; false, without appending, once the diff would exceed its byte limit. */
 function appendLine(out: DiffOutput, line: string): boolean {
   const bytes = out.bytes + Buffer.byteLength(line) + 1;
-  if (bytes > DIFF_MAX_BYTES) return false;
+  if (bytes > out.limit) return false;
   out.lines.push(line);
   out.bytes = bytes;
   return true;
@@ -185,14 +193,16 @@ function unifiedDiff(
   before: string,
   after: string,
   changes: readonly Change[],
-): { diff: string; truncated: boolean } {
+  limit: number,
+): { diff: string; truncated: boolean; bytes: number } {
   const oldStarts = lineStarts(before);
   const newStarts = lineStarts(after);
   const oldCount = oldStarts.length - 1;
   // The diff is its lines joined by newlines plus a final one: each line costs its bytes + 1.
-  const out: DiffOutput = { lines: [], bytes: 0 };
-  appendLine(out, `--- a/${path}`);
-  appendLine(out, `+++ b/${path}`);
+  const out: DiffOutput = { lines: [], bytes: 0, limit };
+  // A file whose headers no longer fit the budget shows no diff at all.
+  if (!appendLine(out, `--- a/${path}`) || !appendLine(out, `+++ b/${path}`))
+    return { diff: '', truncated: true, bytes: 0 };
   let truncated = false;
   for (let first = 0; first < changes.length;) {
     let last = first;
@@ -228,15 +238,21 @@ function unifiedDiff(
     }
     first = last + 1;
   }
-  return { diff: `${out.lines.join('\n')}\n`, truncated };
+  return { diff: `${out.lines.join('\n')}\n`, truncated, bytes: out.bytes };
 }
 
 /**
  * Apply edits to a file's text. Every edit is located in the original text; the text
  * between matches is copied as it is, so line endings, indentation and the final newline
  * stay byte for byte. A result over {@link EDIT_MAX_FILE_BYTES} throws EditTooLargeError.
+ * The diff takes at most `diffLimit` bytes.
  */
-export function applyEdits(path: string, text: string, edits: readonly TextEdit[]): EditResult {
+export function applyEdits(
+  path: string,
+  text: string,
+  edits: readonly TextEdit[],
+  diffLimit: number = DIFF_MAX_BYTES,
+): EditResult {
   const matches = locate(text, edits);
   assertResultSize(text, edits, matches);
   const replacements = edits.map(() => 0);
@@ -264,8 +280,8 @@ export function applyEdits(path: string, text: string, edits: readonly TextEdit[
   pieces.push(text.slice(cursor));
   const after = pieces.join('');
   const changes = mapChanges(spans, oldStarts, after);
-  const { diff, truncated } = unifiedDiff(path, text, after, changes);
-  return { text: after, replacements, diff, diff_truncated: truncated };
+  const { diff, truncated, bytes } = unifiedDiff(path, text, after, changes, diffLimit);
+  return { text: after, replacements, diff, diff_truncated: truncated, diff_bytes: bytes };
 }
 
 /** Old lines [fromLine, toLine) the matches touch, and the character shift once they end. */

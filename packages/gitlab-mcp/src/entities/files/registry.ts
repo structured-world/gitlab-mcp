@@ -9,8 +9,9 @@ import { enhancedFetch } from '../../utils/fetch';
 import { getGitLabBaseUrl } from '../../utils/gitlab-base-url';
 import { ToolRegistry, EnhancedToolDefinition } from '../../types';
 import { assertActionAllowed } from '../utils';
-import { parseGitLabApiError } from '../../utils/error-handler';
+import { commitFileBatch, fileExists } from './batch-handler';
 import { editRepositoryFile } from './edit-handler';
+import { patchRepositoryFiles } from './patch-handler';
 import { readRepositoryFile } from './read';
 import { NotTextError, selectLines } from './line-range';
 
@@ -151,7 +152,7 @@ export const filesToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefin
     {
       name: 'manage_files',
       description:
-        'Create, update, or upload repository files. Actions: single (create/update one file with commit message), batch (atomic multi-file commit), edit (change exact fragments of an existing text file without resending it; dry_run previews the diff, a file changed since it was read is refused), upload (add attachment returning markdown link). Related: browse_files to read existing files.',
+        'Create, update, or upload repository files. Actions: single (create/update one file with commit message), batch (atomic multi-file commit of full contents; a new branch can start from a commit or the fork parent), edit (change exact fragments of an existing text file without resending it; dry_run previews the diff, a file changed since it was read is refused), patch (exact-fragment edits of several existing text files in one commit; nothing is written unless every edit applies), upload (add attachment returning markdown link). Related: browse_files to read existing files.',
       inputSchema: z.toJSONSchema(ManageFilesSchema),
       requirements: { default: { tier: 'free' } },
       gate: { envVar: 'USE_FILES', defaultValue: true },
@@ -169,48 +170,13 @@ export const filesToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefin
 
             // If overwrite=true, check file existence and use appropriate HTTP method
             if (overwrite) {
-              let fileExists = false;
-              try {
-                await gitlab.get(
-                  `projects/${normalizedProjectId}/repository/files/${encodedFilePath}`,
-                  { query: { ref: body.start_branch ?? body.branch } },
-                );
-                fileExists = true;
-              } catch (error: unknown) {
-                // Only treat real 404 as "file does not exist"; re-throw all other errors
-                if (!(error instanceof Error)) {
-                  throw error;
-                }
-
-                const parsed = parseGitLabApiError(error.message);
-                if (!parsed) {
-                  // Unexpected/unparseable error format - propagate instead of masking
-                  throw error;
-                }
-
-                if (parsed.status !== 404) {
-                  // Re-throw non-404 errors (permission denied, server error, etc.)
-                  throw error;
-                }
-
-                // 404 can indicate: file not found (OK), ref not found, project not found, etc.
-                // Only treat as "file missing" if message confirms it's file-specific
-                const message = parsed.message.toLowerCase();
-                const isFileMissing =
-                  message.includes('file not found') ||
-                  message.includes('file does not exist') ||
-                  message.includes('no such file') ||
-                  (message.includes('not found') && message.includes('file'));
-
-                if (!isFileMissing) {
-                  // 404 for non-file reason (ref/branch not found, project not found) - re-throw
-                  throw error;
-                }
-                // Confirmed file doesn't exist, proceed with POST
-              }
-
+              const exists = await fileExists(
+                project_id,
+                file_path,
+                body.start_branch ?? body.branch,
+              );
               // Use PUT for update, POST for create
-              const method = fileExists ? 'put' : 'post';
+              const method = exists ? 'put' : 'post';
               return gitlab[method](
                 `projects/${normalizedProjectId}/repository/files/${encodedFilePath}`,
                 {
@@ -230,103 +196,14 @@ export const filesToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefin
             );
           }
 
-          case 'batch': {
-            // TypeScript knows: input has files, branch, commit_message (required)
-            const normalizedProjectId = normalizeProjectId(input.project_id);
-
-            let actions: Array<{
-              action: string;
-              file_path: string;
-              content: string;
-              encoding: string;
-              execute_filemode: boolean;
-            }>;
-
-            // If overwrite=true, check each file existence and set appropriate action
-            if (input.overwrite) {
-              // Parallel file existence checks - throws on first non-404 error
-              const fileChecks = await Promise.all(
-                input.files.map(async (file) => {
-                  try {
-                    await gitlab.get(
-                      `projects/${normalizedProjectId}/repository/files/${encodeURIComponent(file.file_path)}`,
-                      { query: { ref: input.start_branch ?? input.branch } },
-                    );
-                    return { file_path: file.file_path, exists: true };
-                  } catch (error: unknown) {
-                    // Parse status from error message (gitlab.get throws plain Error)
-                    if (error instanceof Error) {
-                      const parsed = parseGitLabApiError(error.message);
-                      if (parsed) {
-                        if (parsed.status === 404) {
-                          // 404 can indicate: file not found (OK), ref not found, project not found, etc.
-                          // Only treat as "file missing" if message confirms it's file-specific
-                          const message = parsed.message.toLowerCase();
-                          const isFileMissing =
-                            message.includes('file not found') ||
-                            message.includes('file does not exist') ||
-                            message.includes('no such file') ||
-                            (message.includes('not found') && message.includes('file'));
-
-                          if (isFileMissing) {
-                            return { file_path: file.file_path, exists: false };
-                          }
-                          // 404 for non-file reason (ref/branch not found, project not found) - re-throw
-                          throw error;
-                        }
-                        // Non-404 error (403, 500, etc.) - re-throw to fail the whole batch
-                        throw error;
-                      }
-                    }
-                    // Unparseable error - re-throw
-                    throw error;
-                  }
-                }),
-              );
-
-              // Build existence map from successful checks
-              const existenceMap = new Map<string, boolean>();
-              fileChecks.forEach((result) => {
-                existenceMap.set(result.file_path, result.exists);
-              });
-
-              // Map files to actions with correct create/update
-              actions = input.files.map((file) => ({
-                action: existenceMap.get(file.file_path) ? 'update' : 'create',
-                file_path: file.file_path,
-                content: file.content,
-                encoding: file.encoding ?? 'text',
-                execute_filemode: file.execute_filemode ?? false,
-              }));
-            } else {
-              // Default behavior (overwrite=false or omitted): all actions are "create"
-              actions = input.files.map((file) => ({
-                action: 'create',
-                file_path: file.file_path,
-                content: file.content,
-                encoding: file.encoding ?? 'text',
-                execute_filemode: file.execute_filemode ?? false,
-              }));
-            }
-
-            const body: Record<string, unknown> = {
-              branch: input.branch,
-              commit_message: input.commit_message,
-              actions,
-            };
-
-            if (input.start_branch) body.start_branch = input.start_branch;
-            if (input.author_email) body.author_email = input.author_email;
-            if (input.author_name) body.author_name = input.author_name;
-
-            return gitlab.post(`projects/${normalizedProjectId}/repository/commits`, {
-              body,
-              contentType: 'json',
-            });
-          }
+          case 'batch':
+            return commitFileBatch(input);
 
           case 'edit':
             return editRepositoryFile(input);
+
+          case 'patch':
+            return patchRepositoryFiles(input);
 
           case 'upload': {
             // TypeScript knows: input has file, filename (required)

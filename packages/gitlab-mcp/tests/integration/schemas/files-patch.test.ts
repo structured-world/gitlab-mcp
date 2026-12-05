@@ -188,16 +188,19 @@ describe('manage_files patch - GitLab integration', () => {
 
   it('refuses the whole commit when a patched file changed between read and write', async () => {
     const original = fileRead.readRepositoryFile;
-    let moved = false;
+    let concurrent: { chart: string; head: string } | undefined;
+    // The files are read in parallel: CHART changes only once its own read has returned, so
+    // the patch always holds the version from before the concurrent commit.
     const spy = jest.spyOn(fileRead, 'readRepositoryFile').mockImplementation(async (...args) => {
       const file = await original(...args);
-      if (!moved) {
-        moved = true;
-        const chart = (await read(CHART)).content;
-        await write(CHART, `${chart}\n# concurrent`, 'Concurrent chart change');
+      if (concurrent === undefined && args[1] === CHART) {
+        const chart = `${(await read(CHART)).content}\n# concurrent`;
+        await write(CHART, chart, 'Concurrent chart change');
+        concurrent = { chart, head: (await head()).id };
       }
       return file;
     });
+    const valuesBefore = (await read(VALUES)).content;
     try {
       await expect(
         patch({
@@ -210,8 +213,11 @@ describe('manage_files patch - GitLab integration', () => {
     } finally {
       spy.mockRestore();
     }
-    expect((await read(VALUES)).content).toContain('memory: 1Gi');
-    expect((await read(CHART)).content).toContain('# concurrent');
+    // The concurrent commit is still the branch head and nothing of the patch landed anywhere.
+    expect(concurrent).toBeDefined();
+    expect((await head()).id).toBe(concurrent!.head);
+    expect((await read(VALUES)).content).toBe(valuesBefore);
+    expect((await read(CHART)).content).toBe(concurrent!.chart);
   });
 
   it('starts a new branch from start_branch and edits its files there', async () => {

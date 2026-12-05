@@ -175,6 +175,13 @@ describe('applyEdits', () => {
     expect(result.diff).toBe('--- a/f.txt\n+++ b/f.txt\n');
   });
 
+  it('shows no diff at all when even the headers exceed the remaining preview budget', () => {
+    // A patch file late in the request may get only a few bytes of the shared budget: it is
+    // reported truncated with an empty diff and costs nothing, rather than a lone header.
+    const result = applyEdits('f.txt', 'a\n', [{ old_text: 'a', new_text: 'b' }], 10);
+    expect(result).toMatchObject({ text: 'b\n', diff: '', diff_truncated: true, diff_bytes: 0 });
+  });
+
   it('holds the diff to its limit in UTF-8 bytes, final newline included', () => {
     // Changes 8 lines apart get a hunk each, about 100 bytes but 60 characters long.
     const text = `${'é'.repeat(20)}\n${'x\n'.repeat(7)}`.repeat(1000);

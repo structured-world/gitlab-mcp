@@ -1,5 +1,6 @@
 import { filesToolRegistry } from '../../../../src/entities/files/registry';
-import { EDIT_MAX_FILE_BYTES } from '../../../../src/entities/files/edit';
+import { EDIT_MAX_FILE_BYTES, type TextEdit } from '../../../../src/entities/files/edit';
+import { applyFileEdits, EditRefusal } from '../../../../src/entities/files/edit-handler';
 import { installFetchMock, mockEnhancedFetch } from '../../helpers/fetch-mock';
 
 jest.mock('../../../../src/utils/fetch', () => ({ enhancedFetch: jest.fn() }));
@@ -46,6 +47,23 @@ function sentBody(call: number): Record<string, unknown> {
   const init = mockEnhancedFetch.mock.calls[call][1];
   return JSON.parse(String(init?.body)) as Record<string, unknown>;
 }
+
+describe('applyFileEdits', () => {
+  it('passes on a failure that is not an edit refusal, rather than disguising it as one', () => {
+    // A malformed edit the schema would have rejected is a programming error, not a refusal
+    // the caller can fix by changing old_text, so it must not read as "nothing was committed".
+    const malformed = [{ new_text: 'x' } as unknown as TextEdit];
+    const target = { action: 'edit', project_id: 'group/project', file_path: 'f.txt' } as const;
+    let thrown: unknown;
+    try {
+      applyFileEdits(target, 'a\n', malformed);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(TypeError);
+    expect(thrown).not.toBeInstanceOf(EditRefusal);
+  });
+});
 
 describe('manage_files edit', () => {
   it('previews the diff with dry_run and commits nothing', async () => {

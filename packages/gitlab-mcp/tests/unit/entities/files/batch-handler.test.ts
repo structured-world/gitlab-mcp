@@ -167,4 +167,17 @@ describe('manage_files batch start points', () => {
       ],
     });
   });
+
+  it('fails the batch, writing nothing, when a file check fails with a non-Error', async () => {
+    // Only a 404 naming the file means it is missing; anything else is not taken as "create".
+    mockEnhancedFetch.mockImplementation((url: string | URL | Request) =>
+      String(url).includes('/repository/files/')
+        ? Promise.reject('socket hang up')
+        : Promise.resolve(json({ name: 'fix' })),
+    );
+    await expect(batch({ overwrite: true })).rejects.toBe('socket hang up');
+    expect(
+      mockEnhancedFetch.mock.calls.some(([, init]) => (init?.method ?? 'GET') === 'POST'),
+    ).toBe(false);
+  });
 });

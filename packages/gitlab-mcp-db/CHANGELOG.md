@@ -1,5 +1,30 @@
 # Changelog
 
+## [14.0.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-db-v13.8.0...gitlab-mcp-db-v14.0.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **context:** the HTTP+SSE endpoints GET /sse and POST /messages are removed; clients connect over Streamable HTTP at /mcp.
+
+### Features
+
+* **context:** serve MCP 2026-07-28 over HTTP with account-level context ([#820](https://github.com/structured-world/gitlab-mcp/issues/820)) ([f227608](https://github.com/structured-world/gitlab-mcp/commit/f2276081ebbd96c1cb2c8c655337b9514ca8cba4))
+* **files:** commit exact-fragment edits of several files at once ([#825](https://github.com/structured-world/gitlab-mcp/issues/825)) ([804bb59](https://github.com/structured-world/gitlab-mcp/commit/804bb59e1b250dde4bd735437a9c60615a66a6cb))
+* **search:** add semantic code search and work_items scope ([#824](https://github.com/structured-world/gitlab-mcp/issues/824)) ([0d17d5a](https://github.com/structured-world/gitlab-mcp/commit/0d17d5a7fefe562214d818cdbbf414f51d9d7755))
+
+
+### Bug Fixes
+
+* **deps:** update minor-and-patch dependencies with jmespath 1.6.0 ([#816](https://github.com/structured-world/gitlab-mcp/issues/816)) ([b922753](https://github.com/structured-world/gitlab-mcp/commit/b922753c8e996515dc9cd402039d067ff2cd96fc))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @structured-world/gitlab-mcp bumped to 14.0.0
+
 ## [13.8.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-db-v13.7.0...gitlab-mcp-db-v13.8.0) (2026-11-30)
 
 

@@ -7,7 +7,8 @@ import {
 
 // ============================================================================
 // manage_work_item - CQRS Command Tool (discriminated union schema)
-// Actions: create, update, delete, delete_timelog, add_link, remove_link, reorder
+// Actions: create, update, delete, delete_timelog, add_link, remove_link, reorder,
+// comment, reply, resolve_thread
 // Uses z.discriminatedUnion() for type-safe action handling.
 // Schema pipeline flattens to flat JSON Schema for AI clients that don't support oneOf.
 // ============================================================================
@@ -304,6 +305,94 @@ const ReorderWorkItemSchema = z
 
 export type ReorderWorkItemInput = z.infer<typeof ReorderWorkItemSchema>;
 
+// --- Actions: comment, reply, resolve_thread ---
+// GitLab caps note text at 1,000,000 characters.
+const NOTE_MAX_LENGTH = 1_000_000;
+
+const noteTarget = {
+  namespace: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Namespace path of the work item (group for epics, e.g. 'group/project')"),
+  iid: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Internal ID from the URL (e.g. '95'). Use with namespace."),
+  id: WorkItemIdSchema.optional(),
+};
+
+const noteBody = z
+  .string()
+  .min(1)
+  .max(NOTE_MAX_LENGTH)
+  .describe(
+    'Markdown text of the note. A line starting with / outside a code block is refused, so the text cannot run a GitLab quick action.',
+  );
+
+const internalNote = z
+  .boolean()
+  .optional()
+  .describe(
+    'Post as an internal note, visible only to members with at least the Reporter role. A reply takes the visibility of its thread.',
+  );
+
+const discussionIdField = z
+  .string()
+  .min(1)
+  .describe(
+    'Discussion ID from browse_work_items list_discussions (gid://gitlab/Discussion/<id> or the bare <id>); it must be a thread of this work item',
+  );
+
+/** A note names its work item by namespace + IID or by global ID. */
+function requireNoteTarget(
+  input: { namespace?: string; iid?: string; id?: string },
+  ctx: z.RefinementCtx,
+) {
+  if ((input.namespace === undefined || input.iid === undefined) && input.id === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['id'],
+      message: "Either 'id' (global ID) or both 'namespace' and 'iid' (from URL) must be provided",
+    });
+  }
+}
+
+const CommentWorkItemSchema = z
+  .object({
+    action: z.literal('comment').describe('Add a comment to a work item (issue, task, epic)'),
+    ...noteTarget,
+    body: noteBody,
+    internal: internalNote,
+  })
+  .superRefine(requireNoteTarget);
+
+const ReplyWorkItemSchema = z
+  .object({
+    action: z.literal('reply').describe("Reply to a thread of a work item's discussion"),
+    ...noteTarget,
+    discussion_id: discussionIdField,
+    body: noteBody,
+    internal: internalNote,
+  })
+  .superRefine(requireNoteTarget);
+
+const ResolveWorkItemThreadSchema = z
+  .object({
+    action: z
+      .literal('resolve_thread')
+      .describe('Resolve or reopen a resolvable thread of a work item'),
+    ...noteTarget,
+    discussion_id: discussionIdField,
+    resolved: z.boolean().describe('true resolves the thread, false reopens it'),
+  })
+  .superRefine(requireNoteTarget);
+
+export type CommentWorkItemInput = z.infer<typeof CommentWorkItemSchema>;
+export type ReplyWorkItemInput = z.infer<typeof ReplyWorkItemSchema>;
+export type ResolveWorkItemThreadInput = z.infer<typeof ResolveWorkItemThreadSchema>;
+
 // --- Discriminated union combining all actions ---
 export const ManageWorkItemSchema = z.discriminatedUnion('action', [
   CreateWorkItemSchema,
@@ -313,6 +402,9 @@ export const ManageWorkItemSchema = z.discriminatedUnion('action', [
   AddLinkSchema,
   RemoveLinkSchema,
   ReorderWorkItemSchema,
+  CommentWorkItemSchema,
+  ReplyWorkItemSchema,
+  ResolveWorkItemThreadSchema,
 ]);
 
 // ============================================================================

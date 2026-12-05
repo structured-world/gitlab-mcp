@@ -3,6 +3,7 @@ import { BrowseWorkItemsSchema } from './schema-readonly';
 import { ManageWorkItemSchema } from './schema';
 import { reorderWorkItem } from './reorder';
 import { listWorkItemDiscussions } from './discussions';
+import { commentOnWorkItem, replyOnWorkItem, resolveWorkItemThread } from './notes';
 import { getSavedView, listSavedViews } from './saved-views';
 import {
   isLocalListFilter,
@@ -700,7 +701,7 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
     {
       name: 'manage_work_item',
       description:
-        'Create, update, delete, reorder, or link work items (issues, epics, tasks). Actions: create (epics need GROUP namespace, issues/tasks need PROJECT), update (widgets: dates, time tracking, weight, iterations, health, progress, hierarchy), reorder (issue card before/after other global IDs; board discovered internally), delete (permanent), delete_timelog (remove a time tracking entry by its global ID), add_link/remove_link (BLOCKS/BLOCKED_BY/RELATED). Related: browse_work_items for discovery.',
+        'Create, update, delete, reorder, or link work items (issues, epics, tasks). Actions: create (epics need GROUP namespace, issues/tasks need PROJECT), update (widgets: dates, time tracking, weight, iterations, health, progress, hierarchy), reorder (issue card before/after other global IDs; board discovered internally), delete (permanent), delete_timelog (remove a time tracking entry by its global ID), add_link/remove_link (BLOCKS/BLOCKED_BY/RELATED), comment (add a note, optionally internal), reply (answer a thread from browse_work_items list_discussions), resolve_thread (resolve or reopen a resolvable thread). Works for project items and group epics. Related: browse_work_items for discovery.',
       inputSchema: z.toJSONSchema(ManageWorkItemSchema),
       // create/update adapt to the instance schema (widgets its create input lacks
       // go through a follow-up update). The linked-items mutations have no older
@@ -726,6 +727,21 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
         switch (input.action) {
           case 'reorder':
             return reorderWorkItem(input);
+          case 'comment':
+            return commentOnWorkItem(
+              ConnectionManager.getInstance().getClient(getGitLabApiUrlFromContext()),
+              input,
+            );
+          case 'reply':
+            return replyOnWorkItem(
+              ConnectionManager.getInstance().getClient(getGitLabApiUrlFromContext()),
+              input,
+            );
+          case 'resolve_thread':
+            return resolveWorkItemThread(
+              ConnectionManager.getInstance().getClient(getGitLabApiUrlFromContext()),
+              input,
+            );
           case 'create': {
             const {
               namespace,

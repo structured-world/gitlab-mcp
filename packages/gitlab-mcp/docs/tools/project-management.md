@@ -221,6 +221,9 @@ Time tracking: when available, `browse_work_items` returns a `TIME_TRACKING` wid
 | `add_link` | Add a relationship link between two work items |
 | `remove_link` | Remove a relationship link between two work items |
 | `reorder` | Reorder an issue card without changing its list or hierarchy |
+| `comment` | Add a comment to a work item (issue, task, epic) |
+| `reply` | Reply to a thread of a work item's discussion |
+| `resolve_thread` | Resolve or reopen a resolvable thread of a work item |
 <!-- @autogen:end -->
 
 ::: code-group
@@ -255,7 +258,55 @@ Time tracking: when available, `browse_work_items` returns a `TIME_TRACKING` wid
 }
 ```
 
+```json [Comment on epic]
+{
+  "action": "comment",
+  "namespace": "my-org",
+  "iid": "12",
+  "body": "Scope agreed in the planning call",
+  "internal": true
+}
+```
+
+```json [Reply to thread]
+{
+  "action": "reply",
+  "namespace": "my-org/api",
+  "iid": "95",
+  "discussion_id": "gid://gitlab/Discussion/6a9c1750b37d513a43987b574953fceb50b03ce7",
+  "body": "Fixed in the latest build"
+}
+```
+
+```json [Resolve thread]
+{
+  "action": "resolve_thread",
+  "id": "5953",
+  "discussion_id": "6a9c1750b37d513a43987b574953fceb50b03ce7",
+  "resolved": true
+}
+```
+
 :::
+
+#### Notes and threads
+
+`comment`, `reply` and `resolve_thread` write to the discussion that
+`browse_work_items list_discussions` reads, on project items and group epics alike. The
+work item is named by `namespace` and `iid` or by `id`; a reply or resolution names a
+`discussion_id` from `list_discussions` and is refused when that thread belongs to another
+work item. Each returns the IDs of the work item, the thread and, for notes, the new note.
+
+- **Quick actions:** a line that starts with `/` outside a code block is refused, so a note
+  cannot close, assign or merge anything by accident.
+- **Visibility:** `internal: true` posts a note only members with at least the Reporter role
+  can see. It is refused when the author may not post internal notes, or when the instance
+  cannot tell, since GitLab would post such a note publicly. A reply always takes the
+  visibility of its thread, so an internal reply to a public thread is refused.
+- **Resolution:** only resolvable threads can be resolved; a single comment becomes one once
+  it has a reply. A thread already in the requested state is reported with `changed: false`.
+- **Unknown outcome:** when GitLab does not answer a write, the note may still have been
+  posted. The tool does not retry it; check `list_discussions` before posting again.
 
 ### Work Item Types
 

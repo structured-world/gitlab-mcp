@@ -188,12 +188,15 @@ describe('manage_files patch - GitLab integration', () => {
 
   it('refuses the whole commit when a patched file changed between read and write', async () => {
     const original = fileRead.readRepositoryFile;
+    let moved = false;
     let concurrent: { chart: string; head: string } | undefined;
     // The files are read in parallel: CHART changes only once its own read has returned, so
-    // the patch always holds the version from before the concurrent commit.
+    // the patch always holds the version from before the concurrent commit. The flag is set
+    // first because the read below goes through this spy too.
     const spy = jest.spyOn(fileRead, 'readRepositoryFile').mockImplementation(async (...args) => {
       const file = await original(...args);
-      if (concurrent === undefined && args[1] === CHART) {
+      if (!moved && args[1] === CHART) {
+        moved = true;
         const chart = `${(await read(CHART)).content}\n# concurrent`;
         await write(CHART, chart, 'Concurrent chart change');
         concurrent = { chart, head: (await head()).id };

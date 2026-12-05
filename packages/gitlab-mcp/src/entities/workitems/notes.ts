@@ -124,16 +124,24 @@ export type QuickActionSyntax = 'markdown' | 'patterns';
 
 const COMMAND = /^\/[A-Za-z]/;
 // A fence opened at column 0 is top-level: list items and quotes need a prefix or an indent.
-const OPEN_FENCE = /^(`{3,}|~{3,})(.*)$/;
+// The info string may hold any character but a line ending, U+2028 included.
+const OPEN_FENCE = /^(`{3,}|~{3,})([\s\S]*)$/;
 // CommonMark 0.31 4.5: a closing fence is indented up to 3 spaces and followed only by spaces or tabs.
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 // HTML blocks and >>> quotes hold lines without a prefix and end on markers of their own,
-// so a fence-looking line inside one may open nothing.
-const PREFIXLESS_CONTAINER = /^ {0,3}(?:<|>>>)/;
+// so a fence-looking line inside one may open nothing. CommonMark 0.31 4.6: an HTML block
+// starts with <? or <!, or with a tag name followed by a space, /, > or the line end (the
+// start conditions 1-7, taken a little wider, which only refuses more).
+const PREFIXLESS_CONTAINER = /^ {0,3}(?:<(?:[?!]|\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))|>>>)/;
+// CommonMark 0.31 2.1: a line ends at LF, CRLF or a lone CR.
+const LINE_ENDING = /\r\n|\r|\n/;
 
 /** A command line outside every code fence GitLab's Markdown parser would see. */
 function markdownQuickActionLine(lines: string[]): string | undefined {
-  const fencesTrusted = !lines.some((line) => PREFIXLESS_CONTAINER.test(line));
+  // Blocks before the first container are parsed before it is seen. Where a container ends
+  // depends on the paragraph around it (an open tag cannot interrupt one), and an end placed
+  // too early turns a closing fence into an opener, so no fence after it is trusted.
+  let fencesTrusted = true;
   let fence: string | undefined;
   for (const line of lines) {
     if (fence !== undefined) {
@@ -141,6 +149,7 @@ function markdownQuickActionLine(lines: string[]): string | undefined {
       if (close?.[0] === fence[0] && close.length >= fence.length) fence = undefined;
       continue;
     }
+    if (fencesTrusted && PREFIXLESS_CONTAINER.test(line)) fencesTrusted = false;
     const open = fencesTrusted ? OPEN_FENCE.exec(line) : null;
     // CommonMark 0.31 4.5: the info string of a backtick fence holds no backtick.
     if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = open[1];
@@ -149,14 +158,99 @@ function markdownQuickActionLine(lines: string[]): string | undefined {
   return undefined;
 }
 
-// The scan of Gitlab::QuickActions::Extractor before 16.7: closed ``` blocks, inline code
-// (across lines too), HTML blocks and >>> quotes are skipped, left to right; a line starting
-// with / anywhere else is a command.
-const PATTERN_SCAN =
-  /^```[\s\S]+?\n```$|`[\s\S]+?`|^<[^>]+?>\n[\s\S]+?\n<\/[^>]+?>$|^>>>[\s\S]+?\n>>>$|^(\/[A-Za-z].*)$/gm;
+/** indexOf for searches whose start never decreases, so each character is passed once. */
+function forwardIndex(text: string, char: string): (from: number) => number {
+  let found = text.indexOf(char);
+  return (from) => {
+    if (found >= 0 && found < from) found = text.indexOf(char, from);
+    return found;
+  };
+}
 
+/** The first value at least `min` in an ascending list, or -1. */
+function firstAtLeast(sorted: number[], min: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (sorted[mid] < min) low = mid + 1;
+    else high = mid;
+  }
+  return low < sorted.length ? low : -1;
+}
+
+/**
+ * The scan of Gitlab::QuickActions::Extractor before 16.7, one Ruby pattern applied left to
+ * right: at each point a closed ``` block (`^```.+?\n```$`), inline code (`` `.+?` ``, across
+ * lines too), an HTML block (`^<[^>]+?>\n.+?\n<\/[^>]+?>$`) or a >>> quote
+ * (`^>>>.+?\n>>>$`) is skipped, and a line starting with / and a letter anywhere else is a
+ * command. Ruby's ^ and $ break lines only at LF. The closers of each skip are collected
+ * once, so an opener without one costs a lookup instead of a scan of the rest of the text.
+ */
 function patternQuickActionLine(body: string): string | undefined {
-  for (const match of body.matchAll(PATTERN_SCAN)) if (match[1] !== undefined) return match[1];
+  const fenceLines: number[] = []; // starts of the lines that are exactly ```
+  const quoteLines: number[] = []; // starts of the lines that are exactly >>>
+  const tagCloseAt: number[] = []; // LFs followed by a closing tag that ends its line
+  const tagCloseEnd: number[] = [];
+  const nextGt = forwardIndex(body, '>');
+  for (let lf = body.indexOf('\n'); lf >= 0;) {
+    const start = lf + 1;
+    const next = body.indexOf('\n', start);
+    const line = body.slice(start, next < 0 ? body.length : next);
+    if (line === '```') fenceLines.push(start);
+    else if (line === '>>>') quoteLines.push(start);
+    if (line.startsWith('</')) {
+      const gt = nextGt(start + 2);
+      if (gt > start + 2 && (gt + 1 === body.length || body[gt + 1] === '\n')) {
+        tagCloseAt.push(lf);
+        tagCloseEnd.push(gt + 1);
+      }
+    }
+    lf = next;
+  }
+
+  const openGt = forwardIndex(body, '>');
+  const blockEnd = (lines: number[], opener: number): number => {
+    const found = firstAtLeast(lines, opener + 5); // a non-empty body, then LF before the closer
+    return found < 0 ? -1 : lines[found] + 3;
+  };
+  for (let p = 0; p < body.length;) {
+    const lineStart = p === 0 || body[p - 1] === '\n';
+    if (lineStart && body.startsWith('```', p)) {
+      const end = blockEnd(fenceLines, p);
+      if (end >= 0) {
+        p = end;
+        continue;
+      }
+    }
+    if (body[p] === '`') {
+      const close = body.indexOf('`', p + 2);
+      if (close >= 0) {
+        p = close + 1;
+        continue;
+      }
+    }
+    if (lineStart && body[p] === '<') {
+      const gt = openGt(p + 1);
+      const found = gt > p + 1 && body[gt + 1] === '\n' ? firstAtLeast(tagCloseAt, gt + 3) : -1;
+      if (found >= 0) {
+        p = tagCloseEnd[found];
+        continue;
+      }
+    }
+    if (lineStart && body.startsWith('>>>', p)) {
+      const end = blockEnd(quoteLines, p);
+      if (end >= 0) {
+        p = end;
+        continue;
+      }
+    }
+    if (lineStart && COMMAND.test(body.slice(p, p + 2))) {
+      const end = body.indexOf('\n', p);
+      return body.slice(p, end < 0 ? body.length : end).replace(/\r$/, '');
+    }
+    p++;
+  }
   return undefined;
 }
 
@@ -173,12 +267,11 @@ function instanceQuickActionSyntaxes(): QuickActionSyntax[] {
  * commands, so a note is refused rather than acted on.
  */
 export function quickActionLine(body: string, syntaxes: QuickActionSyntax[]): string | undefined {
-  const text = body.replace(/\r/g, '');
   for (const syntax of syntaxes) {
     const line =
       syntax === 'markdown'
-        ? markdownQuickActionLine(text.split('\n'))
-        : patternQuickActionLine(text);
+        ? markdownQuickActionLine(body.split(LINE_ENDING))
+        : patternQuickActionLine(body);
     if (line !== undefined) return line;
   }
   return undefined;

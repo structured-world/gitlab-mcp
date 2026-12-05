@@ -330,6 +330,12 @@ describe('quickActionLine', () => {
       // HTML and >>> quotes can hold a fence-looking line without opening a fence.
       ['<!--\n\n```\n-->\n/close', '/close'],
       ['>>>\n```\n>>>\n/close', '/close'],
+      // An open tag alone on a line may start an HTML block, so later fences are not trusted.
+      ['<span class="x">\n```\n/close\n```', '/close'],
+      // CommonMark 0.31 2.1: a lone CR ends a line.
+      ['Text\r/close', '/close'],
+      // U+2028 is an ordinary character of the info string, so the first line opens a fence.
+      ['``` x\nfoo\n```\n/stop\n```', '/stop'],
     ])('finds the command line in %j', (body, line) => {
       expect(quickActionLine(body, ['markdown'])).toBe(line);
     });
@@ -345,6 +351,10 @@ describe('quickActionLine', () => {
       '```\n/close never closed',
       '~~~\n/close\n~~~',
       '```\n/close\n   ```  \t',
+      // An autolink is no HTML block, and a fence before an HTML block stays a fence.
+      '<https://example.com>\n\n```sh\n/usr/bin/env node\n```',
+      '< not a tag\n```\n/close\n```',
+      '```\n/close\n```\n<div>',
     ])('allows %j', (body) => {
       expect(quickActionLine(body, ['markdown'])).toBeUndefined();
     });
@@ -357,9 +367,56 @@ describe('quickActionLine', () => {
       ['```\n/close never closed', '/close never closed'],
       ['```\n/close\n```  \n/x', '/close'],
       ['x `\n```\ny`\n/close\n```', '/close'],
+      // Ruby's ^ and $ break lines only at LF: U+2028, U+2029 and CR are ordinary characters.
+      ['prefix ```\n/close\n```', '/close'],
+      ['prefix ```\n/close\n```', '/close'],
+      ['```\r\n/close\r\n```\r\n', '/close'],
     ])('finds the command line in %j', (body, line) => {
       expect(quickActionLine(body, ['patterns'])).toBe(line);
     });
+
+    // GitLab's own pattern, translated: on LF-only text the linear scan must agree with it.
+    it('agrees with the extractor pattern on generated bodies', () => {
+      const reference =
+        /^```[\s\S]+?\n```$|`[\s\S]+?`|^<[^>]+?>\n[\s\S]+?\n<\/[^>]+?>$|^>>>[\s\S]+?\n>>>$|^(\/[A-Za-z].*)$/gm;
+      const pieces = [
+        '```',
+        '`',
+        '<a>',
+        '</a>',
+        '<',
+        '>',
+        '>>>',
+        '/close',
+        '/1',
+        'x',
+        ' ',
+        '\n',
+        '\n',
+      ];
+      let seed = 7;
+      const random = (n: number): number => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return seed % n;
+      };
+      for (let i = 0; i < 5000; i++) {
+        let body = '';
+        for (let j = random(24); j >= 0; j--) body += pieces[random(pieces.length)];
+        const expected = [...body.matchAll(reference)].find((m) => m[1] !== undefined)?.[1];
+        expect([body, quickActionLine(body, ['patterns'])]).toEqual([body, expected]);
+      }
+    });
+
+    // Unmatched openers must not rescan the rest of the text each time.
+    it.each(['```x\n', '<a>\n', '>>>x\n'])(
+      'scans repeated unmatched %j in linear time',
+      (opener) => {
+        const body = opener.repeat(Math.ceil(120_000 / opener.length));
+        const started = Date.now();
+        expect(quickActionLine(body, ['patterns'])).toBeUndefined();
+        expect(Date.now() - started).toBeLessThan(300);
+      },
+    );
 
     it.each([
       '```sh\n/usr/bin/env node\n```',

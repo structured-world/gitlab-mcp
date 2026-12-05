@@ -375,6 +375,8 @@ describe('quickActionLine', () => {
       // Ruby's ^ and $ break lines only at LF: U+2028 and U+2029 are ordinary characters.
       ['prefix' + LINE_SEPARATOR + '```\n/close\n```', '/close'],
       ['prefix' + PARAGRAPH_SEPARATOR + '```\n/close\n```', '/close'],
+      // GitLab deletes every CR first, which joins a command split by one.
+      ['/\rclose', '/close'],
     ])('finds the command line in %j', (body, line) => {
       expect(quickActionLine(body, ['patterns'])).toBe(line);
     });

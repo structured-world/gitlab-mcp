@@ -133,8 +133,6 @@ const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 // starts with <? or <!, or with a tag name followed by a space, /, > or the line end (the
 // start conditions 1-7, taken a little wider, which only refuses more).
 const PREFIXLESS_CONTAINER = /^ {0,3}(?:<(?:[?!]|\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))|>>>)/;
-// CommonMark 0.31 2.1: a line ends at LF, CRLF or a lone CR.
-const LINE_ENDING = /\r\n|\r|\n/;
 
 /** A command line outside every code fence GitLab's Markdown parser would see. */
 function markdownQuickActionLine(lines: string[]): string | undefined {
@@ -247,7 +245,7 @@ function patternQuickActionLine(body: string): string | undefined {
     }
     if (lineStart && COMMAND.test(body.slice(p, p + 2))) {
       const end = body.indexOf('\n', p);
-      return body.slice(p, end < 0 ? body.length : end).replace(/\r$/, '');
+      return body.slice(p, end < 0 ? body.length : end);
     }
     p++;
   }
@@ -267,11 +265,13 @@ function instanceQuickActionSyntaxes(): QuickActionSyntax[] {
  * commands, so a note is refused rather than acted on.
  */
 export function quickActionLine(body: string, syntaxes: QuickActionSyntax[]): string | undefined {
+  // Both extractors start with content.delete!("\r"), so a CR joins the text around it.
+  const text = body.replace(/\r/g, '');
   for (const syntax of syntaxes) {
     const line =
       syntax === 'markdown'
-        ? markdownQuickActionLine(body.split(LINE_ENDING))
-        : patternQuickActionLine(body);
+        ? markdownQuickActionLine(text.split('\n'))
+        : patternQuickActionLine(text);
     if (line !== undefined) return line;
   }
   return undefined;

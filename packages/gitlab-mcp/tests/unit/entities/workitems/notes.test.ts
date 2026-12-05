@@ -313,6 +313,10 @@ describe('manage_work_item comment', () => {
 });
 
 describe('quickActionLine', () => {
+  // JavaScript treats these as line terminators; GitLab's Ruby and Markdown parsers do not.
+  const LINE_SEPARATOR = String.fromCharCode(0x2028);
+  const PARAGRAPH_SEPARATOR = String.fromCharCode(0x2029);
+
   // GitLab 16.7+ runs a command only in a top-level Markdown paragraph.
   describe('with Markdown parsing', () => {
     it.each([
@@ -332,10 +336,11 @@ describe('quickActionLine', () => {
       ['>>>\n```\n>>>\n/close', '/close'],
       // An open tag alone on a line may start an HTML block, so later fences are not trusted.
       ['<span class="x">\n```\n/close\n```', '/close'],
-      // CommonMark 0.31 2.1: a lone CR ends a line.
-      ['Text\r/close', '/close'],
+      // GitLab deletes every CR before parsing, so this line opens no fence.
+      ['x\r~~~\n/close', '/close'],
+      ['Text\r\n/close', '/close'],
       // U+2028 is an ordinary character of the info string, so the first line opens a fence.
-      ['``` x\nfoo\n```\n/stop\n```', '/stop'],
+      ['```' + LINE_SEPARATOR + 'x\nfoo\n```\n/stop\n```', '/stop'],
     ])('finds the command line in %j', (body, line) => {
       expect(quickActionLine(body, ['markdown'])).toBe(line);
     });
@@ -367,10 +372,9 @@ describe('quickActionLine', () => {
       ['```\n/close never closed', '/close never closed'],
       ['```\n/close\n```  \n/x', '/close'],
       ['x `\n```\ny`\n/close\n```', '/close'],
-      // Ruby's ^ and $ break lines only at LF: U+2028, U+2029 and CR are ordinary characters.
-      ['prefix ```\n/close\n```', '/close'],
-      ['prefix ```\n/close\n```', '/close'],
-      ['```\r\n/close\r\n```\r\n', '/close'],
+      // Ruby's ^ and $ break lines only at LF: U+2028 and U+2029 are ordinary characters.
+      ['prefix' + LINE_SEPARATOR + '```\n/close\n```', '/close'],
+      ['prefix' + PARAGRAPH_SEPARATOR + '```\n/close\n```', '/close'],
     ])('finds the command line in %j', (body, line) => {
       expect(quickActionLine(body, ['patterns'])).toBe(line);
     });
@@ -424,6 +428,7 @@ describe('quickActionLine', () => {
       '<div>\n/close\n</div>',
       '>>>\n/close\n>>>',
       '  /close is indented',
+      '```\r\n/close\r\n```\r\n',
     ])('allows %j', (body) => {
       expect(quickActionLine(body, ['patterns'])).toBeUndefined();
     });

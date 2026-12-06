@@ -124,6 +124,9 @@ export type QuickActionSyntax = 'markdown' | 'patterns';
 
 const COMMAND = /^\/[A-Za-z]/;
 // A fence opened at column 0 is top-level: list items and quotes need a prefix or an indent.
+// A fence indented 1-3 spaces is not trusted: it may sit in a list item that the next
+// unindented line ends (CommonMark 0.31 5.2), leaving that line a top-level paragraph whose
+// command runs. Refusing a note with an indented example is the safe side of that doubt.
 // The info string after it may hold any character but a line ending, U+2028 included.
 const OPEN_FENCE = /^(?:`{3,}|~{3,})/;
 // CommonMark 0.31 4.5: a closing fence is indented up to 3 spaces and followed only by spaces or tabs.

@@ -175,7 +175,7 @@ not retry the request or automatically search additional projects.
 | Tool | Type | Description |
 |------|------|-------------|
 | `browse_work_items` | Query | List and get issues/epics/tasks |
-| `manage_work_item` | Command | Create, update, delete, link and reorder work items |
+| `manage_work_item` | Command | Create, update, delete, link and reorder work items; comment, reply to and resolve their threads |
 
 Use `manage_work_item` with `action: "reorder"`, the issue's global `id`, and
 `beforeId` and/or `afterId` to change manual card order. Neighbours use global work
@@ -293,7 +293,7 @@ See [role-based prompts](/prompts/by-role/developer) for workflows tailored to e
 | **Jobs** | — (via browse_pipelines) | `manage_pipeline` (play_job, retry_job, cancel_job) |
 | **Variables** | `browse_variables` (list, get) | `manage_variable` (create, update, delete) |
 | **Files** | `browse_files` (tree, content, download_attachment) | `manage_files` (single, batch, edit, patch, upload) |
-| **Work Items** | `browse_work_items` (list, get, list_discussions) | `manage_work_item` (create, update, delete, link, reorder) |
+| **Work Items** | `browse_work_items` (list, get, list_discussions) | `manage_work_item` (create, update, delete, link, reorder, comment, reply, resolve_thread) |
 | **Milestones** | `browse_milestones` (list, get, issues, burndown) | `manage_milestone` (create, update, delete, promote) |
 | **Labels** | `browse_labels` (list, get) | `manage_label` (create, update, delete) |
 | **Iterations** | `browse_iterations` (list, get) | — |

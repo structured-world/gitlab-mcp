@@ -11,6 +11,20 @@ export interface GraphQLClientOptions {
   headers?: Record<string, string>;
 }
 
+/**
+ * GraphQL errors in an answer, with the data that came alongside them. Data with a
+ * mutation payload means the mutation ran; no data means the request was not executed.
+ */
+export class GraphQLResponseError extends Error {
+  constructor(
+    readonly messages: string[],
+    readonly data: Record<string, unknown> | null | undefined,
+  ) {
+    super(`GraphQL errors: ${messages.join(', ')}`);
+    this.name = 'GraphQLResponseError';
+  }
+}
+
 export class GraphQLClient {
   private _endpoint: string;
   private defaultHeaders: Record<string, string>;
@@ -88,7 +102,10 @@ export class GraphQLClient {
     ) as ExecutionResult<TResult>;
 
     if (result.errors) {
-      throw new Error(`GraphQL errors: ${result.errors.map((e) => e.message).join(', ')}`);
+      throw new GraphQLResponseError(
+        result.errors.map((e) => e.message),
+        result.data as Record<string, unknown> | null | undefined,
+      );
     }
 
     if (!result.data) {

@@ -1472,8 +1472,22 @@ describe('Core Registry', () => {
         it('lists the comments of a commit named by a ref, forwarding pagination', async () => {
           // A ref name with a slash must stay one path segment.
           const comments = [
-            { note: 'Looks good', path: null, line: null, line_type: null, author: { id: 1 } },
-            { note: 'Typo here', path: 'README.md', line: 3, line_type: 'new', author: { id: 2 } },
+            {
+              note: 'Looks good',
+              path: null,
+              line: null,
+              line_type: null,
+              author: { id: 1 },
+              created_at: '2024-06-15T10:00:00Z',
+            },
+            {
+              note: 'Typo here',
+              path: 'README.md',
+              line: 3,
+              line_type: 'new',
+              author: { id: 2 },
+              created_at: '2024-06-15T11:00:00Z',
+            },
           ];
           mockEnhancedFetch.mockResolvedValueOnce(okJson(comments));
 
@@ -1491,6 +1505,14 @@ describe('Core Registry', () => {
             'https://gitlab.example.com/api/v4/projects/group%2Fproject/repository/commits/release%2F1.0/comments?per_page=50&page=2',
           );
           expect(result).toEqual(comments);
+        });
+
+        it('refuses an answer that is not a list of comments', async () => {
+          mockEnhancedFetch.mockResolvedValueOnce(okJson({ message: 'unexpected' }));
+          const tool = coreToolRegistry.get('browse_commits');
+          await expect(
+            tool!.handler({ action: 'comments', project_id: '123', sha: 'abc123' }),
+          ).rejects.toThrow('GitLab API error: unexpected commit comments response');
         });
 
         it('returns an empty list for a readable commit without comments', async () => {

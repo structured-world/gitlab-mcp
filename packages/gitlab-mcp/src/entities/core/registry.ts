@@ -46,6 +46,17 @@ type CommitDiff = z.infer<typeof CommitDiffsSchema>[number];
 
 const CommitIdSchema = z.looseObject({ id: z.string() });
 const UserIdsSchema = z.array(z.looseObject({ id: z.number() }));
+// API::Entities::CommitNote: a diff comment has a file and line, a commit comment has none.
+const CommitCommentsSchema = z.array(
+  z.looseObject({
+    note: z.string(),
+    path: z.string().nullish(),
+    line: z.number().nullish(),
+    line_type: z.string().nullish(),
+    author: z.looseObject({}),
+    created_at: z.string(),
+  }),
+);
 const ErrorBodySchema = z.looseObject({ message: z.string() });
 
 /**
@@ -312,8 +323,11 @@ export const coreToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefini
             const apiUrl = `${getGitLabBaseUrl()}/api/v4/projects/${normalizeProjectId(project_id)}/repository/commits/${encodeURIComponent(sha)}/comments?${queryParams}`;
             const response = await enhancedFetch(apiUrl);
             if (!response.ok) throw await apiError(response);
-
-            return await response.json();
+            const comments = CommitCommentsSchema.safeParse(await response.json());
+            if (!comments.success) {
+              throw new Error('GitLab API error: unexpected commit comments response');
+            }
+            return comments.data;
           }
 
           /* istanbul ignore next -- unreachable with Zod discriminatedUnion */

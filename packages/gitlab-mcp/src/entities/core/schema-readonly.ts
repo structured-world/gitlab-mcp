@@ -230,7 +230,9 @@ const GetCommitDiffSchema = z.object({
 const ListCommitCommentsSchema = z.object({
   action: z
     .literal('comments')
-    .describe('List the comments on a commit, oldest first; an empty list means it has none'),
+    .describe(
+      'List the comments on a commit, oldest first; an empty list means the requested page has none',
+    ),
   project_id: commitProjectIdField,
   sha: commitShaField,
   ...paginationFields(),

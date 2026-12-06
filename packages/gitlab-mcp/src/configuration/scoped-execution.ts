@@ -472,7 +472,13 @@ function emulateTargetFeed(
   if (target && tool === 'browse_runners' && requested.action === 'list_owned') {
     return ownedRunnersInScope(run, requested, target);
   }
-  if (tool === 'browse_events' && requested.action === 'user' && (!target || 'group' in target)) {
+  // A project scope answers your own activity with the project's feed, which has no author
+  // filter; another user's activity is their feed kept to the scope instead.
+  if (
+    tool === 'browse_events' &&
+    requested.action === 'user' &&
+    (!target || 'group' in target || requested.user_id !== undefined)
+  ) {
     return userEventsInScope(run, requested, enforcer);
   }
   // A single project's keys are its own listing; a group's are composed from its projects.

@@ -1458,6 +1458,87 @@ describe('Core Registry', () => {
           tool!.handler({ action: 'diff', project_id: '123', sha: 'abc123' }),
         ).rejects.toThrow('GitLab API error: 500 Internal Server Error');
       });
+
+      describe('comments', () => {
+        /** Queue an error response whose body carries GitLab's reason. */
+        const errorWithReason = (status: number, statusText: string, message: string) =>
+          ({
+            ok: false,
+            status,
+            statusText,
+            json: jest.fn().mockResolvedValue({ message }),
+          }) as unknown as Response;
+
+        it('lists the comments of a commit named by a ref, forwarding pagination', async () => {
+          // A ref name with a slash must stay one path segment.
+          const comments = [
+            { note: 'Looks good', path: null, line: null, line_type: null, author: { id: 1 } },
+            { note: 'Typo here', path: 'README.md', line: 3, line_type: 'new', author: { id: 2 } },
+          ];
+          mockEnhancedFetch.mockResolvedValueOnce(okJson(comments));
+
+          const tool = coreToolRegistry.get('browse_commits');
+          const result = await tool!.handler({
+            action: 'comments',
+            project_id: 'group/project',
+            sha: 'release/1.0',
+            per_page: 50,
+            page: 2,
+          });
+
+          expect(mockEnhancedFetch).toHaveBeenCalledTimes(1);
+          expect(mockEnhancedFetch.mock.calls[0][0]).toBe(
+            'https://gitlab.example.com/api/v4/projects/group%2Fproject/repository/commits/release%2F1.0/comments?per_page=50&page=2',
+          );
+          expect(result).toEqual(comments);
+        });
+
+        it('returns an empty list for a readable commit without comments', async () => {
+          mockEnhancedFetch.mockResolvedValueOnce(okJson([]));
+          const tool = coreToolRegistry.get('browse_commits');
+          await expect(
+            tool!.handler({ action: 'comments', project_id: '123', sha: 'abc123' }),
+          ).resolves.toEqual([]);
+        });
+
+        it('tells an unknown commit apart from a project the caller cannot see', async () => {
+          const tool = coreToolRegistry.get('browse_commits');
+          mockEnhancedFetch.mockResolvedValueOnce(
+            errorWithReason(404, 'Not Found', '404 Commit Not Found'),
+          );
+          await expect(
+            tool!.handler({ action: 'comments', project_id: '123', sha: 'deadbeef' }),
+          ).rejects.toThrow('GitLab API error: 404 Not Found - 404 Commit Not Found');
+
+          mockEnhancedFetch.mockResolvedValueOnce(
+            errorWithReason(404, 'Not Found', '404 Project Not Found'),
+          );
+          await expect(
+            tool!.handler({ action: 'comments', project_id: 'hidden/project', sha: 'abc123' }),
+          ).rejects.toThrow('GitLab API error: 404 Not Found - 404 Project Not Found');
+        });
+
+        it('reports a refusal without a JSON body by its status alone', async () => {
+          mockEnhancedFetch.mockResolvedValueOnce({
+            ok: false,
+            status: 403,
+            statusText: 'Forbidden',
+            json: jest.fn().mockRejectedValue(new SyntaxError('Unexpected token')),
+          } as unknown as Response);
+          const tool = coreToolRegistry.get('browse_commits');
+          await expect(
+            tool!.handler({ action: 'comments', project_id: '123', sha: 'abc123' }),
+          ).rejects.toThrow(/^GitLab API error: 403 Forbidden$/);
+        });
+
+        it('leaves the other commit actions without a comments request', async () => {
+          // list, get and diff results stay as they were.
+          mockEnhancedFetch.mockResolvedValueOnce(okJson({ id: 'abc123' }));
+          const tool = coreToolRegistry.get('browse_commits');
+          await tool!.handler({ action: 'get', project_id: '123', sha: 'abc123' });
+          expect(mockEnhancedFetch.mock.calls[0][0]).not.toContain('/comments');
+        });
+      });
     });
 
     describe('browse_events Handler', () => {
@@ -1604,6 +1685,106 @@ describe('Core Registry', () => {
         await expect(
           tool!.handler({ action: 'project', project_id: 'nonexistent' }),
         ).rejects.toThrow('GitLab API error: 404 Not Found');
+      });
+
+      describe('user with user_id', () => {
+        it('reads the contribution events of a named user with every filter', async () => {
+          const events = [{ id: 7, action_name: 'pushed to', author_username: 'alice' }];
+          mockEnhancedFetch.mockResolvedValueOnce(okJson(events));
+
+          const tool = coreToolRegistry.get('browse_events');
+          const result = await tool!.handler({
+            action: 'user',
+            user_id: 'alice',
+            target_type: 'issue',
+            event_action: 'created',
+            before: '2024-12-31',
+            after: '2024-01-01',
+            sort: 'asc',
+            per_page: 20,
+            page: 3,
+          });
+
+          expect(mockEnhancedFetch).toHaveBeenCalledTimes(1);
+          expect(mockEnhancedFetch.mock.calls[0][0]).toBe(
+            'https://gitlab.example.com/api/v4/users/alice/events?target_type=issue&action=created&before=2024-12-31&after=2024-01-01&sort=asc&per_page=20&page=3',
+          );
+          expect(result).toEqual(events);
+        });
+
+        it('takes a numeric user ID as it is', async () => {
+          mockEnhancedFetch.mockResolvedValueOnce(okJson([]));
+          const tool = coreToolRegistry.get('browse_events');
+          await tool!.handler({ action: 'user', user_id: 42 });
+          expect(mockEnhancedFetch.mock.calls[0][0]).toBe(
+            'https://gitlab.example.com/api/v4/users/42/events?per_page=20',
+          );
+        });
+
+        it('resolves a username with a dot to its ID, which the events route cannot take', async () => {
+          mockEnhancedFetch
+            .mockResolvedValueOnce(okJson([{ id: 15, username: 'john.doe' }]))
+            .mockResolvedValueOnce(okJson([]));
+
+          const tool = coreToolRegistry.get('browse_events');
+          await tool!.handler({ action: 'user', user_id: 'john.doe', per_page: 5 });
+
+          expect(mockEnhancedFetch.mock.calls[0][0]).toBe(
+            'https://gitlab.example.com/api/v4/users?username=john.doe',
+          );
+          expect(mockEnhancedFetch.mock.calls[1][0]).toBe(
+            'https://gitlab.example.com/api/v4/users/15/events?per_page=5',
+          );
+        });
+
+        it('reports an unknown dotted username without reading events', async () => {
+          mockEnhancedFetch.mockResolvedValueOnce(okJson([]));
+          const tool = coreToolRegistry.get('browse_events');
+          await expect(tool!.handler({ action: 'user', user_id: 'no.one' })).rejects.toThrow(
+            'GitLab API error: 404 Not Found - 404 User Not Found',
+          );
+          expect(mockEnhancedFetch).toHaveBeenCalledTimes(1);
+        });
+
+        it('refuses an unexpected user lookup answer', async () => {
+          mockEnhancedFetch.mockResolvedValueOnce(okJson({ id: 'x' }));
+          const tool = coreToolRegistry.get('browse_events');
+          await expect(tool!.handler({ action: 'user', user_id: 'john.doe' })).rejects.toThrow(
+            'GitLab API error: unexpected users response',
+          );
+        });
+
+        it('passes a failed user lookup through', async () => {
+          mockEnhancedFetch.mockResolvedValueOnce({
+            ok: false,
+            status: 401,
+            statusText: 'Unauthorized',
+            json: jest.fn().mockResolvedValue({ message: '401 Unauthorized' }),
+          } as unknown as Response);
+          const tool = coreToolRegistry.get('browse_events');
+          await expect(tool!.handler({ action: 'user', user_id: 'john.doe' })).rejects.toThrow(
+            'GitLab API error: 401 Unauthorized - 401 Unauthorized',
+          );
+        });
+
+        it("reports GitLab's reason for an unknown user", async () => {
+          mockEnhancedFetch.mockResolvedValueOnce({
+            ok: false,
+            status: 404,
+            statusText: 'Not Found',
+            json: jest.fn().mockResolvedValue({ message: '404 User Not Found' }),
+          } as unknown as Response);
+          const tool = coreToolRegistry.get('browse_events');
+          await expect(tool!.handler({ action: 'user', user_id: 'ghost' })).rejects.toThrow(
+            'GitLab API error: 404 Not Found - 404 User Not Found',
+          );
+        });
+
+        it('refuses an empty user_id rather than reading your own events', async () => {
+          const tool = coreToolRegistry.get('browse_events');
+          await expect(tool!.handler({ action: 'user', user_id: '' })).rejects.toThrow();
+          expect(mockEnhancedFetch).not.toHaveBeenCalled();
+        });
       });
     });
 

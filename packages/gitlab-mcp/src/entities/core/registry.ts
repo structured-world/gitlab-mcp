@@ -45,6 +45,43 @@ const CommitDiffsSchema = z.array(
 type CommitDiff = z.infer<typeof CommitDiffsSchema>[number];
 
 const CommitIdSchema = z.looseObject({ id: z.string() });
+const UserIdsSchema = z.array(z.looseObject({ id: z.number() }));
+const ErrorBodySchema = z.looseObject({ message: z.string() });
+
+/**
+ * An error that carries GitLab's own reason when the body has one, such as "404 Commit Not
+ * Found" against "404 Project Not Found", so a missing commit or user is told apart from a
+ * project the caller cannot see.
+ */
+async function apiError(response: Response): Promise<Error> {
+  let reason = '';
+  try {
+    const body = ErrorBodySchema.safeParse(await response.json());
+    if (body.success) reason = ` - ${body.data.message}`;
+  } catch {
+    // A body that is not JSON carries no reason.
+  }
+  return new Error(`GitLab API error: ${response.status} ${response.statusText}${reason}`);
+}
+
+/**
+ * The ID or username that names a user in /users/:id/events. That route keeps Grape's
+ * default parameter pattern, which stops at a dot, so a username with one is resolved to
+ * its ID.
+ */
+async function eventUserId(user: string): Promise<string> {
+  if (!user.includes('.')) return user;
+  const response = await enhancedFetch(
+    `${getGitLabBaseUrl()}/api/v4/users?username=${encodeURIComponent(user)}`,
+  );
+  if (!response.ok) throw await apiError(response);
+  const parsed = UserIdsSchema.safeParse(await response.json());
+  if (!parsed.success) throw new Error('GitLab API error: unexpected users response');
+  const found = parsed.data[0];
+  if (!found) throw new Error('GitLab API error: 404 Not Found - 404 User Not Found');
+  return String(found.id);
+}
+
 /** A full SHA-1 or SHA-256 object name, which names one commit for good. */
 const FULL_COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
@@ -110,9 +147,9 @@ export const coreToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefini
     'browse_commits',
     {
       name: 'browse_commits',
-      projectableActions: ['list', 'diff'],
+      projectableActions: ['list', 'diff', 'comments'],
       description:
-        'Explore repository commit history and diffs. Actions: list (browse commits with filters), get (retrieve commit metadata and stats), diff (view code changes, or only the changed lines matching line_patterns). Related: browse_refs for branch/tag info.',
+        'Explore repository commit history and diffs. Actions: list (browse commits with filters), get (retrieve commit metadata and stats), diff (view code changes, or only the changed lines matching line_patterns), comments (read the comments on one commit). Related: browse_refs for branch/tag info.',
       inputSchema: z.toJSONSchema(BrowseCommitsSchema),
       requirements: { default: { tier: 'free' } },
       handler: async (args: unknown): Promise<unknown> => {
@@ -266,6 +303,19 @@ export const coreToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefini
             return parsed.data.map((d) => ({ ...d, diff: withUnifiedHeaders(d) }));
           }
 
+          case 'comments': {
+            const { project_id, sha, per_page, page } = input;
+            const queryParams = new URLSearchParams();
+            if (per_page) queryParams.set('per_page', String(per_page));
+            if (page) queryParams.set('page', String(page));
+
+            const apiUrl = `${getGitLabBaseUrl()}/api/v4/projects/${normalizeProjectId(project_id)}/repository/commits/${encodeURIComponent(sha)}/comments?${queryParams}`;
+            const response = await enhancedFetch(apiUrl);
+            if (!response.ok) throw await apiError(response);
+
+            return await response.json();
+          }
+
           /* istanbul ignore next -- unreachable with Zod discriminatedUnion */
           default:
             throw new Error(`Unknown action: ${(input as { action: string }).action}`);
@@ -280,7 +330,7 @@ export const coreToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefini
       name: 'browse_events',
       projectableActions: ['user', 'project'],
       description:
-        'Track GitLab activity and events. Actions: user (your activity across all projects), project (specific project activity feed). Filter by date range, action type, or target type.',
+        "Track GitLab activity and events. Actions: user (your activity across all projects, or another user's visible contributions with user_id), project (specific project activity feed). Filter by date range, action type, or target type.",
       inputSchema: z.toJSONSchema(BrowseEventsSchema),
       requirements: { default: { tier: 'free' } },
       handler: async (args: unknown): Promise<unknown> => {
@@ -311,12 +361,13 @@ export const coreToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefini
         switch (input.action) {
           case 'user': {
             const queryParams = buildQueryParams(input);
-            const apiUrl = `${getGitLabBaseUrl()}/api/v4/events?${queryParams}`;
+            const user = input.user_id === undefined ? undefined : await eventUserId(input.user_id);
+            const apiUrl =
+              user === undefined
+                ? `${getGitLabBaseUrl()}/api/v4/events?${queryParams}`
+                : `${getGitLabBaseUrl()}/api/v4/users/${encodeURIComponent(user)}/events?${queryParams}`;
             const response = await enhancedFetch(apiUrl);
-
-            if (!response.ok) {
-              throw new Error(`GitLab API error: ${response.status} ${response.statusText}`);
-            }
+            if (!response.ok) throw await apiError(response);
 
             return await response.json();
           }

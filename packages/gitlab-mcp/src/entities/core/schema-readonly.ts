@@ -185,7 +185,7 @@ export const BrowseNamespacesSchema = z.discriminatedUnion('action', [
   VerifyNamespaceSchema,
 ]);
 
-// browse_commits: discriminated union schema for list/get/diff actions
+// browse_commits: discriminated union schema for list/get/diff/comments actions
 
 // --- Shared fields for browse_commits ---
 const commitProjectIdField = requiredId.describe('Project ID or URL-encoded path.');
@@ -226,11 +226,22 @@ const GetCommitDiffSchema = z.object({
   ...paginationFields(),
 });
 
+// --- Action: comments ---
+const ListCommitCommentsSchema = z.object({
+  action: z
+    .literal('comments')
+    .describe('List the comments on a commit, oldest first; an empty list means it has none'),
+  project_id: commitProjectIdField,
+  sha: commitShaField,
+  ...paginationFields(),
+});
+
 // --- Discriminated union combining all actions ---
 export const BrowseCommitsSchema = z.discriminatedUnion('action', [
   ListCommitsSchema,
   GetCommitSchema,
   GetCommitDiffSchema,
+  ListCommitCommentsSchema,
 ]);
 
 // browse_events: discriminated union schema for user/project scopes
@@ -268,7 +279,18 @@ const eventSortField = z
 
 // --- Action: user ---
 const UserEventsSchema = z.object({
-  action: z.literal('user').describe('Show your activity across all projects'),
+  action: z
+    .literal('user')
+    .describe(
+      'Show your activity across all projects, or the visible contributions of another user',
+    ),
+  user_id: z.coerce
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'ID or username of the user whose contribution events to list. Omit for your own events. Only events in projects you can see are returned.',
+    ),
   target_type: eventTargetTypeField,
   event_action: eventActionField,
   before: eventBeforeField,

@@ -249,6 +249,7 @@ new one the files are checked in the project and at the commit the branch starts
 | `list` | Browse commit history |
 | `get` | Retrieve commit details |
 | `diff` | Get code changes in a commit |
+| `comments` | List the comments on a commit, oldest first; an empty list means it has none |
 <!-- @autogen:end -->
 
 ::: code-group
@@ -291,12 +292,25 @@ new one the files are checked in the project and at the commit the branch starts
 }
 ```
 
+```json [Commit comments]
+{
+  "action": "comments",
+  "project_id": "my-org/api",
+  "sha": "abc1234"
+}
+```
+
 :::
 
 `diff` takes `line_patterns`, `side`, `context` and `max_matches` as described in
 [Diff Line Search](./code-review.md#diff-line-search) and then returns
 `{ diffs, not_scanned, _filtered }` with only the matching lines. Without `page`,
 every page of the commit's files is searched; with `page`, only that page.
+
+`comments` returns GitLab's commit comments (text, author, time, and the file and line
+of a diff comment). An empty list means the commit is readable and has no comments; an
+unknown commit and a project you cannot see fail with GitLab's own reason
+(`404 Commit Not Found`, `404 Project Not Found`).
 
 ### Commit Filters
 

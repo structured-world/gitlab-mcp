@@ -478,6 +478,34 @@ describe('executeScoped', () => {
     expect(read).toHaveBeenCalledWith('projects/2');
     read.mockReset();
   });
+  it("keeps a named user's activity to the scope project instead of the project's whole feed", async () => {
+    // The project feed has no author filter, so narrowing to it would answer with everyone's
+    // events; the user's own feed is read and kept to the scope project instead.
+    const read = jest.mocked(gitlab.get);
+    read.mockImplementation(async (path) => ({
+      path_with_namespace: path === 'projects/1' ? 'team/app' : 'outside/app',
+    }));
+    const run = jest.fn().mockResolvedValue([
+      { id: 10, project_id: 1, author_username: 'alice' },
+      { id: 11, project_id: 2, author_username: 'alice' },
+    ]);
+    const result = await executeScoped(
+      run,
+      'browse_events',
+      { action: 'user', user_id: 'alice' },
+      projectPolicy,
+    );
+    expect(result).toEqual([{ id: 10, project_id: 1, author_username: 'alice' }]);
+    expect(run).toHaveBeenCalledWith(
+      'browse_events',
+      expect.objectContaining({ action: 'user', user_id: 'alice' }),
+    );
+    expect(run).not.toHaveBeenCalledWith(
+      'browse_events',
+      expect.objectContaining({ action: 'project' }),
+    );
+    read.mockReset();
+  });
   it('searches projects across the groups and projects of the scope', async () => {
     // Each group answers with its own project search; a project of the scope is read and
     // kept when it matches. The merge is ordered newest created first, as GitLab orders it.

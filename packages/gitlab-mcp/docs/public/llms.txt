@@ -38,7 +38,7 @@ Optional: GITLAB_API_URL (defaults to https://gitlab.com)
 - manage_files: Create/update single files, batch commit multiple files, edit exact fragments of one or several files in one commit, upload attachments.
 
 ## Repository (Commits & Branches)
-- browse_commits: List commits with filters, get commit details and stats, view commit diffs.
+- browse_commits: List commits with filters, get commit details and stats, view commit diffs, read the comments on a commit.
 - browse_refs: List branches/tags, get details, view protection rules.
 - manage_ref: Create/delete branches and tags, manage branch/tag protection.
 
@@ -80,7 +80,7 @@ Optional: GITLAB_API_URL (defaults to https://gitlab.com)
 - browse_search: Global, project, or group search across code, issues, work items, MRs, commits, wiki; semantic code search of a project through GitLab's own semantic search.
 
 ## Activity & Notifications
-- browse_events: User activity feed or project activity. Filter by action type.
+- browse_events: Your activity feed or another user's visible contributions, or project activity. Filter by action type.
 - browse_todos: View pending/done todos. Filter by action, target type.
 - manage_todos: Mark todos as done, mark all done, restore.
 

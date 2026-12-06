@@ -124,8 +124,8 @@ export type QuickActionSyntax = 'markdown' | 'patterns';
 
 const COMMAND = /^\/[A-Za-z]/;
 // A fence opened at column 0 is top-level: list items and quotes need a prefix or an indent.
-// The info string may hold any character but a line ending, U+2028 included.
-const OPEN_FENCE = /^(`{3,}|~{3,})([\s\S]*)$/;
+// The info string after it may hold any character but a line ending, U+2028 included.
+const OPEN_FENCE = /^(?:`{3,}|~{3,})/;
 // CommonMark 0.31 4.5: a closing fence is indented up to 3 spaces and followed only by spaces or tabs.
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 // HTML blocks and >>> quotes hold lines without a prefix and end on markers of their own,
@@ -133,6 +133,20 @@ const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 // starts with <? or <!, or with a tag name followed by a space, /, > or the line end (the
 // start conditions 1-7, taken a little wider, which only refuses more).
 const PREFIXLESS_CONTAINER = /^ {0,3}(?:<(?:[?!]|\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))|>>>)/;
+
+/** The fence a line opens, if any. */
+function openedFence(line: string): string | undefined {
+  const fence = OPEN_FENCE.exec(line)?.[0];
+  // CommonMark 0.31 4.5: the info string of a backtick fence holds no backtick.
+  if (fence?.startsWith('`') && line.includes('`', fence.length)) return undefined;
+  return fence;
+}
+
+/** Whether a line closes the given fence. */
+function closesFence(line: string, fence: string): boolean {
+  const close = CLOSE_FENCE.exec(line)?.[1];
+  return close?.[0] === fence[0] && close.length >= fence.length;
+}
 
 /** A command line outside every code fence GitLab's Markdown parser would see. */
 function markdownQuickActionLine(lines: string[]): string | undefined {
@@ -143,15 +157,12 @@ function markdownQuickActionLine(lines: string[]): string | undefined {
   let fence: string | undefined;
   for (const line of lines) {
     if (fence !== undefined) {
-      const close = CLOSE_FENCE.exec(line)?.[1];
-      if (close?.[0] === fence[0] && close.length >= fence.length) fence = undefined;
+      if (closesFence(line, fence)) fence = undefined;
       continue;
     }
     if (fencesTrusted && PREFIXLESS_CONTAINER.test(line)) fencesTrusted = false;
-    const open = fencesTrusted ? OPEN_FENCE.exec(line) : null;
-    // CommonMark 0.31 4.5: the info string of a backtick fence holds no backtick.
-    if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = open[1];
-    else if (COMMAND.test(line)) return line;
+    fence = fencesTrusted ? openedFence(line) : undefined;
+    if (fence === undefined && COMMAND.test(line)) return line;
   }
   return undefined;
 }
@@ -177,6 +188,69 @@ function firstAtLeast(sorted: number[], min: number): number {
   return low < sorted.length ? low : -1;
 }
 
+/** The closers of the pattern scan's skips, as ascending text positions. */
+interface PatternClosers {
+  fenceLines: number[]; // starts of the lines that are exactly ```
+  quoteLines: number[]; // starts of the lines that are exactly >>>
+  tagCloseAt: number[]; // LFs followed by a closing tag that ends its line
+  tagCloseEnd: number[]; // the end of each of those tags
+}
+
+function patternClosers(body: string): PatternClosers {
+  const closers: PatternClosers = {
+    fenceLines: [],
+    quoteLines: [],
+    tagCloseAt: [],
+    tagCloseEnd: [],
+  };
+  const nextGt = forwardIndex(body, '>');
+  for (let lf = body.indexOf('\n'); lf >= 0;) {
+    const start = lf + 1;
+    const next = body.indexOf('\n', start);
+    const line = body.slice(start, next < 0 ? body.length : next);
+    if (line === '```') closers.fenceLines.push(start);
+    else if (line === '>>>') closers.quoteLines.push(start);
+    const gt = line.startsWith('</') ? nextGt(start + 2) : -1;
+    if (gt > start + 2 && (gt + 1 === body.length || body[gt + 1] === '\n')) {
+      closers.tagCloseAt.push(lf);
+      closers.tagCloseEnd.push(gt + 1);
+    }
+    lf = next;
+  }
+  return closers;
+}
+
+/** The end of a ``` or >>> block opened at `opener`, or -1. */
+function blockEnd(lines: number[], opener: number): number {
+  const found = firstAtLeast(lines, opener + 5); // a non-empty body, then LF before the closer
+  return found < 0 ? -1 : lines[found] + 3;
+}
+
+/**
+ * Where the skip matching at `p` ends, or -1 when none matches there. `openGt` must be
+ * called with positions that never decrease.
+ */
+function patternSkipEnd(
+  body: string,
+  p: number,
+  closers: PatternClosers,
+  openGt: (from: number) => number,
+): number {
+  const lineStart = p === 0 || body[p - 1] === '\n';
+  const fenceEnd = lineStart && body.startsWith('```', p) ? blockEnd(closers.fenceLines, p) : -1;
+  if (fenceEnd >= 0) return fenceEnd;
+  const codeEnd = body[p] === '`' ? body.indexOf('`', p + 2) : -1;
+  if (codeEnd >= 0) return codeEnd + 1;
+  if (!lineStart) return -1;
+  if (body[p] === '<') {
+    const gt = openGt(p + 1);
+    const found =
+      gt > p + 1 && body[gt + 1] === '\n' ? firstAtLeast(closers.tagCloseAt, gt + 3) : -1;
+    return found < 0 ? -1 : closers.tagCloseEnd[found];
+  }
+  return body.startsWith('>>>', p) ? blockEnd(closers.quoteLines, p) : -1;
+}
+
 /**
  * The scan of Gitlab::QuickActions::Extractor before 16.7, one Ruby pattern applied left to
  * right: at each point a closed ``` block (`^```.+?\n```$`), inline code (`` `.+?` ``, across
@@ -186,68 +260,18 @@ function firstAtLeast(sorted: number[], min: number): number {
  * once, so an opener without one costs a lookup instead of a scan of the rest of the text.
  */
 function patternQuickActionLine(body: string): string | undefined {
-  const fenceLines: number[] = []; // starts of the lines that are exactly ```
-  const quoteLines: number[] = []; // starts of the lines that are exactly >>>
-  const tagCloseAt: number[] = []; // LFs followed by a closing tag that ends its line
-  const tagCloseEnd: number[] = [];
-  const nextGt = forwardIndex(body, '>');
-  for (let lf = body.indexOf('\n'); lf >= 0;) {
-    const start = lf + 1;
-    const next = body.indexOf('\n', start);
-    const line = body.slice(start, next < 0 ? body.length : next);
-    if (line === '```') fenceLines.push(start);
-    else if (line === '>>>') quoteLines.push(start);
-    if (line.startsWith('</')) {
-      const gt = nextGt(start + 2);
-      if (gt > start + 2 && (gt + 1 === body.length || body[gt + 1] === '\n')) {
-        tagCloseAt.push(lf);
-        tagCloseEnd.push(gt + 1);
-      }
-    }
-    lf = next;
-  }
-
+  const closers = patternClosers(body);
   const openGt = forwardIndex(body, '>');
-  const blockEnd = (lines: number[], opener: number): number => {
-    const found = firstAtLeast(lines, opener + 5); // a non-empty body, then LF before the closer
-    return found < 0 ? -1 : lines[found] + 3;
-  };
   for (let p = 0; p < body.length;) {
-    const lineStart = p === 0 || body[p - 1] === '\n';
-    if (lineStart && body.startsWith('```', p)) {
-      const end = blockEnd(fenceLines, p);
-      if (end >= 0) {
-        p = end;
-        continue;
-      }
-    }
-    if (body[p] === '`') {
-      const close = body.indexOf('`', p + 2);
-      if (close >= 0) {
-        p = close + 1;
-        continue;
-      }
-    }
-    if (lineStart && body[p] === '<') {
-      const gt = openGt(p + 1);
-      const found = gt > p + 1 && body[gt + 1] === '\n' ? firstAtLeast(tagCloseAt, gt + 3) : -1;
-      if (found >= 0) {
-        p = tagCloseEnd[found];
-        continue;
-      }
-    }
-    if (lineStart && body.startsWith('>>>', p)) {
-      const end = blockEnd(quoteLines, p);
-      if (end >= 0) {
-        p = end;
-        continue;
-      }
-    }
-    if (lineStart && COMMAND.test(body.slice(p, p + 2))) {
+    const skipEnd = patternSkipEnd(body, p, closers, openGt);
+    if (skipEnd >= 0) {
+      p = skipEnd;
+    } else if ((p === 0 || body[p - 1] === '\n') && COMMAND.test(body.slice(p, p + 2))) {
       const end = body.indexOf('\n', p);
       return body.slice(p, end < 0 ? body.length : end);
+    } else {
+      p++;
     }
-    p++;
   }
   return undefined;
 }
@@ -266,7 +290,7 @@ function instanceQuickActionSyntaxes(): QuickActionSyntax[] {
  */
 export function quickActionLine(body: string, syntaxes: QuickActionSyntax[]): string | undefined {
   // Both extractors start with content.delete!("\r"), so a CR joins the text around it.
-  const text = body.replace(/\r/g, '');
+  const text = body.replaceAll('\r', '');
   for (const syntax of syntaxes) {
     const line =
       syntax === 'markdown'
@@ -348,6 +372,7 @@ async function findThread(client: GraphQLClient, target: Target, id: string): Pr
         `Discussion ${id} is not a thread of this work item; find it with browse_work_items list_discussions`,
       );
     if (page === THREAD_PAGES) break;
+    // Each page needs the cursor of the one before, so the reads cannot run in parallel.
     const { item } = await client.request(THREADS, { id: target.id, after: endCursor });
     widgets = item?.widgets ?? [];
   }
@@ -357,10 +382,28 @@ async function findThread(client: GraphQLClient, target: Target, id: string): Pr
 }
 
 function unconfirmed(what: string, detail?: string, cause?: unknown): Error {
+  const reason = detail ? ` (${detail})` : '';
   return new Error(
-    `GitLab did not confirm whether ${what}${detail ? ` (${detail})` : ''}. Check browse_work_items list_discussions before trying again`,
+    `GitLab did not confirm whether ${what}${reason}. Check browse_work_items list_discussions before trying again`,
     { cause },
   );
+}
+
+/**
+ * The payload of a write GitLab ran before raising errors, or undefined when its outcome is
+ * unknown. A request GitLab did not run (GraphQL errors without data, a 4xx) is rethrown.
+ */
+function payloadDespiteError<T>(error: unknown): T | undefined {
+  if (error instanceof GraphQLResponseError) {
+    if (error.data == null) throw error;
+    return Object.values(error.data).some((payload) => payload != null)
+      ? (error.data as T)
+      : undefined;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const status = /^GraphQL request failed: (\d{3})/.exec(message)?.[1];
+  if (status !== undefined && Number(status) < 500) throw error;
+  return undefined;
 }
 
 /**
@@ -378,14 +421,8 @@ async function writeOnce<T, V>(
   try {
     return await client.request(document, variables);
   } catch (error) {
-    if (error instanceof GraphQLResponseError) {
-      if (error.data == null) throw error;
-      if (Object.values(error.data).some((payload) => payload != null)) return error.data as T;
-    } else {
-      const message = error instanceof Error ? error.message : String(error);
-      const status = /^GraphQL request failed: (\d{3})/.exec(message)?.[1];
-      if (status !== undefined && Number(status) < 500) throw error;
-    }
+    const payload = payloadDespiteError<T>(error);
+    if (payload !== undefined) return payload;
     throw unconfirmed(what, error instanceof Error ? error.message : String(error), error);
   }
 }

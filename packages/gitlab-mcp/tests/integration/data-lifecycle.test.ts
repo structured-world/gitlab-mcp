@@ -1319,36 +1319,36 @@ describe('🔄 Data Lifecycle - Complete Infrastructure Setup', () => {
       }
       console.log(`    ✅ Created test file: ${testFilePath}`);
 
-      // Step 2: Get updated MR with diff_refs (retry if not ready yet)
-      console.log('  🔍 Getting MR diff_refs...');
-      let diffRefs: MergeRequestDiffRefs;
-      // diff_refs come from an asynchronous job; a loaded instance takes minutes, so wait by
-      // time within the test limit instead of a fixed number of attempts.
+      // Steps 2-3: wait for the MR diff to show the new file. The MR already had diff_refs
+      // before the push, so they are read from the same answer that lists the file: refs
+      // read on their own may still name the previous version, which lacks the file, and
+      // GitLab then refuses the position with "line_code can't be blank".
+      console.log('  🔍 Waiting for the MR diff to show the new file...');
+      const DiffsSchema = MergeRequestDiffRefsSchema.extend({
+        changes: z.array(z.object({ new_path: z.string() })),
+      });
+      // The MR diff follows a push asynchronously; a loaded instance takes minutes, so wait
+      // by time within the test limit instead of a fixed number of attempts.
       const waitMs = 5 * 60_000;
-      const retryDelay = 3000;
       const deadline = Date.now() + waitMs;
-
-      for (;;) {
-        diffRefs = MergeRequestDiffRefsSchema.parse(
+      let diffRefs: MergeRequestDiffRefs = null;
+      while (Date.now() < deadline) {
+        const diffs = DiffsSchema.parse(
           await helper.browseMergeRequests({
-            action: 'get',
+            action: 'diffs',
             project_id: projectId,
             merge_request_iid: mr.iid.toString(),
           }),
-        ).diff_refs;
-
-        if (diffRefs?.base_sha) {
-          console.log('    ✅ diff_refs ready');
+        );
+        if (diffs.diff_refs?.head_sha && diffs.changes.some((c) => c.new_path === testFilePath)) {
+          diffRefs = diffs.diff_refs;
           break;
         }
-        if (Date.now() >= deadline) break;
-        console.log(`    ⏳ diff_refs not ready, retrying in ${retryDelay}ms...`);
-        await new Promise((resolve) => setTimeout(resolve, retryDelay));
+        await new Promise((resolve) => setTimeout(resolve, 3000));
       }
-
-      if (!diffRefs?.base_sha) {
+      if (!diffRefs) {
         throw new Error(
-          `GitLab failed to generate diff_refs within ${waitMs / 1000} s. This indicates a serious problem with GitLab's diff generation.`,
+          `${testFilePath} did not reach the merge request diff within ${waitMs / 1000} s`,
         );
       }
 
@@ -1356,21 +1356,6 @@ describe('🔄 Data Lifecycle - Complete Infrastructure Setup', () => {
       console.log(
         `    📋 diff_refs: base=${base_sha?.substring(0, 8)}, head=${head_sha?.substring(0, 8)}, start=${start_sha?.substring(0, 8)}`,
       );
-
-      // Step 3: Get MR diffs to find the new file
-      console.log('  🔍 Getting MR diffs...');
-      const mrDiffs = (await helper.browseMergeRequests({
-        action: 'diffs',
-        project_id: projectId,
-        merge_request_iid: mr.iid.toString(),
-      })) as any;
-
-      const testFileDiff = mrDiffs.changes?.find((change: any) => change.new_path === testFilePath);
-      if (!testFileDiff) {
-        console.log(`    ⚠️ Test file not found in diffs - skipping position test`);
-        return;
-      }
-      console.log(`    ✅ Found test file in diffs: ${testFileDiff.new_path}`);
 
       // Step 4: Create diff note with position using the handler (tests flattenPositionToFormFields)
       console.log('  📝 Creating diff note with position...');

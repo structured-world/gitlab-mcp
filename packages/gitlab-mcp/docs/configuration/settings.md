@@ -87,7 +87,8 @@ namespace listings) are filtered to the scope, reading further GitLab pages unti
 to narrow the listing). Your own activity (`browse_events` with `action: "user"`) shows the
 scope project's events under a project scope. For groups or multiple targets it filters
 your feed by project paths, resolving at most 100 distinct project IDs per call; a lookup
-bound makes the answer explicitly partial.
+bound makes the answer explicitly partial. Another user's activity (`user_id`) is always
+their own feed filtered this way, under a project scope too.
 Instance-wide listings read the scope instead: deploy keys the deduplicated keys of the
 scope's projects, those it names and those of its groups (at most ten group project pages
 and ten key requests in total, with incomplete results marked partial),

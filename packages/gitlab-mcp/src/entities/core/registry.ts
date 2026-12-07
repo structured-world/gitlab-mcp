@@ -316,8 +316,8 @@ export const coreToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefini
 
           case 'comments': {
             const { project_id, sha, per_page, page } = input;
-            const queryParams = new URLSearchParams();
-            if (per_page) queryParams.set('per_page', String(per_page));
+            // The schema gives per_page a default, so a page size is always sent.
+            const queryParams = new URLSearchParams({ per_page: String(per_page) });
             if (page) queryParams.set('page', String(page));
 
             const apiUrl = `${getGitLabBaseUrl()}/api/v4/projects/${normalizeProjectId(project_id)}/repository/commits/${encodeURIComponent(sha)}/comments?${queryParams}`;

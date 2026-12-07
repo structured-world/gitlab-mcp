@@ -1540,6 +1540,19 @@ describe('Core Registry', () => {
           ).rejects.toThrow('GitLab API error: 404 Not Found - 404 Project Not Found');
         });
 
+        it('reports a refusal whose JSON body has no message by its status alone', async () => {
+          mockEnhancedFetch.mockResolvedValueOnce({
+            ok: false,
+            status: 422,
+            statusText: 'Unprocessable Entity',
+            json: jest.fn().mockResolvedValue({ error: 'invalid' }),
+          } as unknown as Response);
+          const tool = coreToolRegistry.get('browse_commits');
+          await expect(
+            tool!.handler({ action: 'comments', project_id: '123', sha: 'abc123' }),
+          ).rejects.toThrow(/^GitLab API error: 422 Unprocessable Entity$/);
+        });
+
         it('reports a refusal without a JSON body by its status alone', async () => {
           mockEnhancedFetch.mockResolvedValueOnce({
             ok: false,

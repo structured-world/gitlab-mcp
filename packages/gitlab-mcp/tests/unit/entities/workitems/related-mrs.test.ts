@@ -7,10 +7,13 @@ const mockRequest = jest.fn();
 const mockGetPage = jest.fn();
 const mockUnsupported = new Set<string>();
 const mockConfirmed = new Set<string>();
+const mockInstance: { version?: string } = {};
 jest.mock('../../../../src/services/ConnectionManager', () => ({
   ConnectionManager: { getInstance: () => ({ getClient: () => ({ request: mockRequest }) }) },
 }));
 jest.mock('../../../../src/entities/instance-version', () => ({
+  currentInstance: () =>
+    mockInstance.version === undefined ? undefined : { version: mockInstance.version, tier: null },
   graphqlSupports: (type: string, field?: string) => !mockUnsupported.has(`${type}.${field}`),
   graphqlConfirms: (type: string, field: string) => mockConfirmed.has(`${type}.${field}`),
 }));
@@ -76,9 +79,10 @@ beforeEach(() => {
   mockGetPage.mockReset();
   mockUnsupported.clear();
   mockConfirmed.clear();
+  mockInstance.version = '19.6.1';
 });
 
-// GitLab 17.6+ lists related merge requests through the work item's development widget,
+// GitLab 17.7+ lists related merge requests through the work item's development widget,
 // and its cursor order and continuation are passed through untouched.
 it('reads a page from the development widget and keeps the GitLab cursor', async () => {
   mockRequest.mockResolvedValueOnce({
@@ -128,8 +132,8 @@ it('reports a widget that returned no connection instead of an empty page', asyn
   await expect(browse(lookup)).rejects.toThrow('did not return the related merge requests');
 });
 
-// Before 17.6 the field does not exist; REST lists the same merge requests from 16.0, and its
-// page numbers come back as cursors the next call continues through REST.
+// Before 17.6 the field does not exist; REST lists the same merge requests from 16.0, and the
+// position after its page comes back as a cursor the next call continues through REST.
 it('falls back to REST when the schema has no related merge request field', async () => {
   mockUnsupported.add('WorkItemWidgetDevelopment.relatedMergeRequests');
   mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
@@ -137,7 +141,7 @@ it('falls back to REST when the schema has no related merge request field', asyn
   await expect(browse({ ...lookup, first: 10 })).resolves.toEqual({
     mergeRequests: [listed],
     hasMore: true,
-    endCursor: 'page:2',
+    endCursor: 'offset:10',
   });
   expect(print(mockRequest.mock.calls[0][0])).not.toContain('relatedMergeRequests');
   expect(mockGetPage).toHaveBeenCalledWith(
@@ -146,16 +150,89 @@ it('falls back to REST when the schema has no related merge request field', asyn
   );
 });
 
-it('continues a REST page cursor through REST', async () => {
+// GitLab 17.6 declares the field but its resolver returns no merge requests
+// (DevelopmentType#related_merge_requests is MergeRequest.none until 17.7), and an unknown
+// version may be 17.6: both read REST, which lists them on every supported release.
+it.each([['17.6.0'], ['17.6.8'], ['unknown'], [undefined]])(
+  'reads REST on GitLab %s even though the schema has the field',
+  async (version) => {
+    mockInstance.version = version;
+    mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
+    mockGetPage.mockResolvedValueOnce({ items: [restMr], nextPage: null });
+    await expect(browse(lookup)).resolves.toEqual({
+      mergeRequests: [listed],
+      hasMore: false,
+      endCursor: null,
+    });
+    expect(print(mockRequest.mock.calls[0][0])).not.toContain('relatedMergeRequests');
+  },
+);
+
+it('reads the development widget from GitLab 17.7', async () => {
+  mockInstance.version = '17.7.0';
+  mockRequest.mockResolvedValueOnce({
+    container: { item: item([development(connection([graphqlMr]))]) },
+  });
+  await expect(browse(lookup)).resolves.toMatchObject({ mergeRequests: [listed] });
+  expect(mockGetPage).not.toHaveBeenCalled();
+});
+
+// The cursor holds the position reached, so a continuation returns the merge requests right
+// after the last one returned whatever `first` it sends; the page size is the largest
+// divisor of that position within `first`, since REST pages start at multiples of it.
+it.each([
+  [10, 'offset:10', { page: 2, per_page: 10 }, 'offset:20'],
+  [20, 'offset:10', { page: 2, per_page: 10 }, 'offset:20'],
+  [20, 'offset:40', { page: 3, per_page: 20 }, 'offset:60'],
+  [8, 'offset:12', { page: 3, per_page: 6 }, 'offset:18'],
+])('continues with first %d from %s at %j', async (first, after, query, next) => {
+  mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
+  mockGetPage.mockResolvedValueOnce({ items: [restMr], nextPage: query.page + 1 });
+  await expect(browse({ ...lookup, first, after })).resolves.toEqual({
+    mergeRequests: [listed],
+    hasMore: true,
+    endCursor: next,
+  });
+  expect(print(mockRequest.mock.calls[0][0])).not.toContain('relatedMergeRequests');
+  expect(mockGetPage.mock.calls[0][1]).toEqual({ query });
+});
+
+it('ends a REST listing on its last page', async () => {
   mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
   mockGetPage.mockResolvedValueOnce({ items: [], nextPage: null });
-  await expect(browse({ ...lookup, after: 'page:3' })).resolves.toEqual({
+  await expect(browse({ ...lookup, after: 'offset:40' })).resolves.toEqual({
     mergeRequests: [],
     hasMore: false,
     endCursor: null,
   });
-  expect(print(mockRequest.mock.calls[0][0])).not.toContain('relatedMergeRequests');
-  expect(mockGetPage.mock.calls[0][1]).toEqual({ query: { page: 3, per_page: 20 } });
+});
+
+// REST rows are external data: a row without the fields a merge request has is refused,
+// not passed on as one.
+it.each([
+  [{ ...restMr, iid: undefined }],
+  [{ ...restMr, web_url: 7 }],
+  [{ ...restMr, author: 'dev' }],
+])('refuses a REST row that is not a merge request (%j)', async (row) => {
+  mockUnsupported.add('WorkItemWidgetDevelopment.relatedMergeRequests');
+  mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
+  mockGetPage.mockResolvedValueOnce({ items: [row], nextPage: null });
+  await expect(browse(lookup)).rejects.toThrow(
+    'GitLab returned a related merge request in an unexpected shape',
+  );
+});
+
+// Optional REST fields of older releases read as their absence.
+it('reads a REST row without draft and references', async () => {
+  mockUnsupported.add('WorkItemWidgetDevelopment.relatedMergeRequests');
+  mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
+  const older: Record<string, unknown> = { ...restMr };
+  delete older.draft;
+  delete older.references;
+  mockGetPage.mockResolvedValueOnce({ items: [older], nextPage: null });
+  await expect(browse(lookup)).resolves.toMatchObject({
+    mergeRequests: [{ ...listed, draft: false, reference: null }],
+  });
 });
 
 // With the schema unknown the native query is tried; a rejection of the field moves to REST.

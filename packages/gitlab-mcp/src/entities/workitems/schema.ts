@@ -148,7 +148,7 @@ const UpdateWorkItemSchema = z
       .max(DESCRIPTION_EDITS_MAX)
       .optional()
       .describe(
-        'Replace exact fragments of the current description instead of sending all of it; the rest stays byte for byte. Edits may not overlap or add a quick action line. GitLab has no atomic check, so a change saved by someone else between the read and the write is overwritten. Excludes description.',
+        'Replace exact fragments of the current description instead of sending all of it; the rest is sent unchanged. Edits may not overlap or add a quick action line. GitLab has no atomic check, so a change saved by someone else between the read and the write is overwritten. Excludes description.',
       ),
     dry_run: flexibleBoolean
       .optional()

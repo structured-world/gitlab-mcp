@@ -60,6 +60,14 @@ export interface EditResult {
   diff_bytes: number;
 }
 
+/** How refusals name the edited text, and whether its edits may set replace_all. */
+export interface EditSubject {
+  name: string;
+  replaceAll: boolean;
+}
+
+const FILE_SUBJECT: EditSubject = { name: 'the file', replaceAll: true };
+
 /**
  * Every start of `needle` in `text`, overlapping ones included: "aa" occurs twice in "aaa",
  * so an edit naming it is ambiguous.
@@ -75,18 +83,18 @@ function occurrences(text: string, needle: string): number[] {
  * edit replaces all of its occurrences; an edit that changes nothing, a missing or
  * ambiguous match and two edits touching the same text are refused with the edit's index.
  */
-function locate(text: string, edits: readonly TextEdit[], subject: string): Match[] {
+function locate(text: string, edits: readonly TextEdit[], subject: EditSubject): Match[] {
   const matches: Match[] = [];
   edits.forEach((edit, index) => {
     if (edit.old_text.length === 0) throw new EditError(index, 'old_text is empty');
     if (edit.old_text === edit.new_text)
       throw new EditError(index, 'new_text equals old_text, so the edit changes nothing');
     const found = occurrences(text, edit.old_text);
-    if (found.length === 0) throw new EditError(index, `old_text was not found in ${subject}`);
+    if (found.length === 0) throw new EditError(index, `old_text was not found in ${subject.name}`);
     if (found.length > 1 && !edit.replace_all)
       throw new EditError(
         index,
-        `old_text occurs ${found.length} times; add surrounding text to make it unique, or set replace_all`,
+        `old_text occurs ${found.length} times; add surrounding text to make it unique${subject.replaceAll ? ', or set replace_all' : ''}`,
       );
     // replace_all takes the occurrences left to right, as String.prototype.replaceAll does,
     // skipping those that overlap one already taken.
@@ -245,14 +253,14 @@ function unifiedDiff(
  * Apply edits to a file's text. Every edit is located in the original text; the text
  * between matches is copied as it is, so line endings, indentation and the final newline
  * stay byte for byte. A result over {@link EDIT_MAX_FILE_BYTES} throws EditTooLargeError.
- * The diff takes at most `diffLimit` bytes; `subject` names the text in refusals.
+ * The diff takes at most `diffLimit` bytes; `subject` shapes the refusals.
  */
 export function applyEdits(
   path: string,
   text: string,
   edits: readonly TextEdit[],
   diffLimit: number = DIFF_MAX_BYTES,
-  subject = 'the file',
+  subject: EditSubject = FILE_SUBJECT,
 ): EditResult {
   const matches = locate(text, edits, subject);
   assertResultSize(text, edits, matches);

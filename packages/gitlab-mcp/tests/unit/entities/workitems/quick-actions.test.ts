@@ -1,0 +1,92 @@
+import {
+  certainQuickActionLines,
+  quickActionLines,
+} from '../../../../src/entities/workitems/quick-actions';
+
+const possible = (body: string) => [...quickActionLines(body, ['markdown'])];
+const certain = (body: string) => [...certainQuickActionLines(body, 'markdown')];
+
+// GitLab 16.7+ takes a command only from a top-level paragraph (QuickActionFilter keeps the
+// document's top-level <p> nodes). Possible lines decide whether text is refused; certain
+// lines are the commands GitLab skips when they were already in the old description, so a
+// line must never be certain while GitLab may leave it inert.
+describe('Markdown command lines', () => {
+  // The block structure is followed, and a top-level paragraph line is both possible and certain.
+  it.each([
+    ['an HTML block ended by a blank line', '<div>\n\n/close'],
+    ['a one-line HTML comment', '<!-- x -->\n/close'],
+    ['a raw HTML block closed by its end tag', '<pre>\n\n/open\n</pre>\n/close'],
+    ['a list closed by a blank line', '- item\n\n/close'],
+    ['a list item whose fence ends with the item', '1. item\n   ```\n\n/close'],
+    ['a block quote closed by a blank line', '> quote\n\n/close'],
+    ['a heading', '# Title\n/close'],
+    ['a heading that ends a quote', '> quote\n# Title\n/close'],
+    ['a thematic break', '* * *\n/close'],
+    ['indented code', '    code\n/close'],
+    ['an indented paragraph continuation', 'text\n    more\n/close'],
+    ['an ordered marker that cannot interrupt a paragraph', 'text\n2. x\n/close'],
+    ['a quote that ends a list', '- a\n> q\n\n/close'],
+    ['a setext heading before it', 'Title\n===\n/close'],
+  ])('takes the command after %s as certain', (_case, body) => {
+    expect(possible(body)).toEqual(['/close']);
+    expect(certain(body)).toEqual(['/close']);
+  });
+
+  // Lines GitLab leaves inert are neither possible nor certain.
+  it.each([
+    ['an HTML block', '<div>\n/close\n</div>'],
+    ['an HTML block interrupting a paragraph', 'text\n<div>\n/close'],
+    ['a multi-line HTML comment', '<!--\n/close\n-->'],
+    ['a setext heading', '/close\n---'],
+    ['a fence ending a list', '- item\n```\n/close\n```'],
+    ['inline code across lines', 'text `\n/close\n` text'],
+  ])('finds no command in %s', (_case, body) => {
+    expect(possible(body)).toEqual([]);
+    expect(certain(body)).toEqual([]);
+  });
+
+  // Where the structure is not followed to the end, a command line stays possible, so text
+  // holding it is refused, and is never certain, so an edit cannot rely on GitLab skipping it.
+  it.each([
+    ['a lazy line after a list item', '- item\n/close'],
+    ['a lazy line after a quote', '> quote\n/close'],
+    ['a list that interrupts a paragraph', 'text\n1. x\n/close'],
+    ['a list starting at 01', 'text\n01. x\n/close'],
+    ['a table', 'a\n| --- |\n/close'],
+    ['a possible link reference definition', '[ref]: /x\n/close'],
+    ['raw HTML in the paragraph', 'see <b>\n/close'],
+    ['an autolink, which the rule for raw HTML covers too', '<https://example.com>\n/close'],
+    ['an HTML tag inside the paragraph', 'text\n<span>\n/close'],
+    ['a description list', 'text\n: def\n/close'],
+    ['front matter', '---\ntitle: x\n---\n/close'],
+    ['a byte order mark, which front matter may follow', String.fromCharCode(0xfeff) + 'x\n/close'],
+    ['a processing instruction', '<?php\n\n/close'],
+    ['a tag that may start an HTML block', '<span>\n/close'],
+    ['a block tag of only some CommonMark versions', '<search>\n\n/close'],
+    ['a tab after a list marker', '-\tx\n\n  ```\n/close'],
+    ['a >>> quote', '>>>\n\n/close\n\n>>>'],
+    ['a >>> quote in a block quote', '> q\n>>>\n/close'],
+    ['a processing instruction after a quote', '> q\n<?x\n\n/close'],
+    ['a processing instruction after a list item', '- a\n<?x\n\n/close'],
+    ['a >>> quote after a list', '- a\n\n>>>\n/close\n>>>'],
+    ['a lazy ordered line with another item width', '- a\n10. b\n\n  ```\n/close\n  ```'],
+  ])('keeps the command after %s possible but not certain', (_case, body) => {
+    expect(possible(body)).toContain('/close');
+    expect(certain(body)).toEqual([]);
+  });
+
+  // CommonMark 0.31 5.2: with five or more spaces after the marker the content column is one
+  // past it, so the indented fence below stays in the item and ends with it.
+  it('places the content column one past a marker followed by five spaces', () => {
+    expect(certain('-      code\n\n  ```\n\n/close')).toEqual(['/close']);
+  });
+});
+
+describe('pattern command lines', () => {
+  // GitLab's pre-16.7 pattern is ported exactly, so whatever it finds is certain.
+  it('takes every line the pattern finds as certain', () => {
+    expect([...certainQuickActionLines('text\n/close\n```\n/open\n```', 'patterns')]).toEqual([
+      '/close',
+    ]);
+  });
+});

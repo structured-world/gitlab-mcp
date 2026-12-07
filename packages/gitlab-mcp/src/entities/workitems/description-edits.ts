@@ -1,8 +1,12 @@
 import { gql } from 'graphql-tag';
 import type { TypedDocumentNode } from '@graphql-typed-document-node/core';
 import type { GraphQLClient } from '../../graphql/client';
-import { applyEdits, EditTooLargeError, type TextEdit } from '../files/edit';
-import { instanceQuickActionSyntaxes, quickActionLines } from './notes';
+import { applyEdits, EditTooLargeError, type EditSubject, type TextEdit } from '../files/edit';
+import {
+  certainQuickActionLines,
+  instanceQuickActionSyntaxes,
+  quickActionLines,
+} from './quick-actions';
 
 /**
  * Said with every description edit: neither workItemUpdate nor the REST issue update takes
@@ -10,6 +14,31 @@ import { instanceQuickActionSyntaxes, quickActionLines } from './notes';
  */
 export const DESCRIPTION_RACE_NOTE =
   'GitLab has no atomic check for description edits: the edits were applied to the description as read just before saving, and a change saved by someone else in between is overwritten.';
+
+/** Said when GitLab returns a description other than the edited one. */
+export const DESCRIPTION_MISMATCH_WARNING =
+  'GitLab saved a description that differs from the edited one, either through its own processing or a change saved at the same time; read the work item and check its description.';
+
+// The characters Ruby's String#rstrip removes: NUL, tab, LF, VT, FF, CR and space.
+const RUBY_SPACE = new Set(['\0', '\t', '\n', '\v', '\f', '\r', ' ']);
+
+function rubyRstrip(text: string): string {
+  let end = text.length;
+  while (end > 0 && RUBY_SPACE.has(text[end - 1])) end--;
+  return text.slice(0, end);
+}
+
+/**
+ * Whether GitLab saved the edited description. Its quick action pass deletes every CR and
+ * strips trailing whitespace before saving (Gitlab::QuickActions::Extractor#perform_regex);
+ * without the quick action permission the text is saved as sent.
+ */
+export function savedAsEdited(saved: string, edited: string): boolean {
+  return saved === edited || saved === rubyRstrip(edited.replaceAll('\r', ''));
+}
+
+// The description edit schema has no replace_all: every fragment names one place.
+const DESCRIPTION_SUBJECT: EditSubject = { name: 'the description', replaceAll: false };
 
 const READ_DESCRIPTION: TypedDocumentNode<
   {
@@ -49,19 +78,22 @@ function descriptionOf(
 }
 
 /**
- * Command lines of `after` that `before` does not already hold, counted per line: an edit
- * may move or keep a quick action line that was there, never add one GitLab would run.
+ * Command lines GitLab may run in `after` that it surely ran in `before`, counted per line.
+ * GitLab skips on update only the commands its extractor finds in the old description
+ * (QuickActions::InterpretService#execute_with_original_text), so a line that was inert there
+ * (in a fence or an HTML block) is not exempt: an edit taking its wrapper away would run it.
  */
 function addedQuickActions(before: string, after: string): string[] {
-  const syntaxes = instanceQuickActionSyntaxes();
-  const existing = new Map<string, number>();
-  for (const line of quickActionLines(before, syntaxes))
-    existing.set(line, (existing.get(line) ?? 0) + 1);
   const added: string[] = [];
-  for (const line of quickActionLines(after, syntaxes)) {
-    const left = existing.get(line) ?? 0;
-    if (left > 0) existing.set(line, left - 1);
-    else added.push(line);
+  for (const syntax of instanceQuickActionSyntaxes()) {
+    const running = new Map<string, number>();
+    for (const line of certainQuickActionLines(before, syntax))
+      running.set(line, (running.get(line) ?? 0) + 1);
+    for (const line of quickActionLines(after, [syntax])) {
+      const left = running.get(line) ?? 0;
+      if (left > 0) running.set(line, left - 1);
+      else added.push(line);
+    }
   }
   return added;
 }
@@ -82,7 +114,7 @@ export async function planDescriptionEdits(
   if (before === undefined) throw new Error('This work item type has no description');
   let result;
   try {
-    result = applyEdits('description', before, edits, undefined, 'the description');
+    result = applyEdits('description', before, edits, undefined, DESCRIPTION_SUBJECT);
   } catch (error) {
     if (error instanceof EditTooLargeError)
       throw new Error(

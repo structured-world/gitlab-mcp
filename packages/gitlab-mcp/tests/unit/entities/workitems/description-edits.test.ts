@@ -11,6 +11,11 @@ jest.mock('../../../../src/services/ConnectionManager', () => ({
 jest.mock('../../../../src/services/WidgetAvailability', () => ({
   WidgetAvailability: { validateWidgetParams: () => null },
 }));
+// GitLab 16.7+ finds quick actions in top-level Markdown paragraphs only.
+jest.mock('../../../../src/entities/instance-version', () => ({
+  ...jest.requireActual('../../../../src/entities/instance-version'),
+  currentInstance: () => ({ version: '19.6.1', tier: null }),
+}));
 
 const manage = workitemsToolRegistry.get('manage_work_item')!.handler;
 const gid = 'gid://gitlab/WorkItem/19';
@@ -121,6 +126,16 @@ it.each([
   expect(mockRequest).toHaveBeenCalledTimes(1);
 });
 
+// Description edits have no replace_all, so an ambiguous fragment is never told to use it.
+it('asks only for more surrounding text when a fragment is ambiguous', async () => {
+  mockRequest.mockResolvedValueOnce(read(TEMPLATE));
+  const refused = update({ description_edits: [{ old_text: '- [ ]', new_text: '- [x]' }] });
+  await expect(refused).rejects.toThrow(
+    'edit 0: old_text occurs 2 times; add surrounding text to make it unique',
+  );
+  await expect(refused).rejects.not.toThrow('replace_all');
+});
+
 // An edit may not add a line GitLab would run as a quick action (/close, /assign ...).
 it('refuses an edit that adds a quick action line', async () => {
   mockRequest.mockResolvedValueOnce(read(TEMPLATE));
@@ -141,6 +156,36 @@ it('allows edits when the description already holds the same quick action line',
   expect(sentDescription()).toBe(expected);
 });
 
+// GitLab skips only commands its own extractor finds in the old description; a command that
+// was inert there (in a fence or an HTML block) runs once an edit takes its wrapper away.
+it.each([
+  ['a fence after an HTML comment', '<!-- template -->\n\n```\n/close\n```\n', '```\n/close\n```'],
+  ['an HTML block', 'Steps\n\n<div>\n/close\n</div>\n', '<div>\n/close\n</div>'],
+])('refuses unwrapping a command from %s', async (_case, description, wrapped) => {
+  mockRequest.mockResolvedValueOnce(read(description));
+  await expect(
+    update({ description_edits: [{ old_text: wrapped, new_text: '/close' }] }),
+  ).rejects.toThrow('add a line GitLab would run as a quick action (/close)');
+  expect(mockRequest).toHaveBeenCalledTimes(1);
+});
+
+// A command line GitLab cannot run, left where it is, does not block edits elsewhere: one in
+// a template's HTML comment, or a path after an HTML block that has ended.
+it.each([
+  ['an HTML comment', '<!--\n/label ~bug\n-->\n\n- [ ] Fix\n', '- [ ] Fix', '- [x] Fix'],
+  [
+    'a closed HTML block',
+    '<details>\n<summary>Log</summary>\n\nsee\n</details>\n\n/var/log/app.log\n\nText\n',
+    'Text',
+    'More text',
+  ],
+])('allows an edit beside a command line in %s', async (_case, description, from, to) => {
+  const expected = description.replace(from, to);
+  mockRequest.mockResolvedValueOnce(read(description)).mockResolvedValueOnce(saved(expected));
+  await update({ description_edits: [{ old_text: from, new_text: to }] });
+  expect(sentDescription()).toBe(expected);
+});
+
 // A second copy of an existing command is still one more GitLab would run.
 it('refuses an edit that duplicates an existing quick action line', async () => {
   mockRequest.mockResolvedValueOnce(read('Steps\n/label ~bug\nMore'));
@@ -158,8 +203,22 @@ it('refuses a result over the 1 MiB description limit', async () => {
   expect(mockRequest).toHaveBeenCalledTimes(1);
 });
 
-// GitLab has no compare-and-set for descriptions; a different saved text is reported loudly.
-it('reports a concurrent change when GitLab saved a different description', async () => {
+// GitLab's quick action pass deletes every CR and strips trailing whitespace before saving
+// (Gitlab::QuickActions::Extractor#perform_regex); that text is the edited one, not a change.
+it('accepts the edited description as GitLab normalises it on save', async () => {
+  const expected = TEMPLATE.replace('- [ ] Fix', '- [x] Fix');
+  const stored = expected.replaceAll('\r', '').replace(/\n+$/, '');
+  mockRequest.mockResolvedValueOnce(read(TEMPLATE)).mockResolvedValueOnce(saved(stored));
+  const result = (await update({
+    description_edits: [{ old_text: '- [ ] Fix', new_text: '- [x] Fix' }],
+  })) as Record<string, unknown>;
+  expect(sentDescription()).toBe(expected);
+  expect(result).not.toHaveProperty('descriptionWarning');
+});
+
+// Any other saved text is reported and never written again. Its cause is not asserted: a
+// concurrent change produces it, and so does GitLab removing a quick action line on save.
+it('reports a saved description that differs from the edited one', async () => {
   mockRequest
     .mockResolvedValueOnce(read('Alpha'))
     .mockResolvedValueOnce(saved('Alpha and someone else'));
@@ -167,7 +226,9 @@ it('reports a concurrent change when GitLab saved a different description', asyn
     description_edits: [{ old_text: 'Alpha', new_text: 'Beta' }],
   })) as Record<string, unknown>;
   expect(sentDescription()).toBe('Beta');
-  expect(result.descriptionWarning).toContain('another change reached it at the same time');
+  expect(result.descriptionWarning).toBe(
+    'GitLab saved a description that differs from the edited one, either through its own processing or a change saved at the same time; read the work item and check its description.',
+  );
   expect(mockRequest).toHaveBeenCalledTimes(2);
 });
 

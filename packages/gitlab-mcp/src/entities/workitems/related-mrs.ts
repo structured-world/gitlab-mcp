@@ -1,7 +1,9 @@
+import { z } from 'zod';
 import { GraphQLResponseError, type GraphQLClient } from '../../graphql/client';
 import { extractSimpleId } from '../../utils/idConversion';
 import { GitLabApiError, gitlab, paths } from '../../utils/gitlab-api';
-import { graphqlConfirms, graphqlSupports } from '../instance-version';
+import { parseVersion } from '../../utils/version';
+import { currentInstance, graphqlConfirms, graphqlSupports } from '../instance-version';
 import { fetchWorkItem, lookupQueries } from './lookup';
 import type { BrowseWorkItemsInput } from './schema-readonly';
 
@@ -34,18 +36,21 @@ interface GraphQLMergeRequest {
   author: { username: string } | null;
 }
 
-interface RestMergeRequest {
-  id: number;
-  iid: number;
-  title: string;
-  state: string;
-  draft?: boolean;
-  references?: { full?: string };
-  web_url: string;
-  created_at: string;
-  merged_at: string | null;
-  author: { username: string } | null;
-}
+// draft and references are optional: releases before them leave them out.
+const RestMergeRequestSchema = z.object({
+  id: z.number(),
+  iid: z.number(),
+  title: z.string(),
+  state: z.string(),
+  draft: z.boolean().optional(),
+  references: z.object({ full: z.string().optional() }).optional(),
+  web_url: z.string(),
+  created_at: z.string(),
+  merged_at: z.string().nullable(),
+  author: z.object({ username: z.string() }).nullable(),
+});
+
+type RestMergeRequest = z.infer<typeof RestMergeRequestSchema>;
 
 interface Item {
   id: string;
@@ -92,8 +97,17 @@ const WITH_RELATED = lookupQueries<Item, PageVariables>(
   ', $first: Int!, $after: String',
 );
 
-/** REST pages travel in the same `after` field as GraphQL cursors, told apart by this prefix. */
-const PAGE_CURSOR = /^page:([1-9]\d*)$/;
+/**
+ * A REST cursor holds the number of merge requests already listed, so a continuation starts
+ * right after them whatever page size it asks for. It travels in the same `after` field as
+ * GraphQL cursors, told apart by this prefix.
+ */
+const OFFSET_CURSOR = /^offset:([1-9]\d{0,8})$/;
+
+// WorkItemWidgetDevelopment.relatedMergeRequests is declared from 17.6, but its 17.6 resolver
+// returns no merge requests (DevelopmentType#related_merge_requests is MergeRequest.none);
+// 17.7 resolves it with WorkItemRelatedResolver.
+const RELATED_FIELD_RESOLVES = parseVersion('17.7');
 
 const NOT_FOUND = 'Work item not found or not accessible';
 
@@ -149,28 +163,63 @@ function rejectsRelatedField(error: unknown): boolean {
   );
 }
 
+/**
+ * The REST page that starts right after `offset` merge requests and holds at most `first`.
+ * Pages start at multiples of their size, so the size is the largest divisor of `offset`
+ * within `first`.
+ */
+function restWindow(offset: number, first: number): { page: number; perPage: number } {
+  let perPage = 1;
+  if (offset % first === 0) perPage = first;
+  else
+    for (let low = 1; low * low <= offset; low++) {
+      if (offset % low !== 0) continue;
+      const high = offset / low;
+      if (high <= first) perPage = Math.max(perPage, high);
+      else if (low <= first) perPage = Math.max(perPage, low);
+    }
+  return { page: offset / perPage + 1, perPage };
+}
+
 /** One page through REST, which lists the same merge requests from GitLab 16.0, ordered by IID. */
-async function restPage(projectPath: string, iid: string, first: number, page: number) {
+async function restPage(projectPath: string, iid: string, first: number, offset: number) {
+  const { page, perPage } = restWindow(offset, first);
+  let result;
   try {
-    const result = await gitlab.getPage<RestMergeRequest>(
+    result = await gitlab.getPage<unknown>(
       `${paths.project(projectPath)}/issues/${iid}/related_merge_requests`,
-      { query: { page, per_page: first } },
+      { query: { page, per_page: perPage } },
     );
-    return {
-      mergeRequests: result.items.map(fromRest),
-      hasMore: result.nextPage !== null,
-      endCursor: result.nextPage === null ? null : `page:${result.nextPage}`,
-    };
   } catch (error) {
     if (error instanceof GitLabApiError && error.status === 404)
       throw new Error(NOT_FOUND, { cause: error });
     throw error;
   }
+  const rows = z.array(RestMergeRequestSchema).safeParse(result.items);
+  if (!rows.success)
+    throw new Error(
+      `GitLab returned a related merge request in an unexpected shape: ${z.prettifyError(rows.error)}`,
+      { cause: rows.error },
+    );
+  return {
+    mergeRequests: rows.data.map(fromRest),
+    hasMore: result.nextPage !== null,
+    endCursor: result.nextPage === null ? null : `offset:${offset + perPage}`,
+  };
 }
 
-async function restListing(client: GraphQLClient, input: Input, page: number) {
+async function restListing(client: GraphQLClient, input: Input, offset: number) {
   const item = projectItem(await fetchWorkItem(client, BASE, input, {}));
-  return restPage(item.project.fullPath, item.iid, input.first, page);
+  return restPage(item.project.fullPath, item.iid, input.first, offset);
+}
+
+/** Whether the instance resolves the development widget's related merge requests. */
+function relatedFieldResolves(): boolean {
+  const version = currentInstance()?.version;
+  // An unknown version may be 17.6, whose field lists nothing; REST answers on every release.
+  if (!version || version === 'unknown' || parseVersion(version) < RELATED_FIELD_RESOLVES)
+    return false;
+  return graphqlSupports('WorkItemWidgetDevelopment', 'relatedMergeRequests');
 }
 
 /**
@@ -180,10 +229,10 @@ async function restListing(client: GraphQLClient, input: Input, page: number) {
  * endpoint otherwise.
  */
 export async function listRelatedMergeRequests(client: GraphQLClient, input: Input) {
-  const pageCursor = input.after === undefined ? undefined : PAGE_CURSOR.exec(input.after);
-  if (pageCursor) return restListing(client, input, Number(pageCursor[1]));
+  const offsetCursor = input.after === undefined ? undefined : OFFSET_CURSOR.exec(input.after);
+  if (offsetCursor) return restListing(client, input, Number(offsetCursor[1]));
 
-  if (graphqlSupports('WorkItemWidgetDevelopment', 'relatedMergeRequests')) {
+  if (relatedFieldResolves()) {
     let read: Item | null;
     try {
       read = await fetchWorkItem(client, WITH_RELATED, input, {
@@ -215,6 +264,6 @@ export async function listRelatedMergeRequests(client: GraphQLClient, input: Inp
 async function fallback(client: GraphQLClient, input: Input, item?: ProjectItem) {
   if (input.after !== undefined)
     throw new Error('The cursor belongs to a different listing; start again without after');
-  if (item) return restPage(item.project.fullPath, item.iid, input.first, 1);
-  return restListing(client, input, 1);
+  if (item) return restPage(item.project.fullPath, item.iid, input.first, 0);
+  return restListing(client, input, 0);
 }

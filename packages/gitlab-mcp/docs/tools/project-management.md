@@ -219,10 +219,11 @@ with `first: 1`, then repeat that same one-discussion page using the same `after
 item: those that mention it and those linked to it, filtered by GitLab to the ones you
 can read. Each has its `id`, `iid`, `title`, `state`, `draft`, full `reference`,
 `webUrl`, `createdAt`, `mergedAt` and `author`. `first` takes 1 to 100 (default 20);
-pass `endCursor` as `after` while `hasMore` is true, in GitLab's order. From GitLab 17.6
-the list comes from the work item's development widget; on older instances, and for a
-work item type without that widget, from the REST issue endpoint in IID order, with
-cursors of the form `page:N`. An empty list means nothing relates to the item; a work
+pass `endCursor` as `after` while `hasMore` is true, in GitLab's order. From GitLab 17.7
+the list comes from the work item's development widget; on older instances or an unknown
+version, and for a work item type without that widget, from the REST issue endpoint in
+IID order. A REST cursor continues right after the last merge request returned, even when
+the next call asks for a different `first`. An empty list means nothing relates to the item; a work
 item you cannot see is an error, and a group work item such as an epic is refused,
 since GitLab relates merge requests only to project work items. Merge requests are
 never guessed from keywords; closing merge requests are part of `get`.
@@ -327,7 +328,8 @@ Time tracking: when available, `browse_work_items` returns a `TIME_TRACKING` wid
 `update` takes either `description`, which replaces the whole description, or
 `description_edits`, a list of up to 100 `{ old_text, new_text }` replacements applied
 to the description as it is when the call runs; the rest of it, template sections and
-line endings included, stays byte for byte. Each `old_text` must occur exactly once and
+line endings included, is sent byte for byte (GitLab itself drops carriage returns and
+trailing whitespace when it saves). Each `old_text` must occur exactly once and
 edits may not overlap. The edited description must stay within GitLab's 1 MiB limit and
 may not gain a line GitLab would run as a quick action; one already there may stay.
 Anything refused leaves the work item unchanged.
@@ -336,8 +338,9 @@ Anything refused leaves the work item unchanged.
 only `description_edits`. Saving reads the description again, so the fragments are
 matched against what it holds then. GitLab has no atomic check for descriptions: a change
 saved by someone else between that read and the write is overwritten, and the result of
-each save says so in `note`. When GitLab saves a description other than the edited one, the result
-carries a `descriptionWarning`; the tool reports it and does not write again.
+each save says so in `note`. When GitLab saves a description other than the edited one
+(beyond that normalisation), the result carries a `descriptionWarning`; the tool reports
+it and does not write again.
 
 #### Notes and threads
 

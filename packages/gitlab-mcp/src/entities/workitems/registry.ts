@@ -3,7 +3,12 @@ import { BrowseWorkItemsSchema } from './schema-readonly';
 import { ManageWorkItemSchema } from './schema';
 import { reorderWorkItem } from './reorder';
 import { listWorkItemDiscussions } from './discussions';
-import { DESCRIPTION_RACE_NOTE, planDescriptionEdits } from './description-edits';
+import {
+  DESCRIPTION_MISMATCH_WARNING,
+  DESCRIPTION_RACE_NOTE,
+  planDescriptionEdits,
+  savedAsEdited,
+} from './description-edits';
 import { listRelatedMergeRequests } from './related-mrs';
 import { commentOnWorkItem, replyOnWorkItem, resolveWorkItemThread } from './notes';
 import { getSavedView, listSavedViews } from './saved-views';
@@ -1300,15 +1305,14 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
 
             const updatedWorkItem = response.workItemUpdate.workItem;
 
-            // A saved description that differs from the edited one means a concurrent change
-            // reached GitLab; it is reported, never repaired by writing again.
+            // A saved description other than the edited one is reported, never repaired by
+            // writing again.
             let editNotice: Record<string, string> = {};
             if (editPlan) {
               editNotice = { note: DESCRIPTION_RACE_NOTE };
               // UPDATE_WORK_ITEM selects the description at the top level, not in the widget.
-              if ((updatedWorkItem.description ?? '') !== editPlan.after)
-                editNotice.descriptionWarning =
-                  'GitLab saved a description that differs from the edited one, so another change reached it at the same time; read the work item and check its description.';
+              if (!savedAsEdited(updatedWorkItem.description ?? '', editPlan.after))
+                editNotice.descriptionWarning = DESCRIPTION_MISMATCH_WARNING;
             }
             const withEditNotice = <T extends object>(result: T) => ({ ...result, ...editNotice });
 

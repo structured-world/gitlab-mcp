@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { flexibleBoolean, requiredId } from '../utils';
+import { flexibleBoolean, previewFlag, requiredId } from '../utils';
 import { EDIT_MAX_EDITS, PATCH_MAX_FILES } from './edit';
 
 // ============================================================================
@@ -107,7 +107,7 @@ const EditActionSchema = z.object({
     .describe(
       'last_commit_id the file was read at (browse_files content returns it); the edit is refused if the file changed since',
     ),
-  dry_run: flexibleBoolean.optional().describe('Return the diff without committing'),
+  dry_run: previewFlag.optional().describe('Return the diff without committing'),
   start_branch: z
     .string()
     .optional()
@@ -148,7 +148,7 @@ const PatchActionSchema = z.object({
     .min(1)
     .max(PATCH_MAX_FILES)
     .describe(`1 to ${PATCH_MAX_FILES} files, each listed once`),
-  dry_run: flexibleBoolean
+  dry_run: previewFlag
     .optional()
     .describe('Return the diffs without committing; their total size is bounded'),
   start_branch: z

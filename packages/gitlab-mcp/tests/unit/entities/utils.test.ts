@@ -6,6 +6,7 @@
 import {
   flexibleBoolean,
   flexibleBooleanNullable,
+  previewFlag,
   assertDefined,
   requiredId,
   numericId,
@@ -99,6 +100,28 @@ describe('entity utilities', () => {
       expect(flexibleBoolean.parse('off')).toBe(false);
       expect(flexibleBoolean.parse('truthy')).toBe(false); // Starts with 'true' but not exact
       expect(flexibleBoolean.parse(' true ')).toBe(false); // Has whitespace
+    });
+  });
+
+  // A flag that keeps a call from writing: an unreadable value is refused, never read as
+  // false, so a misspelt dry_run cannot select the write path.
+  describe('previewFlag', () => {
+    it.each([
+      [true, true],
+      [false, false],
+      ['true', true],
+      ['TRUE', true],
+      ['t', true],
+      ['1', true],
+      ['false', false],
+      ['F', false],
+      ['0', false],
+    ])('reads %j as %j', (value, expected) => {
+      expect(previewFlag.parse(value)).toBe(expected);
+    });
+
+    it.each(['true ', 'yes', 'on', '', 2, null])('refuses %j', (value) => {
+      expect(previewFlag.safeParse(value).success).toBe(false);
     });
   });
 

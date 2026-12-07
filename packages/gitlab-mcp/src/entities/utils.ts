@@ -70,6 +70,19 @@ export const flexibleBoolean = z.preprocess((val) => {
   }
 }, z.boolean());
 
+/**
+ * A flag that keeps a call from writing, such as dry_run. It reads booleans and the string
+ * forms flexibleBoolean takes for true or false, and refuses anything else instead of
+ * reading it as false, so a misspelt flag never selects the write path.
+ */
+export const previewFlag = z.preprocess((val) => {
+  if (typeof val !== 'string') return val;
+  const word = val.toLowerCase();
+  if (['true', 't', '1'].includes(word)) return true;
+  if (['false', 'f', '0'].includes(word)) return false;
+  return val;
+}, z.boolean());
+
 export const flexibleBooleanNullable = DEFAULT_NULL
   ? flexibleBoolean.nullable().default(null)
   : flexibleBoolean.nullable();

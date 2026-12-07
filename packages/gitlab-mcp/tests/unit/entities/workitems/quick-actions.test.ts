@@ -66,6 +66,8 @@ describe('Markdown command lines', () => {
     ['an HTML tag inside the paragraph', 'text\n<span>\n/close'],
     ['a description list', 'text\n: def\n/close'],
     ['front matter', '---\ntitle: x\n---\n/close'],
+    ['front matter after blank lines, closed by ...', '\n \n+++ toml\ntitle\n...\n/close'],
+    ['front matter after an encoding line', '# coding: utf-8\n;;;\n{}\n---\n/close'],
     ['a byte order mark, which front matter may follow', String.fromCharCode(0xfeff) + 'x\n/close'],
     ['a processing instruction', '<?php\n\n/close'],
     ['a tag that may start an HTML block', '<span>\n/close'],
@@ -94,6 +96,21 @@ describe('Markdown command lines', () => {
   // past it, so the indented fence below stays in the item and ends with it.
   it('places the content column one past a marker followed by five spaces', () => {
     expect(certain('-      code\n\n  ```\n\n/close')).toEqual(['/close']);
+  });
+
+  // Front matter needs its closing delimiter (Gitlab::FrontMatter); without one the first
+  // line is a thematic break and the rest is ordinary Markdown.
+  it.each([
+    ['---\n\n```sh\n/usr/bin/env node\n```', []],
+    ['+++\ntext\n\n/close', ['/close']],
+  ])('reads %j as Markdown when the front matter is never closed', (body, lines) => {
+    expect(possible(body)).toEqual(lines);
+    expect(certain(body)).toEqual(lines);
+  });
+
+  // A paragraph of a few hundred thousand command lines still fits the description limit.
+  it('scans a paragraph with more command lines than a call takes arguments', () => {
+    expect(certain('/a\n'.repeat(300_000))).toHaveLength(300_000);
   });
 });
 

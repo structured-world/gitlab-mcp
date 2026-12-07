@@ -26,9 +26,31 @@ const LIST_MARKER = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t].*)?$/;
 const BLOCK_QUOTE = /^ {0,3}>/;
 // GitLab's multiline block quote: >>> lines enclose blocks that may hold blank lines.
 const MULTILINE_QUOTE = /^ {0,3}>>>/;
-// GitLab front matter opens the text with one of these delimiters, after an optional BOM.
-const FRONT_MATTER = /^(?:---|\+\+\+|;;;)/;
+// Gitlab::FrontMatter::PATTERN_UNTRUSTED: after an optional line holding "coding:" and
+// leading whitespace, a delimiter line (an optional language after it) opens front matter,
+// and the first later line holding any delimiter or ... closes it.
+const FRONT_MATTER_OPEN = /^(?:---|\+\+\+|;;;)[ \t]*\S*$/;
+const FRONT_MATTER_CLOSE = /^(?:---|\+\+\+|;;;|\.{3})[^\S\n]*$/;
+const WHITESPACE_LINE = /^\s*$/;
 const BYTE_ORDER_MARK = 0xfeff;
+
+/** Whether front matter opens at line `from` or after the whitespace lines from there. */
+function frontMatterFrom(lines: string[], from: number): boolean {
+  let open = from;
+  while (open < lines.length && WHITESPACE_LINE.test(lines[open])) open++;
+  if (open >= lines.length || !FRONT_MATTER_OPEN.test(lines[open])) return false;
+  for (let i = open + 1; i < lines.length; i++) if (FRONT_MATTER_CLOSE.test(lines[i])) return true;
+  return false;
+}
+
+/**
+ * Whether the text may open with front matter, which GitLab renders as code. A BOM is
+ * treated as a possible start of it; delimiters count only as a closed pair.
+ */
+function opensFrontMatter(lines: string[]): boolean {
+  if (lines[0].charCodeAt(0) === BYTE_ORDER_MARK) return true;
+  return frontMatterFrom(lines, 0) || (lines[0].includes('coding:') && frontMatterFrom(lines, 1));
+}
 
 // CommonMark 0.31 4.6, HTML block start conditions. 1 ends at a closing tag, 2 at -->,
 // 6 and 7 at a blank line; 6 may interrupt a paragraph, 7 may not.
@@ -175,8 +197,7 @@ class MarkdownCommands {
   readonly found: CommandLine[] = [];
 
   constructor(lines: string[]) {
-    const first = lines[0] ?? '';
-    if (first.charCodeAt(0) === BYTE_ORDER_MARK || FRONT_MATTER.test(first)) this.lost = true;
+    if (lines.length > 0 && opensFrontMatter(lines)) this.lost = true;
     for (const line of lines) this.take(line);
     this.endParagraph();
   }
@@ -211,8 +232,10 @@ class MarkdownCommands {
   }
 
   private endParagraph(): void {
+    // One push per line: a paragraph may hold more lines than a call takes arguments.
     if (this.state.kind === 'paragraph')
-      this.found.push(...paragraphCommands(this.state.lines, this.state.doubtful));
+      for (const command of paragraphCommands(this.state.lines, this.state.doubtful))
+        this.found.push(command);
     this.state = { kind: 'top' };
   }
 

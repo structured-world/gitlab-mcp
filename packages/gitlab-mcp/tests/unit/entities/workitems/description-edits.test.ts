@@ -275,6 +275,10 @@ it.each([
     { dry_run: true, title: 'T', description_edits: [{ old_text: 'a', new_text: 'b' }] },
     'send title without dry_run',
   ],
+  // A preview flag GitLab-style strings cannot read is refused, never taken as false: a
+  // misspelt dry_run must not save.
+  [{ dry_run: 'true ', description_edits: [{ old_text: 'a', new_text: 'b' }] }, ''],
+  [{ dry_run: 'yes', description_edits: [{ old_text: 'a', new_text: 'b' }] }, ''],
   [{ description_edits: [{ old_text: '', new_text: 'b' }] }, ''],
   [{ description_edits: [] }, ''],
   [

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { flexibleBoolean } from '../utils';
+import { previewFlag } from '../utils';
 import {
   WorkItemIdSchema,
   WorkItemTypeEnumSchema,
@@ -150,7 +150,7 @@ const UpdateWorkItemSchema = z
       .describe(
         'Replace exact fragments of the current description instead of sending all of it; the rest is sent unchanged. Edits may not overlap or add a quick action line. GitLab has no atomic check, so a change saved by someone else between the read and the write is overwritten. Excludes description.',
       ),
-    dry_run: flexibleBoolean
+    dry_run: previewFlag
       .optional()
       .describe(
         'With description_edits only: return the diff of the edited description without saving anything',

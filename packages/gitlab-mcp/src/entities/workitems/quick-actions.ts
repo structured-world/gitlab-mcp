@@ -22,16 +22,18 @@ const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
-const LIST_MARKER = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t].*)?$/;
+// [\s\S], not .: U+2028 and U+2029 are ordinary characters to CommonMark.
+const LIST_MARKER = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t][\s\S]*)?$/;
 const BLOCK_QUOTE = /^ {0,3}>/;
 // GitLab's multiline block quote: >>> lines enclose blocks that may hold blank lines.
 const MULTILINE_QUOTE = /^ {0,3}>>>/;
 // Gitlab::FrontMatter::PATTERN_UNTRUSTED: after an optional line holding "coding:" and
 // leading whitespace, a delimiter line (an optional language after it) opens front matter,
-// and the first later line holding any delimiter or ... closes it.
-const FRONT_MATTER_OPEN = /^(?:---|\+\+\+|;;;)[ \t]*\S*$/;
-const FRONT_MATTER_CLOSE = /^(?:---|\+\+\+|;;;|\.{3})[^\S\n]*$/;
-const WHITESPACE_LINE = /^\s*$/;
+// and the first later line holding any delimiter or ... closes it. The pattern runs in RE2,
+// whose \s is ASCII only ([\t\n\f\r ]), so the classes below spell that set out.
+const FRONT_MATTER_OPEN = /^(?:---|\+\+\+|;;;)[ \t]*[^\t\n\f\r ]*$/;
+const FRONT_MATTER_CLOSE = /^(?:---|\+\+\+|;;;|\.{3})[\t\f ]*$/;
+const WHITESPACE_LINE = /^[\t\n\f\r ]*$/;
 const BYTE_ORDER_MARK = 0xfeff;
 
 /** Whether front matter opens at line `from` or after the whitespace lines from there. */

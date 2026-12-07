@@ -5,6 +5,7 @@ import {
 
 const possible = (body: string) => [...quickActionLines(body, ['markdown'])];
 const certain = (body: string) => [...certainQuickActionLines(body, 'markdown')];
+const LS = String.fromCharCode(0x2028);
 
 // GitLab 16.7+ takes a command only from a top-level paragraph (QuickActionFilter keeps the
 // document's top-level <p> nodes). Possible lines decide whether text is refused; certain
@@ -68,6 +69,10 @@ describe('Markdown command lines', () => {
     ['front matter', '---\ntitle: x\n---\n/close'],
     ['front matter after blank lines, closed by ...', '\n \n+++ toml\ntitle\n...\n/close'],
     ['front matter after an encoding line', '# coding: utf-8\n;;;\n{}\n---\n/close'],
+    // U+2028 is an ordinary character to CommonMark and to GitLab's RE2 patterns, whose \s
+    // is ASCII; JavaScript's . and \s treat it as a line terminator and as whitespace.
+    ['a list item holding U+2028', `- example${LS}text\n/close`],
+    ['front matter whose language holds U+2028', `---${LS}x\ny\n---\n/close`],
     ['a byte order mark, which front matter may follow', String.fromCharCode(0xfeff) + 'x\n/close'],
     ['a processing instruction', '<?php\n\n/close'],
     ['a tag that may start an HTML block', '<span>\n/close'],

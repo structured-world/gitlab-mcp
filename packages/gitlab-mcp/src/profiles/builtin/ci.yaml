@@ -38,7 +38,7 @@ features:
   registry: true        # Push/clean container images
   access_tokens: false  # Sensitive, not for the bot
   audit_events: false
-  vulnerabilities: false
+  security: false
 
 # Block workflow-related operations
 denied_tools_regex: "^manage_(work_item|mr|label|milestone|wiki)"

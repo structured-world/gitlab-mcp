@@ -73,7 +73,7 @@ describe('Profile Applicator', () => {
       'USE_REGISTRY',
       'USE_ACCESS_TOKENS',
       'USE_AUDIT_EVENTS',
-      'USE_VULNERABILITIES',
+      'USE_SECURITY',
       'GITLAB_API_HEADERS_TIMEOUT_MS',
       'SKIP_TLS_VERIFY',
       'SSL_CERT_PATH',
@@ -259,7 +259,7 @@ describe('Profile Applicator', () => {
           registry: true,
           access_tokens: false,
           audit_events: true,
-          vulnerabilities: false,
+          security: false,
         },
       };
 
@@ -288,7 +288,7 @@ describe('Profile Applicator', () => {
       expect(process.env.USE_REGISTRY).toBe('true');
       expect(process.env.USE_ACCESS_TOKENS).toBe('false');
       expect(process.env.USE_AUDIT_EVENTS).toBe('true');
-      expect(process.env.USE_VULNERABILITIES).toBe('false');
+      expect(process.env.USE_SECURITY).toBe('false');
 
       // All feature flags should be in appliedSettings
       expect(result.appliedSettings).toContain('USE_GITLAB_WIKI=true');
@@ -545,13 +545,8 @@ describe('Profile Applicator', () => {
       const yaml = require('yaml');
       const fs = require('fs');
 
-      // First call to existsSync checks user config - return false
-      // Second call checks builtin preset dir - return true
-      // Third call checks preset file - return true
-      fs.existsSync
-        .mockReturnValueOnce(false) // User config doesn't exist
-        .mockReturnValueOnce(true) // Builtin dir exists
-        .mockReturnValueOnce(true); // Preset file exists
+      // No user config; the built-in preset directory and file exist.
+      fs.existsSync.mockImplementation((p: string) => !String(p).endsWith('profiles.yaml'));
 
       // readFileSync for preset YAML
       fs.readFileSync.mockReturnValue(

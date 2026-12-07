@@ -159,7 +159,7 @@ Enable or disable tool groups:
 | `USE_REGISTRY` | Container registry repositories and tags | `true` |
 | `USE_ACCESS_TOKENS` | Project/group/personal access token management | `true` |
 | `USE_AUDIT_EVENTS` | Audit events (Premium+) | `true` |
-| `USE_VULNERABILITIES` | Vulnerability management (Ultimate) | `true` |
+| `USE_SECURITY` | Security: vulnerability management and scan profiles (Ultimate). Replaces `USE_VULNERABILITIES`, which now stops the server with an error | `true` |
 | `USE_DUO` | Duo session discovery, progress and explicit CI execution | `true` |
 
 ## Server Configuration

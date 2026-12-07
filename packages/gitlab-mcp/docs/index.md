@@ -1,7 +1,7 @@
 ---
 layout: home
 titleTemplate: false
-description: "Advanced GitLab MCP server with 66 tools across 27 registry groups"
+description: "Advanced GitLab MCP server with 67 tools across 27 registry groups"
 head:
   - - meta
     - name: keywords
@@ -9,7 +9,7 @@ head:
 
 hero:
   name: GitLab MCP server
-  tagline: Connect AI agents to GitLab with 66 tools across 27 registry groups
+  tagline: Connect AI agents to GitLab with 67 tools across 27 registry groups
   image:
     src: /logo-hero.png
     alt: GitLab MCP Logo

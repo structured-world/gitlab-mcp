@@ -74,6 +74,24 @@ describe('config.ts', () => {
       expect(() => require('../../src/config')).toThrow(/MCP_REQUEST_BODY_LIMIT/);
     });
 
+    // The security group's flag was renamed; ignoring the old one would turn the group back
+    // on where an operator turned it off.
+    it.each(['false', 'true'])('refuses the renamed USE_VULNERABILITIES=%s', (value) => {
+      process.env.USE_VULNERABILITIES = value;
+      try {
+        expect(() => require('../../src/config')).toThrow(
+          'USE_VULNERABILITIES was renamed to USE_SECURITY',
+        );
+      } finally {
+        delete process.env.USE_VULNERABILITIES;
+      }
+    });
+
+    it('reads USE_SECURITY as the security group flag', () => {
+      process.env.USE_SECURITY = 'false';
+      expect(require('../../src/config').USE_SECURITY).toBe(false);
+    });
+
     // Empty entries are configuration separators, never project identities or restrictions.
     it.each([
       { value: '', expected: [] },

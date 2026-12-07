@@ -68,7 +68,11 @@ const FeatureFlagsSchema = z
     registry: z.boolean().optional(),
     access_tokens: z.boolean().optional(),
     audit_events: z.boolean().optional(),
-    vulnerabilities: z.boolean().optional(),
+    security: z.boolean().optional(),
+    // Unknown keys are dropped, so a leftover key would silently turn the group back on.
+    vulnerabilities: z
+      .undefined({ error: "The 'vulnerabilities' feature was renamed to 'security'" })
+      .optional(),
     duo: z.boolean().optional(),
   })
   .optional();

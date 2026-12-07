@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { flexibleBoolean, requiredId } from '../utils';
 import { vulnerabilityIdField } from './schema-readonly';
 
 // ============================================================================
@@ -7,7 +8,7 @@ import { vulnerabilityIdField } from './schema-readonly';
 //
 // Drives the vulnerability state machine via the GitLab GraphQL mutations
 // (vulnerabilityDismiss / Confirm / Resolve / RevertToDetected). Ultimate tier.
-// Gated behind USE_VULNERABILITIES.
+// Gated behind USE_SECURITY.
 // ============================================================================
 
 // --- Action: dismiss ---
@@ -60,3 +61,44 @@ export const ManageVulnerabilitySchema = z.discriminatedUnion('action', [
 ]);
 
 export type ManageVulnerabilityInput = z.infer<typeof ManageVulnerabilitySchema>;
+
+// ============================================================================
+// manage_scan_profile - CQRS Command Tool
+// Actions: attach
+// ============================================================================
+
+/**
+ * Scan types whose GitLab-provided profile adds a scanner job to the project's pipelines.
+ * Flow-backed (business logic, SkillGuard), remediation and triage profiles start AI
+ * agents rather than a scanner, so they are left out.
+ */
+export const DEFENSIVE_SCAN_TYPES = [
+  'sast',
+  'secret_detection',
+  'container_scanning',
+  'dependency_scanning',
+] as const;
+
+const AttachScanProfileSchema = z.object({
+  action: z
+    .literal('attach')
+    .describe(
+      "Attach GitLab's default scan profile of a scan type to one project and report the project's profiles afterwards",
+    ),
+  project_id: requiredId.describe('Project ID or path (e.g., "group/project" or "123").'),
+  scan_type: z
+    .enum(DEFENSIVE_SCAN_TYPES)
+    .describe(
+      "Scan type whose GitLab-provided profile to attach (GitLab's default for that type).",
+    ),
+  replace_existing: flexibleBoolean
+    .optional()
+    .default(false)
+    .describe(
+      "Remove the project's other profiles of the same scan type. Default false: they stay attached next to the new one.",
+    ),
+});
+
+export const ManageScanProfileSchema = z.discriminatedUnion('action', [AttachScanProfileSchema]);
+
+export type ManageScanProfileInput = z.infer<typeof ManageScanProfileSchema>;

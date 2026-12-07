@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/@structured-world/gitlab-mcp)](https://www.npmjs.com/package/@structured-world/gitlab-mcp) [![npm downloads](https://img.shields.io/npm/dm/@structured-world/gitlab-mcp)](https://www.npmjs.com/package/@structured-world/gitlab-mcp) [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://github.com/structured-world/gitlab-mcp/blob/HEAD/LICENSE) [![Release](https://github.com/structured-world/gitlab-mcp/workflows/Release/badge.svg)](https://github.com/structured-world/gitlab-mcp/actions) [![Coverage](https://codecov.io/gh/structured-world/gitlab-mcp/graph/badge.svg)](https://codecov.io/gh/structured-world/gitlab-mcp) [![Coverage Report](https://img.shields.io/badge/Coverage-Live%20Report-brightgreen?logo=github)](https://gitlab-mcp.sw.foundation/coverage/)
 
-Advanced GitLab MCP server: 66 tools across 27 registry groups, including 60 CQRS tools with 254 typed actions and 6 setup helpers. The tool catalog and parameters are filtered to each instance's GitLab version, tier, and token scopes, detected through version checks and GraphQL schema introspection, so the agent sees only what the connected instance actually supports.
+Advanced GitLab MCP server: 67 tools across 27 registry groups, including 61 CQRS tools with 255 typed actions and 6 setup helpers. The tool catalog and parameters are filtered to each instance's GitLab version, tier, and token scopes, detected through version checks and GraphQL schema introspection, so the agent sees only what the connected instance actually supports.
 
 [![Install in Claude Desktop](https://img.shields.io/badge/Claude_Desktop-Install_Extension-F97316?style=for-the-badge)](https://gitlab-mcp.sw.foundation/downloads/gitlab-mcp-13.8.0.mcpb)
 [![Set up in Codex](https://img.shields.io/badge/Codex-Setup_%26_Download-111827?style=for-the-badge)](https://gitlab-mcp.sw.foundation/guide/installation/codex#install-from-a-release)
@@ -87,7 +87,7 @@ for all setup guides.
 
 ## Highlights
 
-- **66 tools** across 27 registry groups: projects, merge requests, pipelines, work items, wiki, and more
+- **67 tools** across 27 registry groups: projects, merge requests, pipelines, work items, wiki, and more
 - **CQRS architecture** — `browse_*` for queries, `manage_*` for commands
 - **Token-lean reads** — an optional JMESPath expression filters and reshapes list and search results before they reach the agent; RE2 search over job logs, log sections, artifact files and MR diffs returns the matching lines instead of whole files
 - **In-place file edits** — exact-fragment replacements with a diff preview, refused when the file changed since it was read
@@ -105,9 +105,9 @@ for all setup guides.
 
 GitLab exposes hundreds of API operations. Giving each its own MCP tool floods an
 agent's context; a thin API wrapper pushes that complexity back onto the agent. This
-server takes a third path: 60 CQRS tools expose 254 typed
+server takes a third path: 61 CQRS tools expose 255 typed
 actions, with 6 additional helpers for account, connection and settings work.
-The complete catalog contains 66 tools across 27 registry groups.
+The complete catalog contains 67 tools across 27 registry groups.
 This total includes core and account/context tools. Settings expose a different
 set of configurable tool groups: core and context tools are always available,
 and CI job tokens and deploy keys share one switch.
@@ -135,7 +135,7 @@ Full documentation is available at **[gitlab-mcp.sw.foundation](https://gitlab-m
 | [Installation](https://gitlab-mcp.sw.foundation/guide/installation/npm) | npm, Docker, VS Code, Codex |
 | [Configuration](https://gitlab-mcp.sw.foundation/guide/configuration) | Environment variables, feature flags |
 | [Multi-Instance](https://gitlab-mcp.sw.foundation/guide/multi-instance) | Connect to multiple GitLab instances |
-| [Tool Reference](https://gitlab-mcp.sw.foundation/tools/) | All 66 tools with parameters |
+| [Tool Reference](https://gitlab-mcp.sw.foundation/tools/) | All 67 tools with parameters |
 | [OAuth Setup](https://gitlab-mcp.sw.foundation/security/oauth) | Team authentication with Claude |
 | [TLS/HTTPS](https://gitlab-mcp.sw.foundation/advanced/tls) | Production deployment with SSL |
 | [Customization](https://gitlab-mcp.sw.foundation/advanced/customization) | Tool descriptions, action filtering |
@@ -215,7 +215,7 @@ The server handles GitLab connectivity issues gracefully:
 | `USE_REGISTRY` | `true` | Container registry repositories and tags |
 | `USE_ACCESS_TOKENS` | `true` | Project/group/personal access token management |
 | `USE_AUDIT_EVENTS` | `true` | Audit events (Premium+) |
-| `USE_VULNERABILITIES` | `true` | Vulnerability management (Ultimate) |
+| `USE_SECURITY` | `true` | Security: vulnerability management and scan profiles (Ultimate) |
 
 ## Contributing
 

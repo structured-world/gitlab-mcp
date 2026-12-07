@@ -8,6 +8,7 @@ import {
   flexibleBooleanNullable,
   assertDefined,
   requiredId,
+  numericId,
   validateScopeId,
   paginationFields,
   GITLAB_DEFAULT_PER_PAGE,
@@ -361,6 +362,23 @@ describe('entity utilities', () => {
 
     it('should reject empty strings', () => {
       expect(() => requiredId.parse('')).toThrow();
+    });
+
+    // Coercing ["team/other"] to "team/other" let a target the scope checks never saw (they
+    // ignore arrays) reach the handler.
+    it('rejects arrays, objects and booleans instead of coercing them', () => {
+      for (const value of [['team/other'], [5], { id: 'team/other' }, true]) {
+        expect(requiredId.safeParse(value).success).toBe(false);
+      }
+    });
+  });
+
+  describe('numericId', () => {
+    it('rejects arrays instead of coercing them', () => {
+      expect(numericId.safeParse([5]).success).toBe(false);
+      expect(numericId.safeParse(['5']).success).toBe(false);
+      expect(numericId.safeParse(5).success).toBe(true);
+      expect(numericId.safeParse('5').success).toBe(true);
     });
   });
 

@@ -1,7 +1,7 @@
 import {
-  vulnerabilitiesToolRegistry,
-  getVulnerabilitiesReadOnlyToolNames,
-} from '../../../../src/entities/vulnerabilities/registry';
+  securityToolRegistry,
+  getSecurityReadOnlyToolNames,
+} from '../../../../src/entities/security/registry';
 import {
   LIST_PROJECT_VULNS,
   LIST_GROUP_VULNS,
@@ -27,8 +27,8 @@ jest.mock('../../../../src/oauth/token-context', () => ({
   getGitLabApiUrlFromContext: () => mockApiUrlFromContext(),
 }));
 
-const browse = () => vulnerabilitiesToolRegistry.get('browse_vulnerabilities')!;
-const manage = () => vulnerabilitiesToolRegistry.get('manage_vulnerability')!;
+const browse = () => securityToolRegistry.get('browse_vulnerabilities')!;
+const manage = () => securityToolRegistry.get('manage_vulnerability')!;
 const VULN_GID = 'gid://gitlab/Vulnerability/5';
 
 beforeEach(() => {
@@ -38,15 +38,22 @@ beforeEach(() => {
   mockApiUrlFromContext.mockReturnValue(undefined);
 });
 
-describe('vulnerabilities registry', () => {
-  it('registers the CQRS pair with browse read-only, both Ultimate + gated', () => {
-    expect(vulnerabilitiesToolRegistry.has('browse_vulnerabilities')).toBe(true);
-    expect(vulnerabilitiesToolRegistry.has('manage_vulnerability')).toBe(true);
-    expect(getVulnerabilitiesReadOnlyToolNames()).toEqual(['browse_vulnerabilities']);
-    expect(browse().requirements?.default).toMatchObject({ tier: 'ultimate' });
-    expect(manage().requirements?.default).toMatchObject({ tier: 'ultimate' });
-    expect(browse().gate).toEqual({ envVar: 'USE_VULNERABILITIES', defaultValue: true });
-    expect(manage().gate).toEqual({ envVar: 'USE_VULNERABILITIES', defaultValue: true });
+describe('security registry', () => {
+  it('registers the security tools with browse read-only, all Ultimate + gated', () => {
+    expect([...securityToolRegistry.keys()]).toEqual([
+      'browse_vulnerabilities',
+      'manage_vulnerability',
+      'manage_scan_profile',
+    ]);
+    expect(getSecurityReadOnlyToolNames()).toEqual(['browse_vulnerabilities']);
+    for (const tool of securityToolRegistry.values()) {
+      expect(tool.requirements?.default).toMatchObject({ tier: 'ultimate' });
+      expect(tool.gate).toEqual({ envVar: 'USE_SECURITY', defaultValue: true });
+    }
+    // The scan profile mutations and fields appeared in 18.9.
+    expect(securityToolRegistry.get('manage_scan_profile')!.requirements?.default).toMatchObject({
+      minVersion: '18.9',
+    });
   });
 
   it('threads the request-context instance URL into getClient (no cross-request leak)', async () => {

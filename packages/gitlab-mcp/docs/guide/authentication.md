@@ -130,7 +130,7 @@ When your token expires within 7 days:
 | `read_repository` only | Limited repository access | Blocked | Blocked | Matching file operations |
 | No scopes | Setup helpers remain available | Blocked | Blocked | Configure or reconnect the server |
 
-The complete catalog contains 66 tools; 39 can be
+The complete catalog contains 67 tools; 39 can be
 used in server read-only mode, including helpers that change local settings rather
 than GitLab data. Token scopes, version, tier, feature flags and account settings
 can reduce the available catalog further. Scope coverage does not guarantee that

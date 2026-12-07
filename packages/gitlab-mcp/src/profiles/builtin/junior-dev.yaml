@@ -37,7 +37,7 @@ features:
   registry: false
   access_tokens: false
   audit_events: false
-  vulnerabilities: false
+  security: false
 
 # Block pipeline and admin operations
 denied_tools_regex: "^manage_(pipeline|variable|webhook)"

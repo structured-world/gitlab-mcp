@@ -80,6 +80,7 @@ function extractCategory(toolName) {
     browse_audit_events: 'Security',
     browse_vulnerabilities: 'Security',
     manage_vulnerability: 'Security',
+    manage_scan_profile: 'Security',
     browse_wiki: 'Content',
     manage_wiki: 'Content',
     browse_work_items: 'Planning',

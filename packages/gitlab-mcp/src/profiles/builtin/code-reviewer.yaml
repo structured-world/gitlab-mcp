@@ -35,7 +35,7 @@ features:
   registry: false
   access_tokens: false
   audit_events: false
-  vulnerabilities: true  # Triage security findings during review (Ultimate, tier-gated)
+  security: true  # Triage security findings during review (Ultimate, tier-gated)
 
 # Block infrastructure-changing actions
 denied_actions:

@@ -37,7 +37,7 @@ features:
   registry: true         # Project container registry
   access_tokens: false   # Sensitive
   audit_events: false    # Premium+, off by default
-  vulnerabilities: false  # Ultimate, off by default
+  security: false  # Ultimate, off by default
 
 # Rate-limit friendly restrictions
 denied_actions:

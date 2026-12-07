@@ -38,7 +38,11 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
   { id: 'webhooks', title: 'Webhooks', registries: ['webhooks'] },
   { id: 'integrations', title: 'Integrations', registries: ['integrations'] },
   { id: 'audit_events', title: 'Audit events', registries: ['audit_events'] },
-  { id: 'vulnerabilities', title: 'Vulnerabilities', registries: ['vulnerabilities'] },
+  {
+    id: 'security',
+    title: 'Security (vulnerabilities and scan profiles)',
+    registries: ['security'],
+  },
   { id: 'duo', title: 'Duo agents and flows', registries: ['duo'] },
 ];
 

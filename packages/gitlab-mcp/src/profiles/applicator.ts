@@ -40,7 +40,7 @@ const FEATURE_ENV_MAP: Record<string, string> = {
   registry: 'USE_REGISTRY',
   access_tokens: 'USE_ACCESS_TOKENS',
   audit_events: 'USE_AUDIT_EVENTS',
-  vulnerabilities: 'USE_VULNERABILITIES',
+  security: 'USE_SECURITY',
   duo: 'USE_DUO',
 };
 

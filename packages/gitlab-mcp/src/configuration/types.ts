@@ -27,7 +27,14 @@ export const AccountSettingsSchema = z
     /** Only read tools, on top of whatever the operator and the preset allow. */
     readOnly: z.boolean().optional(),
     /** Tool groups (feature keys such as `wiki`, `pipelines`) the account switched off. */
-    disabledToolGroups: z.array(z.string().min(1)).optional(),
+    disabledToolGroups: z
+      .array(z.string().min(1))
+      // The security group was saved as `vulnerabilities`; read as is, a group turned off
+      // would come back on. A write stores the new id.
+      .transform((groups) => [
+        ...new Set(groups.map((group) => (group === 'vulnerabilities' ? 'security' : group))),
+      ])
+      .optional(),
     /** Default working scope of new sessions. */
     scope: WorkingScopeSchema.optional(),
   })

@@ -184,6 +184,17 @@ describe('Profile Types and Schemas', () => {
       },
     };
 
+    // Unknown feature keys are dropped, so the old key would silently leave the security
+    // group on in a preset that turned it off.
+    it('refuses the vulnerabilities feature, renamed to security', () => {
+      const result = PresetSchema.safeParse({ features: { vulnerabilities: false } });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0].message).toBe(
+        "The 'vulnerabilities' feature was renamed to 'security'",
+      );
+      expect(PresetSchema.safeParse({ features: { security: false } }).success).toBe(true);
+    });
+
     it('should validate a minimal preset', () => {
       const result = PresetSchema.safeParse(validMinimalPreset);
       expect(result.success).toBe(true);

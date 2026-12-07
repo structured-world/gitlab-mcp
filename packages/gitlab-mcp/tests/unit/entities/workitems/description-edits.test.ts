@@ -162,6 +162,11 @@ it.each([
   ['a fence after an HTML comment', '<!-- template -->\n\n```\n/close\n```\n', '```\n/close\n```'],
   ['an HTML block', 'Steps\n\n<div>\n/close\n</div>\n', '<div>\n/close\n</div>'],
   ['strong emphasis', 'Steps\n\n**note\n/close\nend**\n', '**note\n/close\nend**'],
+  [
+    'front matter closed before U+2028',
+    `---\n/close\n---${String.fromCharCode(0x2028)}tail\n`,
+    `---\n/close\n---${String.fromCharCode(0x2028)}tail\n`,
+  ],
 ])('refuses unwrapping a command from %s', async (_case, description, wrapped) => {
   mockRequest.mockResolvedValueOnce(read(description));
   await expect(

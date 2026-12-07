@@ -30,9 +30,17 @@ const MULTILINE_QUOTE = /^ {0,3}>>>/;
 // Gitlab::FrontMatter::PATTERN_UNTRUSTED: after an optional line holding "coding:" and
 // leading whitespace, a delimiter line (an optional language after it) opens front matter,
 // and the first later line holding any delimiter or ... closes it. The pattern runs in RE2,
-// whose \s is ASCII only ([\t\n\f\r ]), so the classes below spell that set out.
-const FRONT_MATTER_OPEN = /^(?:---|\+\+\+|;;;)[ \t]*[^\t\n\f\r ]*$/;
-const FRONT_MATTER_CLOSE = /^(?:---|\+\+\+|;;;|\.{3})[\t\f ]*$/;
+// whose \s is ASCII only ([\t\n\f\r ]), so the classes below spell that set out. A delimiter
+// line ends at BACKSLASH_R, which besides LF takes VT, FF, NEL, U+2028 and U+2029 anywhere
+// on the line; the opener's language may run up to one of them.
+// U+2028 and U+2029 are built from their codes to keep the source ASCII.
+const LINE_BREAKS = `\\v\\f\\x85${String.fromCharCode(0x2028, 0x2029)}`;
+const FRONT_MATTER_OPEN = new RegExp(
+  `^(?:---|\\+\\+\\+|;;;)[ \\t]*[^\\t\\f\\r ]*?(?:$|[${LINE_BREAKS}])`,
+);
+const FRONT_MATTER_CLOSE = new RegExp(
+  `^(?:---|\\+\\+\\+|;;;|\\.{3})[\\t\\f ]*(?:$|[${LINE_BREAKS}])`,
+);
 const WHITESPACE_LINE = /^[\t\n\f\r ]*$/;
 const BYTE_ORDER_MARK = 0xfeff;
 

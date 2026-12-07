@@ -73,6 +73,11 @@ describe('Markdown command lines', () => {
     // is ASCII; JavaScript's . and \s treat it as a line terminator and as whitespace.
     ['a list item holding U+2028', `- example${LS}text\n/close`],
     ['front matter whose language holds U+2028', `---${LS}x\ny\n---\n/close`],
+    // Gitlab::UntrustedRegexp::BACKSLASH_R also ends a delimiter line at VT, FF, NEL, U+2028
+    // or U+2029, wherever they stand on the line.
+    ['front matter closed before U+2028', `---\n/close\n---${LS}tail`],
+    ['front matter closed before a form feed', '---\n/close\n...\ftail'],
+    ['front matter opened before a form feed', '--- \fjunk\n/close\n\n---\n\n/x'],
     ['a byte order mark, which front matter may follow', String.fromCharCode(0xfeff) + 'x\n/close'],
     ['a processing instruction', '<?php\n\n/close'],
     ['a tag that may start an HTML block', '<span>\n/close'],

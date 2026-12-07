@@ -75,16 +75,23 @@ export const flexibleBooleanNullable = DEFAULT_NULL
   : flexibleBoolean.nullable();
 
 /**
- * Required ID field that accepts string or number input.
- * Unlike z.coerce.string(), this properly rejects undefined/null values
- * instead of coercing them to the literal string "undefined"/"null".
+ * A string or a number as text; anything else is left for the string schema to refuse.
+ * Coercing an array such as ["team/other"] would hand the handler a target that the scope
+ * checks, which read only strings and numbers, never saw.
  */
-export const requiredId = z.preprocess((val) => val ?? '', z.coerce.string().min(1));
+const idText = (value: unknown) =>
+  typeof value === 'string' || typeof value === 'number' ? String(value) : (value ?? '');
+
+/**
+ * Required ID field that accepts string or number input. Undefined and null are refused
+ * rather than turned into the text "undefined"/"null", and so are arrays and objects.
+ */
+export const requiredId = z.preprocess(idText, z.string().min(1));
 
 /** A positive numeric GitLab ID or IID, validated before any API request. */
 export const numericId = z.preprocess(
-  (value) => (typeof value === 'number' && !Number.isSafeInteger(value) ? '' : (value ?? '')),
-  z.coerce.string().regex(/^[1-9]\d*$/, 'Expected a positive integer ID'),
+  (value) => (typeof value === 'number' && !Number.isSafeInteger(value) ? '' : idText(value)),
+  z.string().regex(/^[1-9]\d*$/, 'Expected a positive integer ID'),
 );
 
 /**

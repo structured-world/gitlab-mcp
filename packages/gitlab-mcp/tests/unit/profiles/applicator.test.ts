@@ -545,13 +545,8 @@ describe('Profile Applicator', () => {
       const yaml = require('yaml');
       const fs = require('fs');
 
-      // First call to existsSync checks user config - return false
-      // Second call checks builtin preset dir - return true
-      // Third call checks preset file - return true
-      fs.existsSync
-        .mockReturnValueOnce(false) // User config doesn't exist
-        .mockReturnValueOnce(true) // Builtin dir exists
-        .mockReturnValueOnce(true); // Preset file exists
+      // No user config; the built-in preset directory and file exist.
+      fs.existsSync.mockImplementation((p: string) => !String(p).endsWith('profiles.yaml'));
 
       // readFileSync for preset YAML
       fs.readFileSync.mockReturnValue(

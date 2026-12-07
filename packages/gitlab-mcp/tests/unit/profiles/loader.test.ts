@@ -248,6 +248,29 @@ describe('ProfileLoader', () => {
         "'unknown' not found as user profile or built-in preset",
       );
     });
+
+    // Falling back to the built-in preset of the same name would run with other host, token
+    // and access settings than the ones the user wrote.
+    it('refuses an invalid user config instead of using the built-in preset of that name', async () => {
+      mockFs.existsSync.mockReturnValue(true);
+      mockFs.readFileSync.mockImplementation((p: fs.PathOrFileDescriptor) =>
+        p.toString() === testUserConfigPath
+          ? yaml.stringify({
+              profiles: {
+                admin: {
+                  host: 'gitlab.company.com',
+                  auth: { type: 'pat', token_env: 'TOKEN' },
+                  features: { vulnerabilities: false },
+                },
+              },
+            })
+          : yaml.stringify({ description: 'Admin preset', features: { wiki: true } }),
+      );
+
+      await expect(loader.loadAny('admin')).rejects.toThrow(
+        "The 'vulnerabilities' feature was renamed to 'security'",
+      );
+    });
   });
 
   describe('getDefaultProfileName', () => {

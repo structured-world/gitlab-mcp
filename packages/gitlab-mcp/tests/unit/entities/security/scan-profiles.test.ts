@@ -9,7 +9,7 @@ import {
 } from '../../../../src/graphql/scanProfiles';
 import { GraphQLResponseError } from '../../../../src/graphql/client';
 import { gitlab } from '../../../../src/utils/gitlab-api';
-import { graphqlSupports } from '../../../../src/entities/instance-version';
+import { graphqlConfirms, graphqlSupports } from '../../../../src/entities/instance-version';
 
 const mockClient = { request: jest.fn() };
 
@@ -23,10 +23,17 @@ jest.mock('../../../../src/utils/gitlab-api', () => ({ gitlab: { get: jest.fn() 
 jest.mock('../../../../src/entities/instance-version', () => ({
   ...jest.requireActual('../../../../src/entities/instance-version'),
   graphqlSupports: jest.fn(() => true),
+  graphqlConfirms: jest.fn(() => true),
 }));
 
 const mockGet = jest.mocked(gitlab.get);
 const mockSupports = jest.mocked(graphqlSupports);
+const mockConfirms = jest.mocked(graphqlConfirms);
+/** A schema that is known and has no attach mode (GitLab 18.9-18.11). */
+const withoutMode = () => {
+  mockSupports.mockReturnValue(false);
+  mockConfirms.mockReturnValue(false);
+};
 const manage = () => securityToolRegistry.get('manage_scan_profile')!;
 
 const PROJECT_GID = 'gid://gitlab/Project/7';
@@ -66,6 +73,8 @@ beforeEach(() => {
   mockGet.mockReset();
   mockSupports.mockReset();
   mockSupports.mockReturnValue(true);
+  mockConfirms.mockReset();
+  mockConfirms.mockReturnValue(true);
 });
 
 describe('manage_scan_profile attach', () => {
@@ -155,12 +164,12 @@ describe('manage_scan_profile attach', () => {
   });
 
   describe('on GitLab whose attach takes no mode (it only adds)', () => {
-    beforeEach(() => mockSupports.mockReturnValue(false));
+    beforeEach(withoutMode);
 
     it('adds without a mode', async () => {
       script([], attachOk, after([SAST]));
       await manage().handler({ action: 'attach', project_id: 'team/app', scan_type: 'sast' });
-      expect(mockSupports).toHaveBeenCalledWith('SecurityScanProfileAttachInput', 'mode');
+      expect(mockConfirms).toHaveBeenCalledWith('SecurityScanProfileAttachInput', 'mode');
       expect(calls()[1]).toEqual({
         doc: ATTACH_SCAN_PROFILE_WITHOUT_MODE,
         vars: { profile: SAST.id, project: PROJECT_GID },
@@ -332,7 +341,7 @@ describe('manage_scan_profile attach', () => {
   });
 
   it('only detaches the others without a mode when the profile is already attached', async () => {
-    mockSupports.mockReturnValue(false);
+    withoutMode();
     script([SAST, CUSTOM_SAST], { securityScanProfileDetach: { errors: [] } }, after([SAST]));
     const result = await manage().handler({
       action: 'attach',
@@ -349,12 +358,139 @@ describe('manage_scan_profile attach', () => {
   });
 
   it('fails when the profile is missing afterwards though GitLab reported no error', async () => {
-    script([], attachOk, { project: null });
+    script([], attachOk, after([]));
     await expect(
       manage().handler({ action: 'attach', project_id: 'team/app', scan_type: 'sast' }),
     ).rejects.toThrow(
       /^GitLab did not attach the Static Application Security Testing \(SAST\) profile to team\/app$/,
     );
+  });
+
+  // A read-back without the project's profiles says nothing about whether the write landed.
+  it('reports a read-back without profiles as unconfirmed, not as a failed attach', async () => {
+    for (const readBack of [{ project: null }, { project: { securityScanProfiles: null } }]) {
+      mockClient.request.mockReset();
+      script([], attachOk, readBack);
+      await expect(
+        manage().handler({ action: 'attach', project_id: 'team/app', scan_type: 'sast' }),
+      ).rejects.toThrow(
+        'GitLab did not confirm whether the Static Application Security Testing (SAST) profile was attached to team/app: it returned no profiles for the project afterwards. Check them before trying again',
+      );
+    }
+  });
+
+  // An earlier refusal kept the original profiles, so the call reports no change.
+  it.each([
+    ['SET refused', () => {}, { securityScanProfileAttach: { errors: ['Not allowed'] } }],
+    [
+      'detach refused without a mode',
+      withoutMode,
+      { securityScanProfileDetach: { errors: ['Not allowed'] } },
+    ],
+  ])(
+    'reports a replacement that changed nothing as unchanged (%s)',
+    async (_name, setup, answer) => {
+      setup();
+      script([SAST, CUSTOM_SAST], answer, after([SAST, CUSTOM_SAST]));
+      const result = await manage().handler({
+        action: 'attach',
+        project_id: 'team/app',
+        scan_type: 'sast',
+        replace_existing: true,
+      });
+      expect(result).toMatchObject({
+        changed: false,
+        removed: [],
+        kept: [{ id: CUSTOM_SAST.id }],
+        warnings: ['Not allowed'],
+        partial: true,
+      });
+    },
+  );
+
+  it('finds a project named by its URL-encoded path', async () => {
+    script([SAST]);
+    await manage().handler({ action: 'attach', project_id: 'team%2Fapp', scan_type: 'sast' });
+    expect(calls()[0].vars).toEqual({ project: 'team/app', group: 'team' });
+  });
+
+  // Without a mode the attach only adds; a detach GitLab refuses afterwards must not hide
+  // that the project already changed.
+  it('reads back after a refused detach that followed an attach', async () => {
+    withoutMode();
+    const refusal = new GraphQLResponseError(['The resource is not available'], null);
+    mockClient.request
+      .mockResolvedValueOnce({
+        project: { id: PROJECT_GID, fullPath: 'team/app', securityScanProfiles: [CUSTOM_SAST] },
+        group: { availableSecurityScanProfiles: [SAST] },
+      })
+      .mockResolvedValueOnce(attachOk)
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce(after([CUSTOM_SAST, SAST]));
+
+    const result = await manage().handler({
+      action: 'attach',
+      project_id: 'team/app',
+      scan_type: 'sast',
+      replace_existing: true,
+    });
+
+    expect(result).toMatchObject({
+      changed: true,
+      kept: [{ id: CUSTOM_SAST.id }],
+      warnings: [refusal.message],
+      partial: true,
+    });
+  });
+
+  // An unknown schema may belong to GitLab 18.9-18.11, which has no mode. Sending the attach
+  // without a mode there is safe (it only adds); on 19.x it would replace, so the mode is tried
+  // first and dropped only when GitLab refuses that argument.
+  it('drops the mode when an unknown schema turns out to lack it', async () => {
+    mockConfirms.mockReturnValue(false);
+    mockSupports.mockReturnValue(true);
+    mockClient.request
+      .mockResolvedValueOnce({
+        project: { id: PROJECT_GID, fullPath: 'team/app', securityScanProfiles: [] },
+        group: { availableSecurityScanProfiles: [SAST] },
+      })
+      .mockRejectedValueOnce(
+        new GraphQLResponseError(
+          ["Field 'securityScanProfileAttach' doesn't accept argument 'mode'"],
+          null,
+        ),
+      )
+      .mockResolvedValueOnce(attachOk)
+      .mockResolvedValueOnce(after([SAST]));
+
+    const result = await manage().handler({
+      action: 'attach',
+      project_id: 'team/app',
+      scan_type: 'sast',
+    });
+
+    expect(calls().map((c) => c.doc)).toEqual([
+      SCAN_PROFILE_STATE,
+      ATTACH_SCAN_PROFILE,
+      ATTACH_SCAN_PROFILE_WITHOUT_MODE,
+      PROJECT_SCAN_PROFILES,
+    ]);
+    expect(result).toMatchObject({ changed: true });
+  });
+
+  it('keeps any other refusal of the attach under an unknown schema', async () => {
+    mockConfirms.mockReturnValue(false);
+    const refusal = new GraphQLResponseError(['The resource is not available'], null);
+    mockClient.request
+      .mockResolvedValueOnce({
+        project: { id: PROJECT_GID, fullPath: 'team/app', securityScanProfiles: [] },
+        group: { availableSecurityScanProfiles: [SAST] },
+      })
+      .mockRejectedValueOnce(refusal);
+    await expect(
+      manage().handler({ action: 'attach', project_id: 'team/app', scan_type: 'sast' }),
+    ).rejects.toBe(refusal);
+    expect(mockClient.request).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a non-Error failure of the write as its text', async () => {

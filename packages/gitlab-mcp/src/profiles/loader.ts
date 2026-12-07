@@ -132,12 +132,13 @@ export class ProfileLoader {
   async loadAny(
     name: string,
   ): Promise<{ type: 'profile'; data: Profile } | { type: 'preset'; data: Preset }> {
-    // Try user profile first
-    try {
-      const profile = await this.loadProfile(name);
+    // A user profile first. Only a missing one falls back to a built-in preset: an invalid
+    // user config is an error, as the preset of the same name has other host, token and
+    // access settings than the ones the user wrote.
+    const profile = this.profileCache.get(name) ?? (await this.loadUserProfile(name));
+    if (profile) {
+      this.profileCache.set(name, profile);
       return { type: 'profile', data: profile };
-    } catch {
-      // Not a user profile, try preset
     }
 
     // Try built-in preset

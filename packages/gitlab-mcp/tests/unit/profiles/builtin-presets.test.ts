@@ -123,7 +123,7 @@ describe('Built-in Presets', () => {
       expect(parsed.features?.registry).toBe(true);
       expect(parsed.features?.access_tokens).toBe(true);
       expect(parsed.features?.audit_events).toBe(true);
-      expect(parsed.features?.vulnerabilities).toBe(true);
+      expect(parsed.features?.security).toBe(true);
     });
 
     it('security.yaml should enable only security domains and read context', () => {
@@ -134,7 +134,7 @@ describe('Built-in Presets', () => {
       // Security/compliance domains enabled
       expect(parsed.features?.access_tokens).toBe(true);
       expect(parsed.features?.audit_events).toBe(true);
-      expect(parsed.features?.vulnerabilities).toBe(true);
+      expect(parsed.features?.security).toBe(true);
       // Read context for investigation
       expect(parsed.features?.files).toBe(true);
       expect(parsed.features?.search).toBe(true);

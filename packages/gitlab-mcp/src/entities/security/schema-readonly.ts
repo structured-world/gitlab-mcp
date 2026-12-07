@@ -8,7 +8,7 @@ import { requiredId } from '../utils';
 // Vulnerability Management is an Ultimate-tier capability. GraphQL exposes a much
 // richer surface than REST (nested scanner/location/state metadata), so the entity
 // is GraphQL-first. list scopes by project_id / group_id, or neither for an
-// instance-wide view. Gated behind USE_VULNERABILITIES.
+// instance-wide view. Gated behind USE_SECURITY.
 // ============================================================================
 
 export const vulnerabilityIdField = z.coerce

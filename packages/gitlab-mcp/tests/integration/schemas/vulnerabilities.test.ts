@@ -8,8 +8,8 @@
  * here: they would permanently alter real finding state.
  */
 
-import { BrowseVulnerabilitiesSchema } from '../../../src/entities/vulnerabilities/schema-readonly';
-import { ManageVulnerabilitySchema } from '../../../src/entities/vulnerabilities/schema';
+import { BrowseVulnerabilitiesSchema } from '../../../src/entities/security/schema-readonly';
+import { ManageVulnerabilitySchema } from '../../../src/entities/security/schema';
 import {
   IntegrationTestHelper,
   initIntegrationHelper,

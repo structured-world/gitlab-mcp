@@ -340,7 +340,12 @@ export const USE_RUNNERS = process.env.USE_RUNNERS !== 'false';
 export const USE_REGISTRY = process.env.USE_REGISTRY !== 'false';
 export const USE_ACCESS_TOKENS = process.env.USE_ACCESS_TOKENS !== 'false';
 export const USE_AUDIT_EVENTS = process.env.USE_AUDIT_EVENTS !== 'false';
-export const USE_VULNERABILITIES = process.env.USE_VULNERABILITIES !== 'false';
+// The security group (vulnerabilities and scan profiles) was gated by USE_VULNERABILITIES.
+// Ignoring a leftover setting would silently turn the group back on where it was turned off.
+if (process.env.USE_VULNERABILITIES !== undefined) {
+  throw new Error('USE_VULNERABILITIES was renamed to USE_SECURITY');
+}
+export const USE_SECURITY = process.env.USE_SECURITY !== 'false';
 export const USE_DUO = process.env.USE_DUO !== 'false';
 export const HOST = process.env.HOST ?? '127.0.0.1';
 export const PORT = process.env.PORT ?? 3002;

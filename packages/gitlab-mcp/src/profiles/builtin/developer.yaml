@@ -37,7 +37,7 @@ features:
   registry: false       # Ops concern
   access_tokens: false  # Admin/security only
   audit_events: false   # Compliance only
-  vulnerabilities: false  # Security profile
+  security: false  # Security profile
 
 # Block dangerous actions
 denied_actions:

@@ -38,7 +38,7 @@ features:
   registry: false
   access_tokens: false
   audit_events: true     # Who did what (Premium+, tier-gated)
-  vulnerabilities: true  # Security posture (Ultimate, tier-gated)
+  security: true  # Security posture (Ultimate, tier-gated)
 
 # Block sensitive operations
 denied_actions:

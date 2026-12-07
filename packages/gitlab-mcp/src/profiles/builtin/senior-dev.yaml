@@ -38,7 +38,7 @@ features:
   registry: true        # Image inspection/cleanup
   access_tokens: false  # Admin/security only
   audit_events: false   # Compliance only
-  vulnerabilities: true  # Triage findings (Ultimate, tier-gated)
+  security: true  # Triage findings (Ultimate, tier-gated)
 
 # Block pipeline control and webhook management
 denied_actions:

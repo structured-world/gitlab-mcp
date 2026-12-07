@@ -38,7 +38,7 @@ features:
   registry: false
   access_tokens: false
   audit_events: false
-  vulnerabilities: false
+  security: false
 
 # Block code and pipeline operations
 denied_tools_regex: "^manage_(files|pipeline|variable)"

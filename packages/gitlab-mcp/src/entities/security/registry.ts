@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import { BrowseVulnerabilitiesSchema } from './schema-readonly';
-import { ManageVulnerabilitySchema } from './schema';
+import { ManageScanProfileSchema, ManageVulnerabilitySchema } from './schema';
+import { attachScanProfile } from './scan-profiles';
 import { ToolRegistry, EnhancedToolDefinition } from '../../types';
 import { assertActionAllowed } from '../utils';
 import { ConnectionManager } from '../../services/ConnectionManager';
@@ -61,17 +62,16 @@ function unwrapVuln(
 }
 
 /**
- * Vulnerabilities tools registry - 2 CQRS tools.
+ * Security tools registry - 3 CQRS tools.
  *
  * browse_vulnerabilities (Query): list (project/group/instance), get
  * manage_vulnerability (Command): dismiss, confirm, resolve, revert
+ * manage_scan_profile (Command): attach
  *
- * Backed by the GitLab GraphQL Vulnerability API (richer than REST). list scopes
- * by project_id / group_id, or neither for an instance-wide view. State changes
- * map to the vulnerability* mutations. Gated behind USE_VULNERABILITIES. Ultimate
- * tier - the capability gate returns a clear error on Free/Premium.
+ * Backed by the GitLab GraphQL API. Gated behind USE_SECURITY. Ultimate tier - the
+ * capability gate returns a clear error on Free/Premium.
  */
-export const vulnerabilitiesToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinition>([
+export const securityToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinition>([
   // ============================================================================
   // browse_vulnerabilities - CQRS Query Tool
   // ============================================================================
@@ -84,7 +84,7 @@ export const vulnerabilitiesToolRegistry: ToolRegistry = new Map<string, Enhance
         'Inspect security vulnerabilities (Ultimate). Actions: list (a project, a group, or the whole instance when neither id is given; filter by state, severity, report_type), get (a single vulnerability by ID with full detail). Related: manage_vulnerability to dismiss, confirm, resolve, or revert findings.',
       inputSchema: z.toJSONSchema(BrowseVulnerabilitiesSchema),
       requirements: { default: ULTIMATE_REQ },
-      gate: { envVar: 'USE_VULNERABILITIES', defaultValue: true },
+      gate: { envVar: 'USE_SECURITY', defaultValue: true },
       handler: async (args: unknown): Promise<unknown> => {
         const input = BrowseVulnerabilitiesSchema.parse(args);
         assertActionAllowed('browse_vulnerabilities', input.action);
@@ -151,7 +151,7 @@ export const vulnerabilitiesToolRegistry: ToolRegistry = new Map<string, Enhance
         'Drive the vulnerability state machine (Ultimate). Actions: dismiss (with optional dismissal_reason + comment), confirm (genuine finding), resolve (fixed), revert (back to detected). Related: browse_vulnerabilities to discover vulnerability IDs.',
       inputSchema: z.toJSONSchema(ManageVulnerabilitySchema),
       requirements: { default: ULTIMATE_REQ },
-      gate: { envVar: 'USE_VULNERABILITIES', defaultValue: true },
+      gate: { envVar: 'USE_SECURITY', defaultValue: true },
       handler: async (args: unknown): Promise<unknown> => {
         const input = ManageVulnerabilitySchema.parse(args);
         assertActionAllowed('manage_vulnerability', input.action);
@@ -191,9 +191,33 @@ export const vulnerabilitiesToolRegistry: ToolRegistry = new Map<string, Enhance
       },
     },
   ],
+
+  // ============================================================================
+  // manage_scan_profile - CQRS Command Tool
+  // ============================================================================
+  [
+    'manage_scan_profile',
+    {
+      name: 'manage_scan_profile',
+      description:
+        "Configure security scanning of a project (Ultimate). Actions: attach (add GitLab's default scan profile of a scan type to one project; other profiles of that type stay unless replace_existing is set; returns the project's profiles as GitLab holds them). Related: browse_vulnerabilities for findings.",
+      inputSchema: z.toJSONSchema(ManageScanProfileSchema),
+      // The attach and detach mutations and the profile fields read here appeared in 18.9.
+      requirements: {
+        default: { tier: 'ultimate', minVersion: '18.9', notes: 'Security scan profiles' },
+      },
+      gate: { envVar: 'USE_SECURITY', defaultValue: true },
+      handler: async (args: unknown): Promise<unknown> => {
+        const input = ManageScanProfileSchema.parse(args);
+        assertActionAllowed('manage_scan_profile', input.action);
+        const client = ConnectionManager.getInstance().getClient(getGitLabApiUrlFromContext());
+        return attachScanProfile(client, input);
+      },
+    },
+  ],
 ]);
 
 /** Read-only tool names from the registry (for read-only mode filtering). */
-export function getVulnerabilitiesReadOnlyToolNames(): string[] {
+export function getSecurityReadOnlyToolNames(): string[] {
   return ['browse_vulnerabilities'];
 }

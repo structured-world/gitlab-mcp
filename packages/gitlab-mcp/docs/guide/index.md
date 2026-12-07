@@ -13,7 +13,7 @@ Advanced GitLab MCP server providing AI agents with comprehensive access to the 
 
 ## Features
 
-- **66 tools** across 27 registry groups covering the GitLab API
+- **67 tools** across 27 registry groups covering the GitLab API
 - **CQRS pattern** — `browse_*` for read operations, `manage_*` for writes
 - **Multi-instance** — Connect to multiple GitLab instances with per-instance OAuth and rate limiting
 - **MCP 2025 and 2026-07-28** — stdio and StreamableHTTP, sessions and stateless requests on the same endpoint

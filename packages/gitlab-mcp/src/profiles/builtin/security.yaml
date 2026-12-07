@@ -10,7 +10,7 @@ features:
   # Security and compliance domains
   access_tokens: true   # List/rotate/revoke tokens (incident response)
   audit_events: true    # Who did what, when (Premium+, tier-gated)
-  vulnerabilities: true  # Triage findings (Ultimate, tier-gated)
+  security: true  # Triage findings, attach scan profiles (Ultimate, tier-gated)
   # Everything else off - not a code-ops persona
   wiki: false
   milestones: false

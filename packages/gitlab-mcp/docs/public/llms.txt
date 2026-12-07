@@ -1,5 +1,5 @@
 > Advanced GitLab MCP server
-> Provides 66 tools across 27 registry groups: 60 CQRS tools with 254 typed actions and 6 setup helpers
+> Provides 67 tools across 27 registry groups: 61 CQRS tools with 255 typed actions and 6 setup helpers
 
 # Quick Start
 
@@ -120,7 +120,7 @@ USE_VARIABLES, USE_WEBHOOKS, USE_SNIPPETS, USE_INTEGRATIONS,
 USE_GITLAB_WIKI, USE_MILESTONE, USE_RELEASES, USE_REFS,
 USE_MEMBERS, USE_SEARCH, USE_ITERATIONS, USE_CI_TOKENS,
 USE_ENVIRONMENTS, USE_RUNNERS, USE_REGISTRY, USE_ACCESS_TOKENS,
-USE_AUDIT_EVENTS, USE_VULNERABILITIES
+USE_AUDIT_EVENTS, USE_SECURITY
 
 [Full documentation: https://gitlab-mcp.sw.foundation/]
 [Source code: https://github.com/structured-world/gitlab-mcp]

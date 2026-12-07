@@ -38,4 +38,4 @@ features:
   registry: true
   access_tokens: true
   audit_events: true
-  vulnerabilities: true
+  security: true

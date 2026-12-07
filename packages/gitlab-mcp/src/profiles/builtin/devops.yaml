@@ -39,4 +39,4 @@ features:
   registry: true        # Container image cleanup/audit
   access_tokens: true   # Rotate CI/automation tokens
   audit_events: false   # Compliance concern, not ops
-  vulnerabilities: false  # Security team concern
+  security: false  # Security team concern

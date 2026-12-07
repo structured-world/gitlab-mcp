@@ -56,10 +56,7 @@ import {
   auditEventsToolRegistry,
   getAuditEventsReadOnlyToolNames,
 } from './entities/audit_events/registry';
-import {
-  vulnerabilitiesToolRegistry,
-  getVulnerabilitiesReadOnlyToolNames,
-} from './entities/vulnerabilities/registry';
+import { securityToolRegistry, getSecurityReadOnlyToolNames } from './entities/security/registry';
 import {
   accessTokensToolRegistry,
   getAccessTokensReadOnlyToolNames,
@@ -91,7 +88,7 @@ import {
   USE_ACCESS_TOKENS,
   USE_RUNNERS,
   USE_AUDIT_EVENTS,
-  USE_VULNERABILITIES,
+  USE_SECURITY,
   USE_DUO,
   getToolDescriptionOverrides,
 } from './config';
@@ -166,7 +163,7 @@ const ALL_REGISTRIES: ReadonlyArray<readonly [ToolRegistry, () => string[]]> = [
   [accessTokensToolRegistry, getAccessTokensReadOnlyToolNames],
   [runnersToolRegistry, getRunnersReadOnlyToolNames],
   [auditEventsToolRegistry, getAuditEventsReadOnlyToolNames],
-  [vulnerabilitiesToolRegistry, getVulnerabilitiesReadOnlyToolNames],
+  [securityToolRegistry, getSecurityReadOnlyToolNames],
   [duoToolRegistry, getDuoReadOnlyToolNames],
 ];
 
@@ -316,8 +313,8 @@ class RegistryManager {
       this.registries.set('audit_events', auditEventsToolRegistry);
     }
 
-    if (USE_VULNERABILITIES) {
-      this.registries.set('vulnerabilities', vulnerabilitiesToolRegistry);
+    if (USE_SECURITY) {
+      this.registries.set('security', securityToolRegistry);
     }
     if (USE_DUO) this.registries.set('duo', duoToolRegistry);
 
@@ -440,8 +437,8 @@ class RegistryManager {
       readOnlyTools.push(...getAuditEventsReadOnlyToolNames());
     }
 
-    if (USE_VULNERABILITIES) {
-      readOnlyTools.push(...getVulnerabilitiesReadOnlyToolNames());
+    if (USE_SECURITY) {
+      readOnlyTools.push(...getSecurityReadOnlyToolNames());
     }
     if (USE_DUO) readOnlyTools.push(...getDuoReadOnlyToolNames());
 
@@ -1069,7 +1066,7 @@ class RegistryManager {
     const useAccessTokens = process.env.USE_ACCESS_TOKENS !== 'false';
     const useRunners = process.env.USE_RUNNERS !== 'false';
     const useAuditEvents = process.env.USE_AUDIT_EVENTS !== 'false';
-    const useVulnerabilities = process.env.USE_VULNERABILITIES !== 'false';
+    const useSecurity = process.env.USE_SECURITY !== 'false';
 
     // Build registries map based on dynamic feature flags
     const registriesToUse = new Map<string, ToolRegistry>();
@@ -1106,7 +1103,7 @@ class RegistryManager {
     if (useAccessTokens) registriesToUse.set('access_tokens', accessTokensToolRegistry);
     if (useRunners) registriesToUse.set('runners', runnersToolRegistry);
     if (useAuditEvents) registriesToUse.set('audit_events', auditEventsToolRegistry);
-    if (useVulnerabilities) registriesToUse.set('vulnerabilities', vulnerabilitiesToolRegistry);
+    if (useSecurity) registriesToUse.set('security', securityToolRegistry);
     if (process.env.USE_DUO !== 'false') registriesToUse.set('duo', duoToolRegistry);
 
     // Dynamically load description overrides

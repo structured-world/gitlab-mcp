@@ -9,7 +9,7 @@ head:
 
 # Tool Reference
 
-GitLab MCP Server provides **66 tools** across 27 registry groups.
+GitLab MCP Server provides **67 tools** across 27 registry groups.
 
 ## GitLab Duo (`USE_DUO=true`)
 
@@ -235,6 +235,26 @@ directory, while a title containing `/` supplies the full destination path.
 |------|------|-------------|
 | `browse_pipelines` | Query | List pipelines, jobs, logs |
 | `manage_pipeline` | Command | Create, retry, cancel pipelines; play, retry, cancel jobs |
+
+### Security (`USE_SECURITY=true`, default: enabled)
+
+| Tool | Type | Description |
+|------|------|-------------|
+| `browse_vulnerabilities` | Query | List and get vulnerabilities (Ultimate) |
+| `manage_vulnerability` | Command | Dismiss, confirm, resolve, revert vulnerabilities (Ultimate) |
+| `manage_scan_profile` | Command | Attach GitLab's default scan profile to a project (Ultimate, GitLab 18.9+) |
+
+`manage_scan_profile` attaches GitLab's default profile of one scanner type (`sast`,
+`secret_detection`, `container_scanning`, `dependency_scanning`) to one project. The
+project's other profiles of that type stay attached unless `replace_existing` is true.
+The result is read back from the project: `changed`, the profiles `removed` and `kept`,
+and every profile the project now has; a replacement GitLab only partly applied is marked
+`partial`. On GitLab before the attach mode existed, replacement attaches the new profile
+first and then detaches the others.
+
+```json
+{"action":"attach","project_id":"my-group/my-project","scan_type":"secret_detection"}
+```
 
 ## Tools by Use-Case
 

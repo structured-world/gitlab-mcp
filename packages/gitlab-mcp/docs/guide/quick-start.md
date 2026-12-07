@@ -100,7 +100,7 @@ Enable or disable tool groups:
 | `USE_REGISTRY` | `true` | Container registry repositories and tags |
 | `USE_ACCESS_TOKENS` | `true` | Project/group/personal access token management |
 | `USE_AUDIT_EVENTS` | `true` | Audit events (Premium+) |
-| `USE_VULNERABILITIES` | `true` | Vulnerability management (Ultimate) |
+| `USE_SECURITY` | `true` | Security: vulnerability management and scan profiles (Ultimate) |
 
 ## Next Steps
 

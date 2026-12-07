@@ -134,16 +134,24 @@ function interruptsParagraph(match: RegExpExecArray): boolean {
   return !/\d/.test(marker) || Number(marker.slice(0, -1)) === 1;
 }
 
+// Inline syntax that may wrap a line in an element: raw HTML and autolinks, emphasis,
+// strikethrough, links and images, inline math.
+const INLINE_WRAPPER = /[<*_~[$]/;
+
 /**
  * The command lines of one top-level paragraph: those Gitlab::QuickActions::Extractor takes
- * from its source lines, whose exclusions (inline code, HTML) the pattern scan models. They
- * are certain unless the rendered paragraph may not show the line (link destinations, raw
- * HTML) or the lines may not form a paragraph at all (link reference definitions).
+ * from its source lines, whose exclusions (inline code, HTML) the pattern scan models. GitLab
+ * takes the paragraph only when its text has a line starting with /, and 16.7 to 17.x read
+ * only its direct text nodes (QuickActionFilter), so a line inside an inline element does not
+ * count there. An element holding the start of a line opens before it, so a line is certain
+ * when no inline syntax precedes it, and the lines form a paragraph (no link reference
+ * definitions).
  */
 function* paragraphCommands(lines: string[], doubtful: boolean): Generator<CommandLine> {
   const source = lines.join('\n');
-  const certain = !doubtful && !source.includes('<') && !source.includes('](');
-  for (const line of patternQuickActionLines(source)) yield { line, certain };
+  const firstWrapper = doubtful ? 0 : source.search(INLINE_WRAPPER);
+  for (const { start, line } of patternCommands(source))
+    yield { line, certain: firstWrapper < 0 || firstWrapper >= start };
 }
 
 type MarkdownState =
@@ -423,6 +431,11 @@ function patternSkipEnd(
  * once, so an opener without one costs a lookup instead of a scan of the rest of the text.
  */
 function* patternQuickActionLines(body: string): Generator<string> {
+  for (const { line } of patternCommands(body)) yield line;
+}
+
+/** The pattern scan's command lines with the position each starts at. */
+function* patternCommands(body: string): Generator<{ start: number; line: string }> {
   const closers = patternClosers(body);
   const openGt = forwardIndex(body, '>');
   for (let p = 0; p < body.length;) {
@@ -433,7 +446,7 @@ function* patternQuickActionLines(body: string): Generator<string> {
       const start = p;
       const end = body.indexOf('\n', start);
       p = end < 0 ? body.length : end;
-      yield body.slice(start, p);
+      yield { start, line: body.slice(start, p) };
     } else {
       p++;
     }

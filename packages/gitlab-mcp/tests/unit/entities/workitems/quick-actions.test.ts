@@ -55,6 +55,13 @@ describe('Markdown command lines', () => {
     ['a table', 'a\n| --- |\n/close'],
     ['a possible link reference definition', '[ref]: /x\n/close'],
     ['raw HTML in the paragraph', 'see <b>\n/close'],
+    // GitLab 16.7 to 17.x read only the paragraph's direct text nodes, so a line inside
+    // emphasis, a link or math spanning lines is not one of them.
+    ['strong emphasis spanning lines', 'example **a\n/close\nb**'],
+    ['emphasis spanning lines', 'example _a\n/close\nb_'],
+    ['strikethrough spanning lines', 'example ~~a\n/close\nb~~'],
+    ['link text spanning lines', '[a\n/close\nb](https://example.com)'],
+    ['inline math spanning lines', 'example $a\n/close\nb$'],
     ['an autolink, which the rule for raw HTML covers too', '<https://example.com>\n/close'],
     ['an HTML tag inside the paragraph', 'text\n<span>\n/close'],
     ['a description list', 'text\n: def\n/close'],
@@ -73,6 +80,14 @@ describe('Markdown command lines', () => {
   ])('keeps the command after %s possible but not certain', (_case, body) => {
     expect(possible(body)).toContain('/close');
     expect(certain(body)).toEqual([]);
+  });
+
+  // An inline element holding a line's start opens before it: syntax on the command line
+  // itself, or after it, cannot hide the command.
+  it('keeps a command certain when inline syntax only follows its start', () => {
+    expect(
+      certain('Steps\n/label ~bug ~"needs *review*"\nSee [docs](https://example.com)'),
+    ).toEqual(['/label ~bug ~"needs *review*"']);
   });
 
   // CommonMark 0.31 5.2: with five or more spaces after the marker the content column is one

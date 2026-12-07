@@ -3,6 +3,8 @@ import { BrowseWorkItemsSchema } from './schema-readonly';
 import { ManageWorkItemSchema } from './schema';
 import { reorderWorkItem } from './reorder';
 import { listWorkItemDiscussions } from './discussions';
+import { DESCRIPTION_RACE_NOTE, planDescriptionEdits } from './description-edits';
+import { listRelatedMergeRequests } from './related-mrs';
 import { commentOnWorkItem, replyOnWorkItem, resolveWorkItemThread } from './notes';
 import { getSavedView, listSavedViews } from './saved-views';
 import {
@@ -516,7 +518,7 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
       name: 'browse_work_items',
       projectableActions: ['list', 'list_discussions'],
       description:
-        "Find and inspect issues, epics, tasks, and other work items. Actions: list (filter by type, state, text, author, assignees, labels, milestones or parent, applied before paging; sort), get (details by ID or namespace+iid), list_discussions (paginated comments, replies, and system notes), list_types (work item types of a namespace and the widgets each supports), list_saved_views (a namespace's saved views you can see), get_saved_view (a saved view's filters and sort with a page of its work items, flagged when not exact). Related: manage_work_item to create/update/delete.",
+        "Find and inspect issues, epics, tasks, and other work items. Actions: list (filter by type, state, text, author, assignees, labels, milestones or parent, applied before paging; sort), get (details by ID or namespace+iid), list_discussions (paginated comments, replies, and system notes), list_related_merge_requests (paginated merge requests that mention or are linked to a project work item), list_types (work item types of a namespace and the widgets each supports), list_saved_views (a namespace's saved views you can see), get_saved_view (a saved view's filters and sort with a page of its work items, flagged when not exact). Related: manage_work_item to create/update/delete.",
       inputSchema: z.toJSONSchema(BrowseWorkItemsSchema),
       // Queries adapt to the instance schema (unknown widget fragments dropped,
       // project/group fallbacks for the namespace-level queries). Every list filter
@@ -622,6 +624,11 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
             return listWorkItemDiscussions(client, input);
           }
 
+          case 'list_related_merge_requests': {
+            const client = ConnectionManager.getInstance().getClient(getGitLabApiUrlFromContext());
+            return listRelatedMergeRequests(client, input);
+          }
+
           case 'list_types':
             return listWorkItemTypes(input.namespace);
 
@@ -701,7 +708,7 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
     {
       name: 'manage_work_item',
       description:
-        'Create, update, delete, reorder, or link work items (issues, epics, tasks). Actions: create (epics need GROUP namespace, issues/tasks need PROJECT), update (widgets: dates, time tracking, weight, iterations, health, progress, hierarchy), reorder (issue card before/after other global IDs; board discovered internally), delete (permanent), delete_timelog (remove a time tracking entry by its global ID), add_link/remove_link (BLOCKS/BLOCKED_BY/RELATED), comment (add a note, optionally internal), reply (answer a thread from browse_work_items list_discussions), resolve_thread (resolve or reopen a resolvable thread). Works for project items and group epics. Related: browse_work_items for discovery.',
+        'Create, update, delete, reorder, or link work items (issues, epics, tasks). Actions: create (epics need GROUP namespace, issues/tasks need PROJECT), update (widgets: dates, time tracking, weight, iterations, health, progress, hierarchy; the description as a whole or by exact-fragment edits with a dry_run preview), reorder (issue card before/after other global IDs; board discovered internally), delete (permanent), delete_timelog (remove a time tracking entry by its global ID), add_link/remove_link (BLOCKS/BLOCKED_BY/RELATED), comment (add a note, optionally internal), reply (answer a thread from browse_work_items list_discussions), resolve_thread (resolve or reopen a resolvable thread). Works for project items and group epics. Related: browse_work_items for discovery.',
       inputSchema: z.toJSONSchema(ManageWorkItemSchema),
       // create/update adapt to the instance schema (widgets its create input lacks
       // go through a follow-up update). The linked-items mutations have no older
@@ -998,6 +1005,8 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
               id,
               title,
               description,
+              description_edits: descriptionEdits,
+              dry_run: dryRun,
               state,
               assigneeIds,
               labelIds,
@@ -1045,7 +1054,7 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
             // Validate widget parameters against instance version/tier.
             // For labels, any of labelIds/addLabelIds/removeLabelIds triggers LABELS widget validation
             const widgetParams: Record<string, unknown> = {
-              description,
+              description: description ?? descriptionEdits,
               assigneeIds,
               labelIds,
               addLabelIds,
@@ -1106,6 +1115,24 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
             if (description !== undefined) {
               updateInput.descriptionWidget = { description };
             }
+
+            // Fragment edits are worked out against the description as it is now; a preview
+            // stops here, before anything is written.
+            const editPlan =
+              descriptionEdits === undefined
+                ? undefined
+                : await planDescriptionEdits(client, workItemGid, descriptionEdits);
+            if (editPlan && dryRun) {
+              return {
+                dry_run: true,
+                id: extractSimpleId(workItemGid),
+                diff: editPlan.diff,
+                diff_truncated: editPlan.diff_truncated,
+                description: editPlan.after,
+                note: 'Nothing was saved. Applying the edits reads the description again and matches the fragments against what it holds then.',
+              };
+            }
+            if (editPlan) updateInput.descriptionWidget = { description: editPlan.after };
 
             if (assigneeIds !== undefined) {
               updateInput.assigneesWidget = { assigneeIds: toGids(assigneeIds, 'User') };
@@ -1273,6 +1300,18 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
 
             const updatedWorkItem = response.workItemUpdate.workItem;
 
+            // A saved description that differs from the edited one means a concurrent change
+            // reached GitLab; it is reported, never repaired by writing again.
+            let editNotice: Record<string, string> = {};
+            if (editPlan) {
+              editNotice = { note: DESCRIPTION_RACE_NOTE };
+              // UPDATE_WORK_ITEM selects the description at the top level, not in the widget.
+              if ((updatedWorkItem.description ?? '') !== editPlan.after)
+                editNotice.descriptionWarning =
+                  'GitLab saved a description that differs from the edited one, so another change reached it at the same time; read the work item and check its description.';
+            }
+            const withEditNotice = <T extends object>(result: T) => ({ ...result, ...editNotice });
+
             // Step 2: Apply linked items via follow-up mutation if requested
             // GitLab API does NOT support linkedItemsWidget on WorkItemUpdateInput
             // so we must apply it via a separate workItemAddLinkedItems mutation
@@ -1294,7 +1333,7 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
                   const cleanedResult = cleanWorkItemResponse(
                     updatedWorkItem as unknown as GitLabWorkItem,
                   );
-                  return {
+                  return withEditNotice({
                     ...cleanedResult,
                     _warning: {
                       message: 'Work item updated successfully, but linked item could not be added',
@@ -1306,13 +1345,15 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
                         },
                       },
                     },
-                  };
+                  });
                 }
 
                 if (linkResponse.workItemAddLinkedItems?.workItem) {
                   // Return work item with linked items applied
-                  return cleanWorkItemResponse(
-                    linkResponse.workItemAddLinkedItems.workItem as unknown as GitLabWorkItem,
+                  return withEditNotice(
+                    cleanWorkItemResponse(
+                      linkResponse.workItemAddLinkedItems.workItem as unknown as GitLabWorkItem,
+                    ),
                   );
                 }
 
@@ -1320,7 +1361,7 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
                 const cleanedResult = cleanWorkItemResponse(
                   updatedWorkItem as unknown as GitLabWorkItem,
                 );
-                return {
+                return withEditNotice({
                   ...cleanedResult,
                   _warning: {
                     message: 'Work item updated successfully, but linked item could not be added',
@@ -1332,13 +1373,13 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
                       },
                     },
                   },
-                };
+                });
               } catch (linkError) {
                 // Link failed with exception - return update result with warning
                 const cleanedResult = cleanWorkItemResponse(
                   updatedWorkItem as unknown as GitLabWorkItem,
                 );
-                return {
+                return withEditNotice({
                   ...cleanedResult,
                   _warning: {
                     message: 'Work item updated successfully, but linked item could not be added',
@@ -1353,11 +1394,13 @@ export const workitemsToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
                       },
                     },
                   },
-                };
+                });
               }
             }
 
-            return cleanWorkItemResponse(updatedWorkItem as unknown as GitLabWorkItem);
+            return withEditNotice(
+              cleanWorkItemResponse(updatedWorkItem as unknown as GitLabWorkItem),
+            );
           }
 
           case 'delete': {

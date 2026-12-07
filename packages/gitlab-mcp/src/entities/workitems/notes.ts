@@ -151,8 +151,8 @@ function closesFence(line: string, fence: string): boolean {
   return close?.[0] === fence[0] && close.length >= fence.length;
 }
 
-/** A command line outside every code fence GitLab's Markdown parser would see. */
-function markdownQuickActionLine(lines: string[]): string | undefined {
+/** The command lines outside every code fence GitLab's Markdown parser would see. */
+function* markdownQuickActionLines(lines: string[]): Generator<string> {
   // Blocks before the first container are parsed before it is seen. Where a container ends
   // depends on the paragraph around it (an open tag cannot interrupt one), and an end placed
   // too early turns a closing fence into an opener, so no fence after it is trusted.
@@ -165,9 +165,8 @@ function markdownQuickActionLine(lines: string[]): string | undefined {
     }
     if (fencesTrusted && PREFIXLESS_CONTAINER.test(line)) fencesTrusted = false;
     fence = fencesTrusted ? openedFence(line) : undefined;
-    if (fence === undefined && COMMAND.test(line)) return line;
+    if (fence === undefined && COMMAND.test(line)) yield line;
   }
-  return undefined;
 }
 
 /** indexOf for searches whose start never decreases, so each character is passed once. */
@@ -262,7 +261,7 @@ function patternSkipEnd(
  * command. Ruby's ^ and $ break lines only at LF. The closers of each skip are collected
  * once, so an opener without one costs a lookup instead of a scan of the rest of the text.
  */
-function patternQuickActionLine(body: string): string | undefined {
+function* patternQuickActionLines(body: string): Generator<string> {
   const closers = patternClosers(body);
   const openGt = forwardIndex(body, '>');
   for (let p = 0; p < body.length;) {
@@ -270,17 +269,18 @@ function patternQuickActionLine(body: string): string | undefined {
     if (skipEnd >= 0) {
       p = skipEnd;
     } else if ((p === 0 || body[p - 1] === '\n') && COMMAND.test(body.slice(p, p + 2))) {
-      const end = body.indexOf('\n', p);
-      return body.slice(p, end < 0 ? body.length : end);
+      const start = p;
+      const end = body.indexOf('\n', start);
+      p = end < 0 ? body.length : end;
+      yield body.slice(start, p);
     } else {
       p++;
     }
   }
-  return undefined;
 }
 
 /** The syntaxes the instance may use; both when its version is unknown. */
-function instanceQuickActionSyntaxes(): QuickActionSyntax[] {
+export function instanceQuickActionSyntaxes(): QuickActionSyntax[] {
   const version = currentInstance()?.version;
   if (!version || version === 'unknown') return ['markdown', 'patterns'];
   return [parseVersion(version) >= parseVersion('16.7') ? 'markdown' : 'patterns'];
@@ -292,16 +292,19 @@ function instanceQuickActionSyntaxes(): QuickActionSyntax[] {
  * commands, so a note is refused rather than acted on.
  */
 export function quickActionLine(body: string, syntaxes: QuickActionSyntax[]): string | undefined {
+  for (const line of quickActionLines(body, syntaxes)) return line;
+  return undefined;
+}
+
+/** Every line GitLab would run as a quick action under any of the syntaxes, in text order per syntax. */
+export function* quickActionLines(body: string, syntaxes: QuickActionSyntax[]): Generator<string> {
   // Both extractors start with content.delete!("\r"), so a CR joins the text around it.
   const text = body.replaceAll('\r', '');
   for (const syntax of syntaxes) {
-    const line =
-      syntax === 'markdown'
-        ? markdownQuickActionLine(text.split('\n'))
-        : patternQuickActionLine(text);
-    if (line !== undefined) return line;
+    yield* syntax === 'markdown'
+      ? markdownQuickActionLines(text.split('\n'))
+      : patternQuickActionLines(text);
   }
-  return undefined;
 }
 
 function refuseQuickActions(body: string): void {

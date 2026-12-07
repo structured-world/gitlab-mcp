@@ -75,14 +75,14 @@ function occurrences(text: string, needle: string): number[] {
  * edit replaces all of its occurrences; an edit that changes nothing, a missing or
  * ambiguous match and two edits touching the same text are refused with the edit's index.
  */
-function locate(text: string, edits: readonly TextEdit[]): Match[] {
+function locate(text: string, edits: readonly TextEdit[], subject: string): Match[] {
   const matches: Match[] = [];
   edits.forEach((edit, index) => {
     if (edit.old_text.length === 0) throw new EditError(index, 'old_text is empty');
     if (edit.old_text === edit.new_text)
       throw new EditError(index, 'new_text equals old_text, so the edit changes nothing');
     const found = occurrences(text, edit.old_text);
-    if (found.length === 0) throw new EditError(index, 'old_text was not found in the file');
+    if (found.length === 0) throw new EditError(index, `old_text was not found in ${subject}`);
     if (found.length > 1 && !edit.replace_all)
       throw new EditError(
         index,
@@ -245,15 +245,16 @@ function unifiedDiff(
  * Apply edits to a file's text. Every edit is located in the original text; the text
  * between matches is copied as it is, so line endings, indentation and the final newline
  * stay byte for byte. A result over {@link EDIT_MAX_FILE_BYTES} throws EditTooLargeError.
- * The diff takes at most `diffLimit` bytes.
+ * The diff takes at most `diffLimit` bytes; `subject` names the text in refusals.
  */
 export function applyEdits(
   path: string,
   text: string,
   edits: readonly TextEdit[],
   diffLimit: number = DIFF_MAX_BYTES,
+  subject = 'the file',
 ): EditResult {
-  const matches = locate(text, edits);
+  const matches = locate(text, edits, subject);
   assertResultSize(text, edits, matches);
   const replacements = edits.map(() => 0);
   const oldStarts = lineStarts(text);

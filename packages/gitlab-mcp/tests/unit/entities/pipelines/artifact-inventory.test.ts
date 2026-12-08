@@ -271,9 +271,9 @@ describe('browse_pipelines artifacts', () => {
     const pipelines = (result: Record<string, unknown>) =>
       (result.downstream as Array<{ pipeline_id: string }>).map((target) => target.pipeline_id);
     expect(pipelines(await inventory({ downstream_targets: true }))).toEqual(['301']);
-    expect(
-      pipelines(await inventory({ downstream_targets: true, include_retried: true })),
-    ).toEqual(['300', '301']);
+    expect(pipelines(await inventory({ downstream_targets: true, include_retried: true }))).toEqual(
+      ['300', '301'],
+    );
   });
 
   // More trigger jobs than one listing page leaves the downstream list incomplete.

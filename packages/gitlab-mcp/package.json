@@ -511,7 +511,7 @@
       },
       {
         "name": "manage_vulnerability",
-        "description": "Drive the vulnerability state machine (Ultimate).",
+        "description": "Triage vulnerabilities (Ultimate).",
         "category": "Security",
         "tier": "ultimate",
         "readOnly": false

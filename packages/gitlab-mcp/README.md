@@ -105,7 +105,7 @@ for all setup guides.
 
 GitLab exposes hundreds of API operations. Giving each its own MCP tool floods an
 agent's context; a thin API wrapper pushes that complexity back onto the agent. This
-server takes a third path: 61 CQRS tools expose 256 typed
+server takes a third path: 61 CQRS tools expose 258 typed
 actions, with 6 additional helpers for account, connection and settings work.
 The complete catalog contains 67 tools across 27 registry groups.
 This total includes core and account/context tools. Settings expose a different

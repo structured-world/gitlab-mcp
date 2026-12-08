@@ -719,7 +719,7 @@ function getPackageVersion(): string {
 function escapeDocText(text: string): string {
   return text
     .split(/(`[^`]*`)/)
-    .map((part) => (part.startsWith('`') ? part : part.replace(/</g, '&lt;')))
+    .map((part) => (part.startsWith('`') ? part : part.replaceAll('<', '&lt;')))
     .join('');
 }
 
@@ -765,10 +765,7 @@ function generateExportMarkdown(
       const tierInfo = getToolTierInfo(tool.requirements);
       const tierDisplay = tierInfo ? ` ${tierInfo}` : '';
 
-      lines.push(`### ${tool.name}${tierDisplay}`);
-      lines.push('');
-      lines.push(escapeDocText(tool.description));
-      lines.push('');
+      lines.push(`### ${tool.name}${tierDisplay}`, '', escapeDocText(tool.description), '');
 
       // Actions table
       const actions = extractActions(tool.inputSchema);

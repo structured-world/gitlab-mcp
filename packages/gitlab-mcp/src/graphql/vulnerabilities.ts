@@ -11,8 +11,10 @@ import { TypedDocumentNode } from '@graphql-typed-document-node/core';
  * - Mutations: `vulnerabilityDismiss` (id, comment, dismissalReason), `vulnerabilityConfirm`,
  *   `vulnerabilityResolve`, `vulnerabilityRevertToDetected` - each returns `{ vulnerability, errors }`.
  * - Since 17.9 (ee/app/graphql/mutations/vulnerabilities at v17.9.0-ee):
- *   `vulnerabilitiesSeverityOverride` returns `{ vulnerabilities, errors }`, and
- *   `vulnerabilitiesCreateIssue` returns `{ issue, errors }`.
+ *   `vulnerabilitiesSeverityOverride` returns `{ vulnerabilities, errors }`.
+ * - Present in 16.0: `createIssue` (with `confidential`) and `vulnerabilityIssueLinkCreate`,
+ *   which together do what the 17.9 experiment `vulnerabilitiesCreateIssue` does without
+ *   its feature flag (both link through VulnerabilityIssueLinks::BulkCreateService).
  *
  * Vulnerabilities have a far richer GraphQL surface than REST (nested scanner /
  * location / identifiers, state timestamps), so the entity is GraphQL-first.
@@ -247,7 +249,6 @@ export interface VulnIssueTargetsResult {
     userPermissions: { adminVulnerabilityIssueLink: boolean } | null;
   } | null;
   project: {
-    id: string;
     fullPath: string;
     userPermissions: { createIssue: boolean } | null;
   } | null;
@@ -266,7 +267,6 @@ export const VULN_ISSUE_TARGETS: TypedDocumentNode<VulnIssueTargetsResult, VulnI
         }
       }
       project(fullPath: $project) {
-        id
         fullPath
         userPermissions {
           createIssue
@@ -275,7 +275,7 @@ export const VULN_ISSUE_TARGETS: TypedDocumentNode<VulnIssueTargetsResult, VulnI
     }
   `;
 
-// --- Mutation: create an issue linked to a vulnerability (GitLab 17.9+) ---
+// --- Mutation: create a confidential issue (createIssue, present in 16.0) ---
 export interface CreatedVulnIssue {
   id: string;
   iid: string;
@@ -283,18 +283,20 @@ export interface CreatedVulnIssue {
   confidential: boolean | null;
   webUrl: string | null;
   reference: string | null;
-  relatedVulnerabilities: { nodes: ({ id: string } | null)[] | null } | null;
 }
-export interface CreateVulnIssueResult {
-  vulnerabilitiesCreateIssue: { issue: CreatedVulnIssue | null; errors: string[] } | null;
+export interface CreateConfidentialIssueResult {
+  createIssue: { issue: CreatedVulnIssue | null; errors: string[] } | null;
 }
-export interface CreateVulnIssueVars {
-  id: string;
+export interface CreateConfidentialIssueVars {
   project: string;
+  title: string;
 }
-export const CREATE_VULN_ISSUE: TypedDocumentNode<CreateVulnIssueResult, CreateVulnIssueVars> = gql`
-  mutation CreateVulnerabilityIssue($id: VulnerabilityID!, $project: ProjectID!) {
-    vulnerabilitiesCreateIssue(input: { project: $project, vulnerabilityIds: [$id] }) {
+export const CREATE_CONFIDENTIAL_ISSUE: TypedDocumentNode<
+  CreateConfidentialIssueResult,
+  CreateConfidentialIssueVars
+> = gql`
+  mutation CreateConfidentialIssue($project: ID!, $title: String!) {
+    createIssue(input: { projectPath: $project, title: $title, confidential: true }) {
       issue {
         id
         iid
@@ -302,10 +304,31 @@ export const CREATE_VULN_ISSUE: TypedDocumentNode<CreateVulnIssueResult, CreateV
         confidential
         webUrl
         reference(full: true)
-        relatedVulnerabilities {
-          nodes {
-            id
-          }
+      }
+      errors
+    }
+  }
+`;
+
+// --- Mutation: link an issue to a vulnerability (vulnerabilityIssueLinkCreate, 16.0) ---
+export interface LinkVulnIssueResult {
+  vulnerabilityIssueLinkCreate: {
+    issueLinks: ({ id: string; linkType: string; issue: { id: string } | null } | null)[] | null;
+    errors: string[];
+  } | null;
+}
+export interface LinkVulnIssueVars {
+  issue: string;
+  id: string;
+}
+export const LINK_VULN_ISSUE: TypedDocumentNode<LinkVulnIssueResult, LinkVulnIssueVars> = gql`
+  mutation LinkVulnerabilityIssue($issue: IssueID!, $id: VulnerabilityID!) {
+    vulnerabilityIssueLinkCreate(input: { issueId: $issue, vulnerabilityIds: [$id] }) {
+      issueLinks {
+        id
+        linkType
+        issue {
+          id
         }
       }
       errors

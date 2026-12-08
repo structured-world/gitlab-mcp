@@ -147,15 +147,13 @@ export const securityToolRegistry: ToolRegistry = new Map<string, EnhancedToolDe
     {
       name: 'manage_vulnerability',
       description:
-        'Triage vulnerabilities (Ultimate). Actions: dismiss (with optional dismissal_reason + comment), confirm (genuine finding), resolve (fixed), revert (back to detected), update_severity (override the severity with a required comment), create_issue (a confidential issue in project_id linked to the finding; never retried, a failure says whether an issue may exist). Related: browse_vulnerabilities to discover vulnerability IDs.',
+        'Triage vulnerabilities (Ultimate). Actions: dismiss (with optional dismissal_reason + comment), confirm (genuine finding), resolve (fixed), revert (back to detected), update_severity (override the severity with a required comment), create_issue (a confidential issue in project_id linked to the finding; never retried, a failure names the issue that may exist). Related: browse_vulnerabilities to discover vulnerability IDs.',
       inputSchema: z.toJSONSchema(ManageVulnerabilitySchema),
       requirements: {
         default: ULTIMATE_REQ,
-        // vulnerabilitiesSeverityOverride and vulnerabilitiesCreateIssue appeared in 17.9.
-        actions: {
-          update_severity: { ...ULTIMATE_REQ, minVersion: '17.9' },
-          create_issue: { ...ULTIMATE_REQ, minVersion: '17.9' },
-        },
+        // vulnerabilitiesSeverityOverride appeared in 17.9; create_issue composes mutations
+        // present in 16.0.
+        actions: { update_severity: { ...ULTIMATE_REQ, minVersion: '17.9' } },
       },
       gate: { envVar: 'USE_SECURITY', defaultValue: true },
       handler: async (args: unknown): Promise<unknown> => {

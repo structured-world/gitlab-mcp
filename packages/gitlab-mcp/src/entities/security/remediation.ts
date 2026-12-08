@@ -1,7 +1,8 @@
 import { GraphQLResponseError, type GraphQLClient } from '../../graphql/client';
 import {
-  CREATE_VULN_ISSUE,
+  CREATE_CONFIDENTIAL_ISSUE,
   GET_VULN,
+  LINK_VULN_ISSUE,
   OVERRIDE_VULN_SEVERITY,
   VULN_ISSUE_TARGETS,
   type CreatedVulnIssue,
@@ -23,7 +24,7 @@ const notRun = (error: unknown): error is GraphQLResponseError =>
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** Both mutations are 17.9 experiments, so the schema, not only the release, decides. */
+/** The severity override appeared in 17.9, so the schema, not only the release, decides. */
 function assertMutation(name: string, nothing: string): void {
   if (!graphqlSupports('Mutation', name)) {
     throw new Error(
@@ -115,15 +116,18 @@ const describeIssue = (issue: CreatedVulnIssue, project: string) => ({
   project,
 });
 
+/** GitLab's own title for an issue created from findings: it carries none of their details. */
+const ISSUE_TITLE = 'Investigate vulnerabilities';
+
 /**
- * Create an issue in a project and link it to the vulnerability. GitLab creates the issue
- * before it checks the link, so the permissions are read first and nothing is created
- * when either is missing; an uncertain outcome is reported, never retried.
+ * Create a confidential issue in a project and link it to the vulnerability, as GitLab's
+ * own "create issue" does, from mutations every supported release has. Both permissions are
+ * read first, so a refusal creates nothing; past that point every failure names the issue
+ * that may exist, and nothing is retried.
  */
 export async function createIssue(client: GraphQLClient, input: CreateIssueInput) {
   const id = vulnerabilityGid(input.vulnerability_id);
   const label = `vulnerability ${input.vulnerability_id}`;
-  assertMutation('vulnerabilitiesCreateIssue', 'Nothing was created');
 
   const path = await projectPath(input.project_id);
   const targets = await client.request(VULN_ISSUE_TARGETS, { id, project: path });
@@ -145,46 +149,64 @@ export async function createIssue(client: GraphQLClient, input: CreateIssueInput
     throw new Error(`You may not create issues in ${project}. Nothing was created`);
   }
 
-  // A confidential issue titled "Investigate vulnerabilities" is what GitLab creates.
-  const orphan = `An unlinked confidential issue titled "Investigate vulnerabilities" may have been created in ${project}; check its issues before trying again`;
+  const issue = await createConfidentialIssue(client, project, label);
+  const created = describeIssue(issue, project);
+  const name = `${created.reference ?? '#' + issue.iid} (${created.web_url ?? project})`;
+  const unlinked = (reason: string, error?: unknown) =>
+    new Error(
+      `GitLab created issue ${name} but did not confirm its link to ${label}${reason}. Check the vulnerability's linked issues and link this one instead of creating another`,
+      error === undefined ? undefined : { cause: error },
+    );
+
   let payload;
   try {
-    payload = (await client.request(CREATE_VULN_ISSUE, { id, project: targets.project.id }))
-      .vulnerabilitiesCreateIssue;
+    payload = (await client.request(LINK_VULN_ISSUE, { issue: issue.id, id }))
+      .vulnerabilityIssueLinkCreate;
   } catch (error) {
-    if (notRun(error)) {
-      throw new Error(`GitLab rejected the issue: ${messageOf(error)}. Nothing was created`, {
-        cause: error,
-      });
-    }
-    // Before 18.0 the new_issue_attachment_from_vulnerability_bulk_action flag is off by
-    // default, and GitLab then refuses the mutation before creating anything.
-    const flag = instanceAtLeast('18.0')
-      ? ''
-      : '. GitLab also refuses it while the new_issue_attachment_from_vulnerability_bulk_action feature flag is off';
-    throw new Error(
-      `GitLab did not confirm an issue for ${label} (${messageOf(error)}). ${orphan}${flag}`,
-      { cause: error },
-    );
+    throw unlinked(` (${messageOf(error)})`, error);
   }
-  if (!payload) {
-    throw new Error(`GitLab returned no result for the issue of ${label}. ${orphan}`);
-  }
-  const { issue } = payload;
-  if (!issue) {
-    const reason = payload.errors.length > 0 ? `: ${payload.errors.join(', ')}` : '';
-    throw new Error(`GitLab did not link an issue to ${label}${reason}. ${orphan}`);
-  }
-  const created = describeIssue(issue, project);
-  const linked = issue.relatedVulnerabilities?.nodes?.some((node) => node?.id === id) === true;
+  if (!payload) throw unlinked(': GitLab returned no result');
+  const linked = payload.issueLinks?.some((link) => link?.issue?.id === issue.id) === true;
   if (!linked) {
-    throw new Error(
-      `GitLab created issue ${created.reference ?? '#' + issue.iid} (${created.web_url ?? project}) but does not show it linked to ${label}. Link it before creating another`,
-    );
+    throw unlinked(payload.errors.length > 0 ? `: ${payload.errors.join(', ')}` : '');
   }
   return {
     vulnerability_id: input.vulnerability_id,
     issue: created,
     ...(payload.errors.length > 0 && { warnings: payload.errors }),
   };
+}
+
+/** Create the confidential issue; GitLab reports a refused one in errors and saves nothing. */
+async function createConfidentialIssue(
+  client: GraphQLClient,
+  project: string,
+  label: string,
+): Promise<CreatedVulnIssue> {
+  const maybe = `An issue titled "${ISSUE_TITLE}" may have been created in ${project}; check its issues before trying again`;
+  let payload;
+  try {
+    payload = (await client.request(CREATE_CONFIDENTIAL_ISSUE, { project, title: ISSUE_TITLE }))
+      .createIssue;
+  } catch (error) {
+    if (notRun(error)) {
+      throw new Error(`GitLab rejected the issue: ${messageOf(error)}. Nothing was created`, {
+        cause: error,
+      });
+    }
+    throw new Error(
+      `GitLab did not confirm the issue for ${label} (${messageOf(error)}). ${maybe}`,
+      {
+        cause: error,
+      },
+    );
+  }
+  if (!payload) {
+    throw new Error(`GitLab returned no result for the issue of ${label}. ${maybe}`);
+  }
+  if (!payload.issue) {
+    const reason = payload.errors.length > 0 ? payload.errors.join(', ') : 'no reason given';
+    throw new Error(`GitLab did not create the issue for ${label}: ${reason}. Nothing was created`);
+  }
+  return payload.issue;
 }

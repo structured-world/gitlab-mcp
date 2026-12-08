@@ -1,7 +1,8 @@
 import { securityToolRegistry } from '../../../../src/entities/security/registry';
 import {
-  CREATE_VULN_ISSUE,
+  CREATE_CONFIDENTIAL_ISSUE,
   GET_VULN,
+  LINK_VULN_ISSUE,
   OVERRIDE_VULN_SEVERITY,
   VULN_ISSUE_TARGETS,
 } from '../../../../src/graphql/vulnerabilities';
@@ -200,37 +201,43 @@ describe('manage_vulnerability update_severity', () => {
 describe('manage_vulnerability create_issue', () => {
   const create = (projectId = 'security/triage') =>
     manage({ action: 'create_issue', vulnerability_id: 5, project_id: projectId });
-  const ISSUE_PROJECT_GID = 'gid://gitlab/Project/9';
+  const ISSUE_GID = 'gid://gitlab/Issue/77';
   const targets = (overrides: Record<string, unknown> = {}) => ({
     vulnerability: { id: VULN_GID, userPermissions: { adminVulnerabilityIssueLink: true } },
-    project: {
-      id: ISSUE_PROJECT_GID,
-      fullPath: 'security/triage',
-      userPermissions: { createIssue: true },
-    },
+    project: { fullPath: 'security/triage', userPermissions: { createIssue: true } },
     ...overrides,
   });
-  const issue = (related: unknown = { nodes: [{ id: VULN_GID }] }) => ({
-    id: 'gid://gitlab/Issue/77',
+  const issue = {
+    id: ISSUE_GID,
     iid: '12',
     title: 'Investigate vulnerabilities',
     confidential: true,
     webUrl: 'https://gitlab.example.com/security/triage/-/issues/12',
     reference: 'security/triage#12',
-    relatedVulnerabilities: related,
+  };
+  const created = (value: unknown = issue) => ({ createIssue: { issue: value, errors: [] } });
+  const link = (errors: string[] = [], issueLinks: unknown = [{ issue: { id: ISSUE_GID } }]) => ({
+    vulnerabilityIssueLinkCreate: { issueLinks, errors },
   });
+  const UNLINKED =
+    'GitLab created issue security/triage#12 (https://gitlab.example.com/security/triage/-/issues/12) but did not confirm its link to vulnerability 5';
 
   // The vulnerability lives in team/app; the issue goes to the project the caller named.
-  it('creates a confidential issue in another project and returns its identity', async () => {
+  it('creates a confidential issue in another project, links it and returns it', async () => {
     mockClient.request
       .mockResolvedValueOnce(targets())
-      .mockResolvedValueOnce({ vulnerabilitiesCreateIssue: { issue: issue(), errors: [] } });
+      .mockResolvedValueOnce(created())
+      .mockResolvedValueOnce(link());
 
     const result = await create();
 
     expect(mockClient.request.mock.calls).toEqual([
       [VULN_ISSUE_TARGETS, { id: VULN_GID, project: 'security/triage' }],
-      [CREATE_VULN_ISSUE, { id: VULN_GID, project: ISSUE_PROJECT_GID }],
+      [
+        CREATE_CONFIDENTIAL_ISSUE,
+        { project: 'security/triage', title: 'Investigate vulnerabilities' },
+      ],
+      [LINK_VULN_ISSUE, { issue: ISSUE_GID, id: VULN_GID }],
     ]);
     expect(result).toEqual({
       vulnerability_id: 5,
@@ -251,7 +258,8 @@ describe('manage_vulnerability create_issue', () => {
     mockGet.mockResolvedValueOnce({ path_with_namespace: 'security/triage' });
     mockClient.request
       .mockResolvedValueOnce(targets())
-      .mockResolvedValueOnce({ vulnerabilitiesCreateIssue: { issue: issue(), errors: [] } });
+      .mockResolvedValueOnce(created())
+      .mockResolvedValueOnce(link());
 
     await create('9');
 
@@ -262,15 +270,16 @@ describe('manage_vulnerability create_issue', () => {
     });
   });
 
-  it('keeps warnings GitLab reports next to a linked issue', async () => {
-    mockClient.request.mockResolvedValueOnce(targets()).mockResolvedValueOnce({
-      vulnerabilitiesCreateIssue: { issue: issue(), errors: ['Link already exists'] },
-    });
+  it('keeps warnings GitLab reports next to a confirmed link', async () => {
+    mockClient.request
+      .mockResolvedValueOnce(targets())
+      .mockResolvedValueOnce(created())
+      .mockResolvedValueOnce(link(['Link already exists']));
     await expect(create()).resolves.toMatchObject({ warnings: ['Link already exists'] });
   });
 
-  // GitLab creates the issue before it checks the vulnerability, so every refusal it could
-  // make after creating is made here first, and nothing is created.
+  // The link is made after the issue exists, so every refusal GitLab could make there is
+  // made here first, and nothing is created.
   it.each([
     [
       'a vulnerability the caller cannot read',
@@ -294,13 +303,7 @@ describe('manage_vulnerability create_issue', () => {
     ],
     [
       'a project the caller may not create issues in',
-      {
-        project: {
-          id: ISSUE_PROJECT_GID,
-          fullPath: 'security/triage',
-          userPermissions: { createIssue: false },
-        },
-      },
+      { project: { fullPath: 'security/triage', userPermissions: { createIssue: false } } },
       'You may not create issues in security/triage. Nothing was created',
     ],
   ])('refuses %s before creating anything', async (_case, overrides, message) => {
@@ -309,112 +312,123 @@ describe('manage_vulnerability create_issue', () => {
     expect(docs()).toEqual([VULN_ISSUE_TARGETS]);
   });
 
-  it('refuses before any request when the schema has no issue creation mutation', async () => {
+  // createIssue and vulnerabilityIssueLinkCreate are in every supported release, so the
+  // action does not depend on the 17.9 experiment or its feature flag.
+  it('does not depend on the vulnerabilitiesCreateIssue experiment', async () => {
     mockSupports.mockImplementation(
       (type, field) => !(type === 'Mutation' && field === 'vulnerabilitiesCreateIssue'),
     );
-    await expect(create()).rejects.toThrow(
-      'no vulnerabilitiesCreateIssue mutation in its GraphQL schema',
-    );
-    expect(mockClient.request).not.toHaveBeenCalled();
-    expect(mockGet).not.toHaveBeenCalled();
+    mockClient.request
+      .mockResolvedValueOnce(targets())
+      .mockResolvedValueOnce(created())
+      .mockResolvedValueOnce(link());
+    await expect(create()).resolves.toMatchObject({ issue: { iid: '12' } });
   });
 
-  it('reports a request GitLab did not run as nothing created', async () => {
+  it('reports an issue request GitLab did not run as nothing created', async () => {
     mockClient.request
       .mockResolvedValueOnce(targets())
       .mockRejectedValueOnce(new GraphQLResponseError(['Field is not defined'], null));
     await expect(create()).rejects.toThrow(
       'GitLab rejected the issue: GraphQL errors: Field is not defined. Nothing was created',
     );
+    expect(docs()).toEqual([VULN_ISSUE_TARGETS, CREATE_CONFIDENTIAL_ISSUE]);
   });
 
-  // Uncertain outcomes may have left an issue behind: they name where to look and are
-  // never retried.
+  it.each([
+    [['Title is too long'], 'vulnerability 5: Title is too long. Nothing was created'],
+    [[], 'vulnerability 5: no reason given. Nothing was created'],
+  ])('reports an issue GitLab refused with %j as nothing created', async (errors, text) => {
+    mockClient.request
+      .mockResolvedValueOnce(targets())
+      .mockResolvedValueOnce({ createIssue: { issue: null, errors } });
+    await expect(create()).rejects.toThrow(`GitLab did not create the issue for ${text}`);
+    expect(docs()).toEqual([VULN_ISSUE_TARGETS, CREATE_CONFIDENTIAL_ISSUE]);
+  });
+
+  // An uncertain issue creation may have left an issue behind: it names where to look, and
+  // neither the issue nor the link is attempted again.
   it.each([
     [
       'a field error after GitLab ran the mutation',
-      new GraphQLResponseError(['The resource that you are attempting to access does not exist'], {
-        vulnerabilitiesCreateIssue: null,
-      }),
+      new GraphQLResponseError(['Your issue has been recognized as spam'], { createIssue: null }),
     ],
     ['a lost connection', new Error('GraphQL request failed: 502 Bad Gateway')],
     ['a rejection that is not an Error', 'socket hang up'],
-  ])('reports %s as uncertain and does not retry', async (_case, error) => {
+  ])('reports %s while creating the issue as uncertain', async (_case, error) => {
     mockClient.request.mockResolvedValueOnce(targets()).mockRejectedValueOnce(error);
     await expect(create()).rejects.toThrow(
-      'An unlinked confidential issue titled "Investigate vulnerabilities" may have been created in security/triage; check its issues before trying again',
+      'An issue titled "Investigate vulnerabilities" may have been created in security/triage; check its issues before trying again',
     );
-    expect(docs()).toEqual([VULN_ISSUE_TARGETS, CREATE_VULN_ISSUE]);
+    expect(docs()).toEqual([VULN_ISSUE_TARGETS, CREATE_CONFIDENTIAL_ISSUE]);
   });
 
-  it('names the feature flag that refuses the mutation before GitLab 18.0', async () => {
-    mockAtLeast.mockReturnValue(false);
+  it('reports a missing issue payload as uncertain', async () => {
     mockClient.request
       .mockResolvedValueOnce(targets())
-      .mockRejectedValueOnce(
-        new GraphQLResponseError(['not available'], { vulnerabilitiesCreateIssue: null }),
-      );
+      .mockResolvedValueOnce({ createIssue: null });
     await expect(create()).rejects.toThrow(
-      'new_issue_attachment_from_vulnerability_bulk_action feature flag is off',
+      'GitLab returned no result for the issue of vulnerability 5. An issue titled',
     );
-    expect(mockAtLeast).toHaveBeenCalledWith('18.0');
+  });
+
+  // Once the issue exists, a failed or unconfirmed link names that issue, so the caller links
+  // it rather than creating another, and nothing is retried.
+  it.each([
+    ['refused', link(['Issue link already exists'], null), ': Issue link already exists.'],
+    ['returned without a link', link([], []), '. Check'],
+    [
+      'returned with a link to another issue',
+      link([], [{ issue: { id: 'gid://gitlab/Issue/8' } }]),
+      '. Check',
+    ],
+    ['returned without links', link([], null), '. Check'],
+    ['returned no result', { vulnerabilityIssueLinkCreate: null }, ': GitLab returned no result.'],
+  ])('names the created issue when the link is %s', async (_case, answer, reason) => {
+    mockClient.request
+      .mockResolvedValueOnce(targets())
+      .mockResolvedValueOnce(created())
+      .mockResolvedValueOnce(answer);
+    await expect(create()).rejects.toThrow(`${UNLINKED}${reason}`);
+    expect(docs()).toEqual([VULN_ISSUE_TARGETS, CREATE_CONFIDENTIAL_ISSUE, LINK_VULN_ISSUE]);
   });
 
   it.each([
     [
-      ['Could not create issue links'],
-      'vulnerability 5: Could not create issue links. An unlinked',
+      'a field error',
+      new GraphQLResponseError(['The resource that you are attempting to access does not exist'], {
+        vulnerabilityIssueLinkCreate: null,
+      }),
     ],
-    [[], 'vulnerability 5. An unlinked'],
-  ])('reports %j without an issue as a possibly unlinked issue', async (errors, text) => {
-    mockClient.request.mockResolvedValueOnce(targets()).mockResolvedValueOnce({
-      vulnerabilitiesCreateIssue: { issue: null, errors },
-    });
-    await expect(create()).rejects.toThrow(`GitLab did not link an issue to ${text}`);
-  });
-
-  it('reports a missing payload as uncertain', async () => {
+    ['a lost connection', new Error('GraphQL request failed: 502 Bad Gateway')],
+  ])('names the created issue when linking fails with %s', async (_case, error) => {
     mockClient.request
       .mockResolvedValueOnce(targets())
-      .mockResolvedValueOnce({ vulnerabilitiesCreateIssue: null });
+      .mockResolvedValueOnce(created())
+      .mockRejectedValueOnce(error);
     await expect(create()).rejects.toThrow(
-      'GitLab returned no result for the issue of vulnerability 5. An unlinked confidential issue',
+      `${UNLINKED} (${error.message}). Check the vulnerability's linked issues and link this one instead of creating another`,
     );
-  });
-
-  it.each([
-    ['another vulnerability', { nodes: [{ id: 'gid://gitlab/Vulnerability/6' }] }],
-    ['no readable vulnerabilities', null],
-  ])('names the created issue when it is linked to %s', async (_case, related) => {
-    mockClient.request.mockResolvedValueOnce(targets()).mockResolvedValueOnce({
-      vulnerabilitiesCreateIssue: { issue: issue(related), errors: [] },
-    });
-    await expect(create()).rejects.toThrow(
-      'GitLab created issue security/triage#12 (https://gitlab.example.com/security/triage/-/issues/12) but does not show it linked to vulnerability 5. Link it before creating another',
-    );
+    expect(docs()).toEqual([VULN_ISSUE_TARGETS, CREATE_CONFIDENTIAL_ISSUE, LINK_VULN_ISSUE]);
   });
 
   it('names an unlinked issue by its IID and project when GitLab omits its reference', async () => {
-    mockClient.request.mockResolvedValueOnce(targets()).mockResolvedValueOnce({
-      vulnerabilitiesCreateIssue: {
-        issue: { ...issue({ nodes: [] }), reference: null, webUrl: null },
-        errors: [],
-      },
-    });
+    mockClient.request
+      .mockResolvedValueOnce(targets())
+      .mockResolvedValueOnce(created({ ...issue, reference: null, webUrl: null }))
+      .mockResolvedValueOnce(link([], []));
     await expect(create()).rejects.toThrow(
-      'GitLab created issue #12 (security/triage) but does not show it linked to vulnerability 5',
+      'GitLab created issue #12 (security/triage) but did not confirm its link to vulnerability 5',
     );
   });
 });
 
 describe('manage_vulnerability requirements', () => {
-  it('needs GitLab 17.9 for the severity override and linked issues only', () => {
+  it('needs GitLab 17.9 for the severity override only', () => {
     const requirements = securityToolRegistry.get('manage_vulnerability')!.requirements!;
     expect(requirements.default).toEqual({ tier: 'ultimate', notes: 'Vulnerability Management' });
     expect(requirements.actions).toEqual({
       update_severity: expect.objectContaining({ tier: 'ultimate', minVersion: '17.9' }),
-      create_issue: expect.objectContaining({ tier: 'ultimate', minVersion: '17.9' }),
     });
   });
 });

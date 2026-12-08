@@ -2,6 +2,7 @@ import * as z from 'zod';
 import { BrowseVulnerabilitiesSchema } from './schema-readonly';
 import { ManageScanProfileSchema, ManageVulnerabilitySchema } from './schema';
 import { attachScanProfile } from './scan-profiles';
+import { createIssue, updateSeverity, vulnerabilityGid } from './remediation';
 import { ToolRegistry, EnhancedToolDefinition } from '../../types';
 import { assertActionAllowed } from '../utils';
 import { ConnectionManager } from '../../services/ConnectionManager';
@@ -22,8 +23,6 @@ import {
 // Vulnerability Management is Ultimate-tier; the capability gate hides the tool on
 // lower tiers.
 const ULTIMATE_REQ = { tier: 'ultimate', notes: 'Vulnerability Management' } as const;
-
-const vulnerabilityGid = (id: number): string => `gid://gitlab/Vulnerability/${id}`;
 
 /** Build the shared GraphQL list filter variables from the parsed input. */
 function listVars(input: {
@@ -65,7 +64,7 @@ function unwrapVuln(
  * Security tools registry - 3 CQRS tools.
  *
  * browse_vulnerabilities (Query): list (project/group/instance), get
- * manage_vulnerability (Command): dismiss, confirm, resolve, revert
+ * manage_vulnerability (Command): dismiss, confirm, resolve, revert, update_severity, create_issue
  * manage_scan_profile (Command): attach
  *
  * Backed by the GitLab GraphQL API. Gated behind USE_SECURITY. Ultimate tier - the
@@ -81,7 +80,7 @@ export const securityToolRegistry: ToolRegistry = new Map<string, EnhancedToolDe
       name: 'browse_vulnerabilities',
       projectableActions: ['list'],
       description:
-        'Inspect security vulnerabilities (Ultimate). Actions: list (a project, a group, or the whole instance when neither id is given; filter by state, severity, report_type), get (a single vulnerability by ID with full detail). Related: manage_vulnerability to dismiss, confirm, resolve, or revert findings.',
+        'Inspect security vulnerabilities (Ultimate). Actions: list (a project, a group, or the whole instance when neither id is given; filter by state, severity, report_type), get (a single vulnerability by ID with full detail). Related: manage_vulnerability to triage findings, override their severity or create linked issues.',
       inputSchema: z.toJSONSchema(BrowseVulnerabilitiesSchema),
       requirements: { default: ULTIMATE_REQ },
       gate: { envVar: 'USE_SECURITY', defaultValue: true },
@@ -148,9 +147,14 @@ export const securityToolRegistry: ToolRegistry = new Map<string, EnhancedToolDe
     {
       name: 'manage_vulnerability',
       description:
-        'Drive the vulnerability state machine (Ultimate). Actions: dismiss (with optional dismissal_reason + comment), confirm (genuine finding), resolve (fixed), revert (back to detected). Related: browse_vulnerabilities to discover vulnerability IDs.',
+        'Triage vulnerabilities (Ultimate). Actions: dismiss (with optional dismissal_reason + comment), confirm (genuine finding), resolve (fixed), revert (back to detected), update_severity (override the severity with a required comment), create_issue (a confidential issue in project_id linked to the finding; never retried, a failure names the issue that may exist). Related: browse_vulnerabilities to discover vulnerability IDs.',
       inputSchema: z.toJSONSchema(ManageVulnerabilitySchema),
-      requirements: { default: ULTIMATE_REQ },
+      requirements: {
+        default: ULTIMATE_REQ,
+        // vulnerabilitiesSeverityOverride appeared in 17.9; create_issue composes mutations
+        // present in 16.0.
+        actions: { update_severity: { ...ULTIMATE_REQ, minVersion: '17.9' } },
+      },
       gate: { envVar: 'USE_SECURITY', defaultValue: true },
       handler: async (args: unknown): Promise<unknown> => {
         const input = ManageVulnerabilitySchema.parse(args);
@@ -183,6 +187,12 @@ export const securityToolRegistry: ToolRegistry = new Map<string, EnhancedToolDe
             const res = await client.request(REVERT_VULN, { id });
             return unwrapVuln(res.vulnerabilityRevertToDetected);
           }
+
+          case 'update_severity':
+            return updateSeverity(client, input);
+
+          case 'create_issue':
+            return createIssue(client, input);
 
           /* istanbul ignore next -- unreachable with Zod discriminatedUnion */
           default:

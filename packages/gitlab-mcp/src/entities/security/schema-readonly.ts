@@ -21,8 +21,11 @@ const stateFilter = z
   .array(z.enum(['DETECTED', 'CONFIRMED', 'RESOLVED', 'DISMISSED']))
   .optional()
   .describe('Filter by vulnerability state(s).');
+/** GitLab's VulnerabilitySeverity values. */
+export const SEVERITY_LEVELS = ['INFO', 'UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
+
 const severityFilter = z
-  .array(z.enum(['INFO', 'UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL']))
+  .array(z.enum(SEVERITY_LEVELS))
   .optional()
   .describe('Filter by severity level(s).');
 const reportTypeFilter = z

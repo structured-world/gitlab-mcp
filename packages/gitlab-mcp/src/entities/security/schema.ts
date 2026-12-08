@@ -1,14 +1,14 @@
 import { z } from 'zod';
 import { flexibleBoolean, requiredId } from '../utils';
-import { vulnerabilityIdField } from './schema-readonly';
+import { SEVERITY_LEVELS, vulnerabilityIdField } from './schema-readonly';
 
 // ============================================================================
 // manage_vulnerability - CQRS Command Tool (discriminated union schema)
-// Actions: dismiss, confirm, resolve, revert
+// Actions: dismiss, confirm, resolve, revert, update_severity, create_issue
 //
 // Drives the vulnerability state machine via the GitLab GraphQL mutations
-// (vulnerabilityDismiss / Confirm / Resolve / RevertToDetected). Ultimate tier.
-// Gated behind USE_SECURITY.
+// (vulnerabilityDismiss / Confirm / Resolve / RevertToDetected), overrides severity
+// and creates linked remediation issues. Ultimate tier. Gated behind USE_SECURITY.
 // ============================================================================
 
 // --- Action: dismiss ---
@@ -52,12 +52,42 @@ const RevertSchema = z.object({
   vulnerability_id: vulnerabilityIdField,
 });
 
+// --- Action: update_severity ---
+const UpdateSeveritySchema = z.object({
+  action: z
+    .literal('update_severity')
+    .describe('Override the severity of a vulnerability; GitLab records the reason on it'),
+  vulnerability_id: vulnerabilityIdField,
+  severity: z.enum(SEVERITY_LEVELS).describe('New severity of the vulnerability.'),
+  comment: z
+    .string()
+    .trim()
+    .min(1)
+    .max(50_000)
+    .describe('Why the severity changes (required, at most 50,000 characters).'),
+});
+
+// --- Action: create_issue ---
+const CreateIssueSchema = z.object({
+  action: z
+    .literal('create_issue')
+    .describe(
+      'Create a confidential issue in a project and link it to the vulnerability. GitLab gives the issue a generic title, so the finding details stay out of it',
+    ),
+  vulnerability_id: vulnerabilityIdField,
+  project_id: requiredId.describe(
+    "Project to create the issue in (path or ID). It may differ from the vulnerability's project.",
+  ),
+});
+
 // --- Discriminated union combining all actions ---
 export const ManageVulnerabilitySchema = z.discriminatedUnion('action', [
   DismissSchema,
   ConfirmSchema,
   ResolveSchema,
   RevertSchema,
+  UpdateSeveritySchema,
+  CreateIssueSchema,
 ]);
 
 export type ManageVulnerabilityInput = z.infer<typeof ManageVulnerabilitySchema>;

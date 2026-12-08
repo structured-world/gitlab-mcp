@@ -241,7 +241,7 @@ directory, while a title containing `/` supplies the full destination path.
 | Tool | Type | Description |
 |------|------|-------------|
 | `browse_vulnerabilities` | Query | List and get vulnerabilities (Ultimate) |
-| `manage_vulnerability` | Command | Dismiss, confirm, resolve, revert vulnerabilities (Ultimate) |
+| `manage_vulnerability` | Command | Dismiss, confirm, resolve, revert vulnerabilities, override severity, create linked issues (Ultimate) |
 | `manage_scan_profile` | Command | Attach GitLab's default scan profile to a project (Ultimate, GitLab 18.9+) |
 
 `manage_scan_profile` attaches GitLab's default profile of one scanner type (`sast`,

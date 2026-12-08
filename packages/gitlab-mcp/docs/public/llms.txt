@@ -1,5 +1,5 @@
 > Advanced GitLab MCP server
-> Provides 67 tools across 27 registry groups: 61 CQRS tools with 256 typed actions and 6 setup helpers
+> Provides 67 tools across 27 registry groups: 61 CQRS tools with 258 typed actions and 6 setup helpers
 
 # Quick Start
 

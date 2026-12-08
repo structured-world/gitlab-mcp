@@ -15,7 +15,7 @@ Pipeline management, job control, logs, individual artifact files, and CI/CD var
 
 | Tool                  | Type    | Purpose                                                             |
 | --------------------- | ------- | ------------------------------------------------------------------- |
-| `browse_pipelines`    | Query   | List pipelines and jobs, read logs and artifact files               |
+| `browse_pipelines`    | Query   | List pipelines and jobs, inventory and read artifacts, read logs    |
 | `manage_pipeline`     | Command | Trigger/retry/cancel pipelines; play/retry/cancel individual jobs   |
 | `browse_variables`    | Query   | List and get CI/CD variables                                        |
 | `manage_variable`     | Command | Create, update, delete variables                                    |
@@ -24,7 +24,7 @@ Pipeline management, job control, logs, individual artifact files, and CI/CD var
 
 ## browse_pipelines
 
-View pipeline status, job details, console output, and individual artifact files.
+View pipeline status, job details, console output, the artifacts a pipeline produced, and individual artifact files.
 
 ### Actions
 
@@ -35,6 +35,7 @@ View pipeline status, job details, console output, and individual artifact files
 | `get` | Get single pipeline details |
 | `jobs` | List jobs in a pipeline |
 | `triggers` | List bridge/trigger jobs in a pipeline |
+| `artifacts` | Inventory the artifacts a pipeline's jobs uploaded, one page of jobs at a time, with how artifact_file reads each one |
 | `schedules` | List pipeline schedule definitions (cron, timezone, ref, next run, owner, active); input and variable values are left out |
 | `job` | Get single job details |
 | `log_sections` | List the sections of a job log (runner steps such as step_script, and custom sections) with line ranges and durations |

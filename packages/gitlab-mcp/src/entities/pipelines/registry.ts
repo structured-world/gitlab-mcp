@@ -19,12 +19,13 @@ import { openTrace } from './trace-open';
 import { grepPipelineLogs, LOG_GREP_BUDGET_MS, sectionOption } from './pipeline-grep';
 import { listLogSections, readSectionLogs } from './job-log-sections';
 import { listPipelineSchedules } from './schedules';
+import { listPipelineArtifacts } from './artifact-inventory';
 import { PIPELINE_RENAME_MIN_VERSION, renamePipeline } from './rename';
 
 /**
  * Pipelines tools registry - 2 CQRS tools replacing 12 individual tools
  *
- * browse_pipelines (Query): list, get, jobs, triggers, schedules, job, log_sections, logs, log_grep, artifact_file, artifact_grep
+ * browse_pipelines (Query): list, get, jobs, triggers, artifacts, schedules, job, log_sections, logs, log_grep, artifact_file, artifact_grep
  * manage_pipeline (Command): create, retry, cancel, rename, play_job, retry_job, cancel_job
  */
 export const pipelinesToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinition>([
@@ -38,7 +39,7 @@ export const pipelinesToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
       name: 'browse_pipelines',
       projectableActions: ['list', 'jobs', 'triggers', 'schedules'],
       description:
-        "Monitor CI/CD pipelines and read job logs or individual artifact files. Actions: list (filter by status/ref/source/username), get (pipeline details), jobs (list pipeline jobs), triggers (bridge/trigger jobs), schedules (pipeline schedule definitions: cron, timezone, ref, next run, owner, active; filter active or inactive; input and variable values left out), job (single job details), log_sections (sections of a job log such as step_script, with line ranges and durations), logs (job console output; section reads within one section), log_grep (RE2 search over a whole job log with context, or within one section; with pipeline_id instead of job_id, searches the failed jobs of a pipeline and its child pipelines in one call, grouped per job; preset 'failures' finds errors without a pattern), artifact_file (bounded UTF-8 text with byte continuation; an archive entry by artifact_path, or a report uploaded through artifacts:reports, such as JUnit XML, by report_type), artifact_grep (RE2 search over one such text artifact file, with context, line numbers and byte offsets for artifact_file). Related: manage_pipeline to trigger/retry/cancel pipelines and play/retry/cancel individual jobs.",
+        "Monitor CI/CD pipelines and read job logs or individual artifact files. Actions: list (filter by status/ref/source/username), get (pipeline details), jobs (list pipeline jobs), triggers (bridge/trigger jobs), artifacts (one page of a pipeline's jobs with the artifacts each uploaded: type, file name, format, size, expiry as GitLab reports it, and whether artifact_file reads it by report_type or by a path inside the archive; downstream_targets adds the child and multi-project pipelines its trigger jobs started, one level down, to inventory next), schedules (pipeline schedule definitions: cron, timezone, ref, next run, owner, active; filter active or inactive; input and variable values left out), job (single job details), log_sections (sections of a job log such as step_script, with line ranges and durations), logs (job console output; section reads within one section), log_grep (RE2 search over a whole job log with context, or within one section; with pipeline_id instead of job_id, searches the failed jobs of a pipeline and its child pipelines in one call, grouped per job; preset 'failures' finds errors without a pattern), artifact_file (bounded UTF-8 text with byte continuation; an archive entry by artifact_path, or a report uploaded through artifacts:reports, such as JUnit XML, by report_type), artifact_grep (RE2 search over one such text artifact file, with context, line numbers and byte offsets for artifact_file). Related: manage_pipeline to trigger/retry/cancel pipelines and play/retry/cancel individual jobs.",
       inputSchema: z.toJSONSchema(BrowsePipelinesSchema),
       requirements: {
         default: { tier: 'free' },
@@ -97,6 +98,9 @@ export const pipelinesToolRegistry: ToolRegistry = new Map<string, EnhancedToolD
               { query: toQuery(queryOptions, []) },
             );
           }
+
+          case 'artifacts':
+            return listPipelineArtifacts(input);
 
           case 'schedules':
             return listPipelineSchedules(input);

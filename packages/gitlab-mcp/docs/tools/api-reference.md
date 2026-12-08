@@ -2300,7 +2300,7 @@ View group iterations for agile sprint planning. Actions: list (filter by state:
 
 ### browse_pipelines [tier: Free]
 
-Monitor CI/CD pipelines and read job logs or individual artifact files. Actions: list (filter by status/ref/source/username), get (pipeline details), jobs (list pipeline jobs), triggers (bridge/trigger jobs), schedules (pipeline schedule definitions: cron, timezone, ref, next run, owner, active; filter active or inactive; input and variable values left out), job (single job details), log_sections (sections of a job log such as step_script, with line ranges and durations), logs (job console output; section reads within one section), log_grep (RE2 search over a whole job log with context, or within one section; with pipeline_id instead of job_id, searches the failed jobs of a pipeline and its child pipelines in one call, grouped per job; preset 'failures' finds errors without a pattern), artifact_file (bounded UTF-8 text with byte continuation; an archive entry by artifact_path, or a report uploaded through artifacts:reports, such as JUnit XML, by report_type), artifact_grep (RE2 search over one such text artifact file, with context, line numbers and byte offsets for artifact_file). Related: manage_pipeline to trigger/retry/cancel pipelines and play/retry/cancel individual jobs.
+Monitor CI/CD pipelines and read job logs or individual artifact files. Actions: list (filter by status/ref/source/username), get (pipeline details), jobs (list pipeline jobs), triggers (bridge/trigger jobs), artifacts (one page of a pipeline's jobs with the artifacts each uploaded: type, file name, format, size, expiry as GitLab reports it, and whether artifact_file reads it by report_type or by a path inside the archive; downstream_targets adds the child and multi-project pipelines its trigger jobs started, one level down, to inventory next), schedules (pipeline schedule definitions: cron, timezone, ref, next run, owner, active; filter active or inactive; input and variable values left out), job (single job details), log_sections (sections of a job log such as step_script, with line ranges and durations), logs (job console output; section reads within one section), log_grep (RE2 search over a whole job log with context, or within one section; with pipeline_id instead of job_id, searches the failed jobs of a pipeline and its child pipelines in one call, grouped per job; preset 'failures' finds errors without a pattern), artifact_file (bounded UTF-8 text with byte continuation; an archive entry by artifact_path, or a report uploaded through artifacts:reports, such as JUnit XML, by report_type), artifact_grep (RE2 search over one such text artifact file, with context, line numbers and byte offsets for artifact_file). Related: manage_pipeline to trigger/retry/cancel pipelines and play/retry/cancel individual jobs.
 
 #### Actions
 
@@ -2310,6 +2310,7 @@ Monitor CI/CD pipelines and read job logs or individual artifact files. Actions:
 | `get` | Free | Get single pipeline details |
 | `jobs` | Free | List jobs in a pipeline |
 | `triggers` | Free | List bridge/trigger jobs in a pipeline |
+| `artifacts` | Free | Inventory the artifacts a pipeline's jobs uploaded, one page of jobs at a time, with how artifact_file reads each one |
 | `schedules` | Free | List pipeline schedule definitions (cron, timezone, ref, next run, owner, active); input and variable values are left out |
 | `job` | Free | Get single job details |
 | `log_sections` | Free | List the sections of a job log (runner steps such as step_script, and custom sections) with line ranges and durations |
@@ -2349,6 +2350,16 @@ Monitor CI/CD pipelines and read job logs or individual artifact files. Actions:
 | `invert` | boolean | No | Select lines that match no pattern instead of lines that match one |
 | `report_type` | string | No | Read a report the job uploaded through artifacts:reports, by its type (for example junit or sast), instead of an archive entry (GitLab 19.4+). Give it instead of artifact_path. Offsets and limits count the report's own bytes, after decompression |
 | `start_line` | integer | No | First line to search (0-based); pass resume_from from a truncated result. The first 20 MiB of the file are searched |
+
+**Action `artifacts`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `pipeline_id` | string | Yes | The ID of the pipeline |
+| `downstream_targets` | boolean | No | Also list the child and multi-project pipelines this pipeline's trigger jobs started, one level down, with the project and pipeline to inventory next (default: false) |
+| `include_retried` | boolean | No | Include retried jobs in the response |
+| `page` | integer | No | Page number |
 
 **Action `get`**:
 

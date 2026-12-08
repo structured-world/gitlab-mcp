@@ -57,8 +57,17 @@ Find and inspect merge requests.
 {
   "action": "get",
   "project_id": "my-org/api",
+  "merge_request_iid": "42"
+}
+```
+
+```json [Get MR with context]
+{
+  "action": "get",
+  "project_id": "my-org/api",
   "merge_request_iid": "42",
-  "per_page": 20
+  "include": ["commits", "pipelines", "review"],
+  "commits_per_page": 50
 }
 ```
 
@@ -134,6 +143,32 @@ Find and inspect merge requests.
 | `wip` | `yes` for drafts, `no` for ready |
 | `order_by` | `created_at`, `updated_at`, `priority` |
 | `scope` | `created_by_me`, `assigned_to_me`, `all` |
+
+### Merge Request Context
+
+`get` returns the merge request alone, as GitLab does. `include` adds facets under
+`facets`, read from the merge request itself rather than from its branch:
+
+| Facet | Contents |
+|-------|----------|
+| `commits` | A page of the merge request's commits from its head: `id`, `short_id`, `title`, author, dates and `web_url`; full messages are left out |
+| `pipelines` | A page of the merge request's pipelines, each with its `project_id` and `sha`, so a fork's pipelines are told apart from the target's |
+| `review` | `reviewers` with their review `state`, `approvals` (`approvals_required` and `approvals_left` on Premium and Ultimate) and `discussions`: resolvable and resolved counts |
+
+`commits` and `pipelines` page on their own (`commits_page`, `commits_per_page`,
+`pipelines_page`, `pipelines_per_page`; default 20, max 100), each returning its
+`page` and `next_page`. Pipelines of a project outside the allowed scope are left out
+and counted in `withheld_out_of_scope`; GitLab itself lists only the pipelines the
+caller can read. GitLab counts discussions from 17.7; on older instances the first
+500 are counted and `complete` is false when there are more.
+
+A facet that could not be read is marked with `unavailable` (`denied` for GitLab's 403
+or 404, `failed` otherwise), its `http_status` and `message`, and is never shown as an
+empty list; the other facets are still returned. The facets are separate reads, not
+one snapshot: when the first commit is no longer the head the merge request was read
+with, `commits` carries `head_moved`, and while GitLab is still creating the diff of a
+new merge request (16.1+) it carries `diff_preparing`: the commit page may be short and
+end without `next_page`.
 
 ### Diff Line Search
 

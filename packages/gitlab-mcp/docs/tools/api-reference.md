@@ -1077,7 +1077,7 @@ Manage your GitLab todo queue. Actions: mark_done (complete a single todo), mark
 
 ### browse_merge_requests [tier: Premium*]
 
-Find and inspect merge requests. Actions: list (filter by state/author/reviewer/labels/branch), get (MR details by IID or source branch), closing_issues (one page of native issues that close on merge), diffs (file-level changes with inline suggestions), conflicts (GitLab's conflict status and the conflicting files' marker regions of an MR that cannot merge; read-only), compare (diff between any two refs); diffs and compare take line_patterns to return only matching changed lines with positions for comments, versions (list diff versions from pushes), version (get specific version with diffs). Related: manage_merge_request to create/update/merge.
+Find and inspect merge requests. Actions: list (filter by state/author/reviewer/labels/branch), get (MR details by IID or source branch; include adds MR-scoped commit and pipeline pages and a review summary of reviewer states, approvals and discussion counts, each marked when it could not be read), closing_issues (one page of native issues that close on merge), diffs (file-level changes with inline suggestions), conflicts (GitLab's conflict status and the conflicting files' marker regions of an MR that cannot merge; read-only), compare (diff between any two refs); diffs and compare take line_patterns to return only matching changed lines with positions for comments, versions (list diff versions from pushes), version (get specific version with diffs). Related: manage_merge_request to create/update/merge.
 
 #### Actions
 
@@ -1149,9 +1149,14 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 |-----------|------|----------|-------------|
 | `project_id` | string | Yes | Project ID or URL-encoded path |
 | `branch_name` | string | No | Find MR by its source branch name |
+| `commits_page` | integer | No | Page of commits to return (default: 1); needs 'commits' in include |
+| `commits_per_page` | integer | No | Number of commits per page (default: 20, max: 100); needs 'commits' in include |
+| `include` | string[] | No | Facets returned under 'facets' besides the MR: commits (a page of the MR's own commits), pipelines (a page of the MR's pipelines, each with its project), review (reviewers with their review state, approvals, resolvable and resolved discussion counts). Default: the MR only. |
 | `include_diverged_commits_count` | boolean | No | Include count of commits the source branch is behind target |
 | `include_rebase_in_progress` | boolean | No | Check if MR is currently being rebased |
 | `merge_request_iid` | string | No | Internal MR ID. Required unless branch_name provided. |
+| `pipelines_page` | integer | No | Page of pipelines to return (default: 1); needs 'pipelines' in include |
+| `pipelines_per_page` | integer | No | Number of pipelines per page (default: 20, max: 100); needs 'pipelines' in include |
 
 **Action `list`**:
 

@@ -1172,7 +1172,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 | `environment` | string | No | Filter by deployment environment |
 | `group_id` | string | No | Group ID or path: lists the merge requests of the group's projects and its subgroups'. Not combined with project_id. |
 | `in` | string | No | Search scope |
-| `labels` | string | string[] | No | Filter by labels |
+| `labels` | string \| string[] | No | Filter by labels |
 | `milestone` | string | No | Filter by milestone title. Use "None" or "Any". |
 | `my_reaction_emoji` | string | No | Filter MRs you've reacted to |
 | `not` | object | No | Exclusion filters |
@@ -1309,7 +1309,7 @@ Create, update, merge, or approve merge requests. Actions: create (new MR from s
 | `assignee_id` | string | No | Single assignee user ID |
 | `assignee_ids` | string[] | No | Multiple assignee IDs |
 | `description` | string | No | MR description (Markdown) |
-| `labels` | string | string[] | No | Labels to categorize MR |
+| `labels` | string \| string[] | No | Labels to categorize MR |
 | `milestone_id` | string | No | Associate MR with milestone |
 | `remove_source_branch` | boolean | No | Auto-delete source branch after merge |
 | `reviewer_ids` | string[] | No | User IDs for code reviewers |
@@ -1345,16 +1345,16 @@ Create, update, merge, or approve merge requests. Actions: create (new MR from s
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
-| `add_labels` | string | string[] | No | Labels to add |
+| `add_labels` | string \| string[] | No | Labels to add |
 | `allow_collaboration` | boolean | No | Let maintainers push to source branch |
 | `allow_maintainer_to_push` | boolean | No | Deprecated - use allow_collaboration |
 | `assignee_id` | string | No | Single assignee user ID |
 | `assignee_ids` | string[] | No | Multiple assignee IDs |
 | `description` | string | No | MR description (Markdown) |
 | `discussion_locked` | boolean | No | Lock discussion thread |
-| `labels` | string | string[] | No | Labels to categorize MR |
+| `labels` | string \| string[] | No | Labels to categorize MR |
 | `milestone_id` | string | No | Associate MR with milestone |
-| `remove_labels` | string | string[] | No | Labels to remove |
+| `remove_labels` | string \| string[] | No | Labels to remove |
 | `remove_source_branch` | boolean | No | Auto-delete source branch after merge |
 | `reviewer_ids` | string[] | No | User IDs for code reviewers |
 | `squash` | boolean | No | Combine all commits into one when merging |
@@ -1669,7 +1669,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `user_id` | string | string | Yes | User ID or comma-separated user IDs to add |
+| `user_id` | string | Yes | User ID or comma-separated user IDs to add |
 
 **Action `add_to_group`**:
 
@@ -2207,17 +2207,17 @@ Create, update, delete, reorder, or link work items (issues, epics, tasks). Acti
 | `description` | string | No | Complete new description, replacing the current one. Excludes description_edits. |
 | `description_edits` | object[] | No | Replace exact fragments of the current description instead of sending all of it; the rest is sent unchanged. Edits may not overlap or add a quick action line. GitLab has no atomic check, so a change saved by someone else between the read and the write is overwritten. Excludes description. |
 | `dry_run` | boolean | No | With description_edits only: return the diff of the edited description without saving anything |
-| `dueDate` | string | null | No | Due date in YYYY-MM-DD format (null to clear) |
-| `healthStatus` | string | null | No | Health status indicator, null to clear (Ultimate tier) |
+| `dueDate` | string \| null | No | Due date in YYYY-MM-DD format (null to clear) |
+| `healthStatus` | string \| null | No | Health status indicator, null to clear (Ultimate tier) |
 | `isFixed` | boolean | No | Fixed dates - not inherited from children (Premium tier) |
-| `iterationId` | string | null | No | Iteration/sprint ID, null to unassign (Premium tier) |
+| `iterationId` | string \| null | No | Iteration/sprint ID, null to unassign (Premium tier) |
 | `labelIds` | string[] | No | Array of label IDs to SET (replaces all existing labels). Cannot be used with addLabelIds or removeLabelIds. |
 | `linkType` | string | No | Relationship type to create. Use with targetId to link work items during update. Applied via separate mutation after the main update. |
 | `milestoneId` | string | No | Milestone ID |
-| `parentId` | string | null | No | Parent work item ID (null to unlink parent) |
+| `parentId` | string \| null | No | Parent work item ID (null to unlink parent) |
 | `progressCurrentValue` | integer | No | Current progress value 0-100 for OKR key results (Premium tier) |
 | `removeLabelIds` | string[] | No | Array of label IDs to REMOVE from existing labels. Can be used with addLabelIds. Cannot be used with labelIds. |
-| `startDate` | string | null | No | Start date in YYYY-MM-DD format (null to clear) |
+| `startDate` | string \| null | No | Start date in YYYY-MM-DD format (null to clear) |
 | `state` | string | No | State event for the work item (CLOSE, REOPEN) |
 | `targetId` | string | No | Target work item ID to link to. Use with linkType to create a relationship during update. |
 | `timeEstimate` | string | No | Time estimate in human-readable format (e.g. "1h 30m", "2d", "0h" to clear) |
@@ -2226,7 +2226,7 @@ Create, update, delete, reorder, or link work items (issues, epics, tasks). Acti
 | `timeSpentSummary` | string | No | Summary/description of work done for the timelog entry |
 | `title` | string | No | Title of the work item |
 | `verificationStatus` | string | No | Set verification status for requirement work items: PASSED or FAILED (Ultimate tier). Creates a test report internally. |
-| `weight` | integer | null | No | Story points / weight value, null to clear (Premium tier) |
+| `weight` | integer \| null | No | Story points / weight value, null to clear (Premium tier) |
 
 #### Example
 
@@ -2528,7 +2528,8 @@ Trigger, retry, cancel or rename CI/CD pipelines and control individual jobs. Pi
 ```json
 {
   "action": "create",
-  "project_id": "my-group/my-project"
+  "project_id": "my-group/my-project",
+  "ref": "main"
 }
 ```
 
@@ -3264,7 +3265,9 @@ Change this account's settings, at once for all of its chats. Pass only the sett
 
 ```json
 {
-  "set": "example_set"
+  "set": {
+    "readOnly": true
+  }
 }
 ```
 
@@ -3841,7 +3844,7 @@ Create, rotate, or revoke access tokens. Actions: create_project / create_group 
 | `group_id` | string | Yes | Group ID or URL-encoded path (e.g. 'my-group' or '42'). |
 | `name` | string | Yes | Human-readable token name. |
 | `scopes` | string[] | Yes | Token scopes, e.g. ['api'], ['read_repository','write_repository']. At least one required. |
-| `access_level` | number | number | number | number | number | No | Access level: 10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner. |
+| `access_level` | number | No | Access level: 10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner. |
 | `expires_at` | string | No | Expiry date in YYYY-MM-DD format (e.g. "2026-12-31"). |
 
 **Action `create_project`**:
@@ -3851,7 +3854,7 @@ Create, rotate, or revoke access tokens. Actions: create_project / create_group 
 | `name` | string | Yes | Human-readable token name. |
 | `project_id` | string | Yes | Project ID or URL-encoded path (e.g. 'group/project' or '123'). |
 | `scopes` | string[] | Yes | Token scopes, e.g. ['api'], ['read_repository','write_repository']. At least one required. |
-| `access_level` | number | number | number | number | number | No | Access level: 10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner. |
+| `access_level` | number | No | Access level: 10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner. |
 | `expires_at` | string | No | Expiry date in YYYY-MM-DD format (e.g. "2026-12-31"). |
 
 **Action `revoke`**:
@@ -4336,7 +4339,8 @@ Run GitLab Duo asynchronously in CI. Actions: start (select an enabled flow, con
 {
   "action": "start",
   "project_id": "my-group/my-project",
-  "goal": "example_goal"
+  "goal": "Fix the failing pipeline https://gitlab.example.com/my-group/my-project/-/pipelines/123",
+  "flow": "fix_pipeline/v1"
 }
 ```
 

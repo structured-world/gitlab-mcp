@@ -251,7 +251,8 @@ function resolveJsonSchemaType(prop: JsonSchemaProperty, schema: JsonSchemaPrope
   if (prop.oneOf ?? prop.anyOf) {
     const unionTypes =
       (prop.oneOf ?? prop.anyOf)?.map((option) => resolveJsonSchemaType(option, schema)) ?? [];
-    return unionTypes.join(' | ');
+    // Options that differ only in constraints (two string formats) are one type to a reader.
+    return [...new Set(unionTypes)].join(' | ');
   }
 
   return 'unknown';
@@ -598,9 +599,26 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
 }
 
 /**
+ * Values the schema cannot imply, added to a tool's generated example: JSON Schema has no
+ * "exactly one of" for these refinements, and a settings object needs a real setting.
+ */
+const EXAMPLE_ADDITIONS: Record<string, Record<string, unknown>> = {
+  manage_pipeline: { ref: 'main' },
+  manage_duo_session: {
+    goal: 'Fix the failing pipeline https://gitlab.example.com/my-group/my-project/-/pipelines/123',
+    flow: 'fix_pipeline/v1',
+  },
+  update_settings: { set: { readOnly: true } },
+};
+
+/**
  * Generate example JSON for a tool based on its schema
  */
-function generateExample(schema: JsonSchemaProperty): Record<string, unknown> {
+function generateExample(schema: JsonSchemaProperty, toolName = ''): Record<string, unknown> {
+  return { ...generateSchemaExample(schema), ...EXAMPLE_ADDITIONS[toolName] };
+}
+
+function generateSchemaExample(schema: JsonSchemaProperty): Record<string, unknown> {
   const example: Record<string, unknown> = {};
   const actions = extractActions(schema);
 
@@ -666,6 +684,8 @@ function generateExample(schema: JsonSchemaProperty): Record<string, unknown> {
       example[name] = 10;
     } else if (prop.type === 'array') {
       example[name] = [];
+    } else if (prop.type === 'object') {
+      example[name] = {};
     } else {
       example[name] = `example_${name}`;
     }
@@ -721,6 +741,11 @@ function escapeDocText(text: string): string {
     .split(/(`[^`]*`)/)
     .map((part) => (part.startsWith('`') ? part : part.replaceAll('<', '&lt;')))
     .join('');
+}
+
+/** Escape a markdown table cell: a raw `|` would start another column, even in code. */
+function escapeTableCell(text: string): string {
+  return escapeDocText(text).replaceAll('|', String.raw`\|`);
 }
 
 /**
@@ -780,7 +805,7 @@ function generateExportMarkdown(
           // rather than assuming Free (consistent with the json "unknown" tier).
           const tierDisplay = actionTierInfo.replace('[tier: ', '').replace(/]/g, '') || 'Unknown';
           lines.push(
-            `| \`${action.name}\` | ${tierDisplay} | ${escapeDocText(action.description)} |`,
+            `| \`${action.name}\` | ${tierDisplay} | ${escapeTableCell(action.description)} |`,
           );
         }
         lines.push('');
@@ -804,8 +829,8 @@ function generateExportMarkdown(
           lines.push('|-----------|------|----------|-------------|');
           for (const param of groupedParams.common) {
             const req = param.required ? 'Yes' : 'No';
-            const desc = escapeDocText(param.description || '-');
-            lines.push(`| \`${param.name}\` | ${param.type} | ${req} | ${desc} |`);
+            const desc = escapeTableCell(param.description || '-');
+            lines.push(`| \`${param.name}\` | ${escapeTableCell(param.type)} | ${req} | ${desc} |`);
           }
           lines.push('');
         }
@@ -823,8 +848,10 @@ function generateExportMarkdown(
             lines.push('|-----------|------|----------|-------------|');
             for (const param of actionParams) {
               const req = param.requiredForAction ? 'Yes' : 'No';
-              const desc = escapeDocText(param.description || '-');
-              lines.push(`| \`${param.name}\` | ${param.type} | ${req} | ${desc} |`);
+              const desc = escapeTableCell(param.description || '-');
+              lines.push(
+                `| \`${param.name}\` | ${escapeTableCell(param.type)} | ${req} | ${desc} |`,
+              );
             }
             lines.push('');
           }
@@ -833,7 +860,7 @@ function generateExportMarkdown(
 
       // Example
       if (!options.noExamples && tool.inputSchema) {
-        const example = generateExample(tool.inputSchema);
+        const example = generateExample(tool.inputSchema, tool.name);
         if (Object.keys(example).length > 0) {
           lines.push('#### Example');
           lines.push('');

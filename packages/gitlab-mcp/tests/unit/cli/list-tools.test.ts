@@ -775,6 +775,105 @@ describe('list-tools script', () => {
       );
     });
 
+    // A raw "|" in a cell adds a table column and shifts Required and Description; a
+    // union of identical types collapses to that type instead of "string | string".
+    it('keeps table rows to four cells for union types and pipes in descriptions', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_fixture',
+          description: 'Fixture command',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              user_id: {
+                anyOf: [{ type: 'string' }, { type: 'string' }],
+                description: 'One ID',
+              },
+              value: {
+                anyOf: [{ type: 'string' }, { type: 'number' }],
+                description: 'Either a | b',
+              },
+            },
+            required: ['user_id', 'value'],
+          },
+        },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export', '--no-examples'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(output).toContain('| `user_id` | string | Yes | One ID |');
+      expect(output).toContain('| `value` | string \\| number | Yes | Either a \\| b |');
+    });
+
+    // JSON Schema cannot express the "exactly one of" rules of these tools, and an object
+    // parameter is not a string: the examples must pass the tools' own validation.
+    it('writes examples that satisfy exactly-one targets and object parameters', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_pipeline',
+          description: 'Pipelines',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'create', description: 'Trigger' },
+                  project_id: { type: 'string', description: 'Project' },
+                  ref: { type: 'string', description: 'Branch' },
+                },
+                required: ['action', 'project_id'],
+              },
+            ],
+          },
+        },
+        {
+          name: 'manage_duo_session',
+          description: 'Duo',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'start', description: 'Start' },
+                  project_id: { type: 'string', description: 'Project' },
+                  goal: { type: 'string', description: 'Goal' },
+                  flow: { type: 'string', description: 'Flow' },
+                },
+                required: ['action', 'project_id', 'goal'],
+              },
+            ],
+          },
+        },
+        {
+          name: 'update_settings',
+          description: 'Settings',
+          inputSchema: {
+            type: 'object',
+            properties: { set: { type: 'object', description: 'Settings to change' } },
+            required: ['set'],
+          },
+        },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(output).toContain(
+        JSON.stringify(
+          { action: 'create', project_id: 'my-group/my-project', ref: 'main' },
+          null,
+          2,
+        ),
+      );
+      expect(output).toContain('"flow": "fix_pipeline/v1"');
+      expect(output).toContain(JSON.stringify({ set: { readOnly: true } }, null, 2));
+    });
+
     it('should include table of contents with --toc', async () => {
       process.argv = ['node', 'list-tools.ts', '--export', '--toc'];
 

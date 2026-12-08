@@ -1,6 +1,6 @@
 ---
 title: Tool Reference
-description: "Complete reference for 66 GitLab MCP tools across 27 registry groups. Explore browse_* query and manage_* command operations organized by category with feature flags."
+description: "Complete reference for 67 GitLab MCP tools across 27 registry groups. Explore browse_* query and manage_* command operations organized by category with feature flags."
 head:
   - - meta
     - name: keywords

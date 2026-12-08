@@ -29,21 +29,19 @@ View pipeline status, job details, console output, and individual artifact files
 ### Actions
 
 <!-- @autogen:tool browse_pipelines -->
-
-| Action          | Description                                                                                                                                                                                                                      |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list`          | List pipelines with filtering                                                                                                                                                                                                    |
-| `get`           | Get single pipeline details                                                                                                                                                                                                      |
-| `jobs`          | List jobs in a pipeline                                                                                                                                                                                                          |
-| `triggers`      | List bridge/trigger jobs in a pipeline                                                                                                                                                                                           |
-| `schedules`     | List pipeline schedule definitions (cron, timezone, ref, next run, owner, active); input and variable values are left out                                                                                                        |
-| `job`           | Get single job details                                                                                                                                                                                                           |
-| `log_sections`  | List the sections of a job log (runner steps such as step_script, and custom sections) with line ranges and durations                                                                                                            |
-| `logs`          | Read job logs with bounded memory and explicit byte truncation                                                                                                                                                                   |
-| `log_grep`      | Search a whole job log, or the logs of a pipeline's failed jobs, with RE2 patterns; returns matching lines with context and absolute line numbers                                                                                |
-| `artifact_file` | Read one artifact file as bounded UTF-8 text: an archive entry by path, or a report such as JUnit XML by type                                                                                                                    |
+| Action | Description |
+|--------|-------------|
+| `list` | List pipelines with filtering |
+| `get` | Get single pipeline details |
+| `jobs` | List jobs in a pipeline |
+| `triggers` | List bridge/trigger jobs in a pipeline |
+| `schedules` | List pipeline schedule definitions (cron, timezone, ref, next run, owner, active); input and variable values are left out |
+| `job` | Get single job details |
+| `log_sections` | List the sections of a job log (runner steps such as step_script, and custom sections) with line ranges and durations |
+| `logs` | Read job logs with bounded memory and explicit byte truncation |
+| `log_grep` | Search a whole job log, or the logs of a pipeline's failed jobs, with RE2 patterns; returns matching lines with context and absolute line numbers |
+| `artifact_file` | Read one artifact file as bounded UTF-8 text: an archive entry by path, or a report such as JUnit XML by type |
 | `artifact_grep` | Search one text artifact file (an archive entry by path, or a report such as JUnit XML by type) with RE2 patterns; returns matching lines with context, absolute line numbers and the byte offset of each hunk for artifact_file |
-
 <!-- @autogen:end -->
 
 ### Examples
@@ -565,17 +563,15 @@ Trigger and control pipeline execution.
 ### Actions
 
 <!-- @autogen:tool manage_pipeline -->
-
-| Action       | Description                                                                                                   |
-| ------------ | ------------------------------------------------------------------------------------------------------------- |
-| `create`     | Trigger a new pipeline: on a branch/tag (ref) or for a merge request (merge_request_iid). Exactly one target. |
-| `retry`      | Re-run a failed/canceled pipeline                                                                             |
-| `cancel`     | Stop a running pipeline                                                                                       |
-| `rename`     | Set the name of a pipeline (GitLab 16.6+)                                                                     |
-| `play_job`   | Trigger a manual job                                                                                          |
-| `retry_job`  | Re-run a failed/canceled job                                                                                  |
-| `cancel_job` | Stop a running job                                                                                            |
-
+| Action | Description |
+|--------|-------------|
+| `create` | Trigger a new pipeline: on a branch/tag (ref) or for a merge request (merge_request_iid). Exactly one target. |
+| `retry` | Re-run a failed/canceled pipeline |
+| `cancel` | Stop a running pipeline |
+| `rename` | Set the name of a pipeline (GitLab 16.6+) |
+| `play_job` | Trigger a manual job |
+| `retry_job` | Re-run a failed/canceled job |
+| `cancel_job` | Stop a running job |
 <!-- @autogen:end -->
 
 ### Examples
@@ -803,13 +799,11 @@ Inspect environments and their deployment history. Gated by `USE_ENVIRONMENTS`.
 ### Actions
 
 <!-- @autogen:tool browse_environments -->
-
-| Action             | Description                                                        |
-| ------------------ | ------------------------------------------------------------------ |
-| `list`             | List environments for a project                                    |
-| `get`              | Get a single environment by ID, including its last deployment      |
+| Action | Description |
+|--------|-------------|
+| `list` | List environments for a project |
+| `get` | Get a single environment by ID, including its last deployment |
 | `list_deployments` | List deployments for a project, optionally filtered by environment |
-
 <!-- @autogen:end -->
 
 ### Examples
@@ -851,15 +845,13 @@ folded into this tool rather than a separate pair. Gated by `USE_ENVIRONMENTS`.
 ### Actions
 
 <!-- @autogen:tool manage_environment -->
-
-| Action                     | Description                                                                                    |
-| -------------------------- | ---------------------------------------------------------------------------------------------- |
-| `create`                   | Create a new environment                                                                       |
-| `update`                   | Update an existing environment (name cannot be changed via the API)                            |
-| `stop`                     | Stop an environment (required before it can be deleted)                                        |
-| `delete`                   | Delete a stopped environment                                                                   |
+| Action | Description |
+|--------|-------------|
+| `create` | Create a new environment |
+| `update` | Update an existing environment (name cannot be changed via the API) |
+| `stop` | Stop an environment (required before it can be deleted) |
+| `delete` | Delete a stopped environment |
 | `update_deployment_status` | Update the status of a deployment. Only deployments not tied to a pipeline job can be updated. |
-
 <!-- @autogen:end -->
 
 ### Examples

@@ -738,6 +738,246 @@ describe('list-tools script', () => {
       expect(mockConsoleLog).toHaveBeenCalledWith(expect.stringContaining('| `page` |'));
     });
 
+    // VitePress compiles the reference as a Vue template: a raw "<id>" in a description
+    // is an unclosed element that fails the whole docs build. Inline code stays verbatim.
+    it('escapes angle brackets in descriptions outside inline code', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_fixture',
+          description: 'Reply to <thread> threads',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'reply', description: 'Answer a <note>' },
+                  discussion_id: {
+                    type: 'string',
+                    description: 'gid://gitlab/Discussion/<id> or `a<b>`',
+                  },
+                },
+                required: ['action', 'discussion_id'],
+              },
+            ],
+          },
+        },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(output).toContain('Reply to &lt;thread> threads');
+      expect(output).toContain('| `reply` | Unknown | Answer a &lt;note> |');
+      expect(output).toContain(
+        '| `discussion_id` | string | Yes | gid://gitlab/Discussion/&lt;id> or `a<b>` |',
+      );
+    });
+
+    // A raw "|" in a cell adds a table column and shifts Required and Description; a
+    // union of identical types collapses to that type instead of "string | string".
+    it('keeps table rows to four cells for union types and pipes in descriptions', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_fixture',
+          description: 'Fixture command',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              user_id: {
+                anyOf: [{ type: 'string' }, { type: 'string' }],
+                description: 'One ID',
+              },
+              value: {
+                anyOf: [{ type: 'string' }, { type: 'number' }],
+                description: 'Either a | b',
+              },
+            },
+            required: ['user_id', 'value'],
+          },
+        },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export', '--no-examples'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(output).toContain('| `user_id` | string | Yes | One ID |');
+      expect(output).toContain('| `value` | string \\| number | Yes | Either a \\| b |');
+    });
+
+    // JSON Schema cannot express the "exactly one of" rules of these tools, and an object
+    // parameter is not a string: the examples must pass the tools' own validation.
+    it('writes examples that satisfy exactly-one targets and object parameters', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_pipeline',
+          description: 'Pipelines',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'create', description: 'Trigger' },
+                  project_id: { type: 'string', description: 'Project' },
+                  ref: { type: 'string', description: 'Branch' },
+                },
+                required: ['action', 'project_id'],
+              },
+            ],
+          },
+        },
+        {
+          name: 'manage_duo_session',
+          description: 'Duo',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'start', description: 'Start' },
+                  project_id: { type: 'string', description: 'Project' },
+                  goal: { type: 'string', description: 'Goal' },
+                  flow: { type: 'string', description: 'Flow' },
+                },
+                required: ['action', 'project_id', 'goal'],
+              },
+            ],
+          },
+        },
+        {
+          name: 'update_settings',
+          description: 'Settings',
+          inputSchema: {
+            type: 'object',
+            properties: { set: { type: 'object', description: 'Settings to change' } },
+            required: ['set'],
+          },
+        },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(output).toContain(
+        JSON.stringify(
+          { action: 'create', project_id: 'my-group/my-project', ref: 'main' },
+          null,
+          2,
+        ),
+      );
+      // fix_pipeline/v1 parses the whole goal as the pipeline URL.
+      expect(output).toContain(
+        '"goal": "https://gitlab.example.com/my-group/my-project/-/pipelines/123",\n  "flow": "fix_pipeline/v1"',
+      );
+      expect(output).toContain(JSON.stringify({ set: { readOnly: true } }, null, 2));
+    });
+
+    // Fallbacks of the reference: an undescribed parameter shows "-", a parameter without
+    // a type gets a placeholder, a "boolean" description gets true, and a schema without
+    // required fields gets no example at all.
+    it('falls back for undescribed, untyped and optional-only parameters', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_fixture',
+          description: 'Fixture command',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'run', description: 'Run it' },
+                  flag: { type: 'string', description: 'Pass a boolean string' },
+                  mode: {},
+                },
+                required: ['action', 'flag', 'mode'],
+              },
+              {
+                type: 'object',
+                properties: { action: { type: 'string', const: 'stop', description: 'Stop it' } },
+                required: ['action'],
+              },
+            ],
+          },
+        },
+        {
+          name: 'browse_fixture',
+          description: 'Optional only',
+          inputSchema: { type: 'object', properties: { page: { type: 'integer' } } },
+        },
+        { name: 'get_fixture', description: 'No parameters', inputSchema: { type: 'object' } },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(output).toContain('| `mode` | unknown | Yes | - |');
+      expect(output).toContain(
+        JSON.stringify({ action: 'run', flag: true, mode: 'example_mode' }, null, 2),
+      );
+      const optionalOnly = output.slice(
+        output.indexOf('### browse_fixture'),
+        output.indexOf('### manage_fixture'),
+      );
+      expect(optionalOnly).not.toContain('#### Example');
+      const noParameters = output.slice(output.indexOf('### get_fixture'));
+      expect(noParameters).not.toContain('#### Example');
+    });
+
+    // A parameter every action has is shared only when every action means the same by it:
+    // "comma-separated IDs" for add must not read as the rule for remove.
+    it('lists a parameter per action when the actions describe it differently', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_fixture',
+          description: 'Members',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'add', description: 'Add' },
+                  project_id: { type: 'string', description: 'Project' },
+                  user_id: { type: 'string', description: 'User ID or comma-separated IDs' },
+                },
+                required: ['action', 'project_id', 'user_id'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'remove', description: 'Remove' },
+                  project_id: { type: 'string', description: 'Project' },
+                  user_id: { type: 'string', description: 'User ID to remove' },
+                },
+                required: ['action', 'project_id', 'user_id'],
+              },
+            ],
+          },
+        },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export', '--no-examples'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      const common = output.slice(output.indexOf('**Common**'), output.indexOf('**Action `add`**'));
+      expect(common).toContain('| `project_id` | string | Yes | Project |');
+      expect(common).not.toContain('`user_id`');
+      expect(output).toMatch(
+        /\*\*Action `add`\*\*:[\s\S]*\| `user_id` \| string \| Yes \| User ID or comma-separated IDs \|/,
+      );
+      expect(output).toMatch(
+        /\*\*Action `remove`\*\*:[\s\S]*\| `user_id` \| string \| Yes \| User ID to remove \|/,
+      );
+    });
+
     it('should include table of contents with --toc', async () => {
       process.argv = ['node', 'list-tools.ts', '--export', '--toc'];
 
@@ -983,8 +1223,8 @@ describe('list-tools script', () => {
                 type: 'object',
                 properties: {
                   action: { type: 'string', const: 'get', description: 'Get single item' },
-                  // Common param - same in all actions
-                  project_id: { type: 'string', description: 'Project identifier for lookup' }, // Longer description
+                  // Common param - same type and description in all actions
+                  project_id: { type: 'string', description: 'Project ID' },
                   // Action-specific - only in get
                   id: { type: 'string', description: 'Item ID' },
                 },
@@ -1004,9 +1244,10 @@ describe('list-tools script', () => {
       expect(mockConsoleLog).toHaveBeenCalledWith(
         expect.stringContaining('**Common** (all actions):'),
       );
-      // Common param should use the longer description from the "get" action
       expect(mockConsoleLog).toHaveBeenCalledWith(
-        expect.stringContaining('Project identifier for lookup'),
+        expect.stringContaining(
+          '**Common** (all actions):\n\n| Parameter | Type | Required | Description |\n|-----------|------|----------|-------------|\n| `project_id` | string | Yes | Project ID |',
+        ),
       );
       // Action-specific sections
       expect(mockConsoleLog).toHaveBeenCalledWith(expect.stringContaining('**Action `list`**:'));

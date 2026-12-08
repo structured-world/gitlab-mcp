@@ -251,7 +251,8 @@ function resolveJsonSchemaType(prop: JsonSchemaProperty, schema: JsonSchemaPrope
   if (prop.oneOf ?? prop.anyOf) {
     const unionTypes =
       (prop.oneOf ?? prop.anyOf)?.map((option) => resolveJsonSchemaType(option, schema)) ?? [];
-    return unionTypes.join(' | ');
+    // Options that differ only in constraints (two string formats) are one type to a reader.
+    return [...new Set(unionTypes)].join(' | ');
   }
 
   return 'unknown';
@@ -514,11 +515,7 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
   // Track parameter occurrences across actions
   const paramOccurrences = new Map<
     string,
-    {
-      actions: Map<string, { required: boolean; type: string; description: string }>;
-      type: string;
-      description: string;
-    }
+    Map<string, { required: boolean; type: string; description: string }>
   >();
 
   // Collect all parameters from all action branches
@@ -535,38 +532,28 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
       const required = requiredFields.includes(name);
       const description = prop.description ?? '';
 
-      if (!paramOccurrences.has(name)) {
-        paramOccurrences.set(name, {
-          actions: new Map(),
-          type,
-          description,
-        });
-      }
-
-      const occurrence = paramOccurrences.get(name)!;
-      occurrence.actions.set(actionName, { required, type, description });
-      // Use longer description
-      if (description.length > occurrence.description.length) {
-        occurrence.description = description;
-      }
+      const actions = paramOccurrences.get(name) ?? new Map();
+      actions.set(actionName, { required, type, description });
+      paramOccurrences.set(name, actions);
     }
   }
 
-  // Separate into common vs action-specific
-  for (const [name, data] of paramOccurrences) {
-    if (data.actions.size === totalActions) {
-      // Parameter appears in ALL actions - it's common
+  // Separate into common vs action-specific. A parameter is common only when every action
+  // has it with the same type and description; otherwise one action's rule (such as
+  // comma-separated IDs) would read as every action's.
+  for (const [name, actions] of paramOccurrences) {
+    const occurrences = Array.from(actions.values());
+    const variants = new Set(occurrences.map((action) => `${action.type}\n${action.description}`));
+    if (actions.size === totalActions && variants.size === 1) {
       // Required only if required in all actions
-      const requiredInAll = Array.from(data.actions.values()).every((a) => a.required);
       result.common.push({
         name,
-        type: data.type,
-        required: requiredInAll,
-        description: data.description,
+        type: occurrences[0].type,
+        required: occurrences.every((action) => action.required),
+        description: occurrences[0].description,
       });
     } else {
-      // Parameter is action-specific
-      for (const [actionName, actionData] of data.actions) {
+      for (const [actionName, actionData] of actions) {
         if (!result.byAction.has(actionName)) {
           result.byAction.set(actionName, []);
         }
@@ -575,7 +562,7 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
           type: actionData.type,
           required: actionData.required,
           requiredForAction: actionData.required,
-          description: actionData.description || data.description,
+          description: actionData.description,
         });
       }
     }
@@ -598,80 +585,66 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
 }
 
 /**
+ * Values the schema cannot imply, added to a tool's generated example: JSON Schema has no
+ * "exactly one of" for these refinements, and a settings object needs a real setting.
+ */
+const EXAMPLE_ADDITIONS: Record<string, Record<string, unknown>> = {
+  manage_pipeline: { ref: 'main' },
+  // fix_pipeline/v1 takes the whole goal as the pipeline URL.
+  manage_duo_session: {
+    goal: 'https://gitlab.example.com/my-group/my-project/-/pipelines/123',
+    flow: 'fix_pipeline/v1',
+  },
+  update_settings: { set: { readOnly: true } },
+};
+
+/**
  * Generate example JSON for a tool based on its schema
  */
-function generateExample(schema: JsonSchemaProperty): Record<string, unknown> {
+function generateExample(schema: JsonSchemaProperty, toolName: string): Record<string, unknown> {
   const example: Record<string, unknown> = {};
   const actions = extractActions(schema);
-
-  // Use first action as default
   if (actions.length > 0) {
     example.action = actions[0].name;
   }
 
-  // For oneOf, use first branch for example
-  let targetSchema = schema;
-  let requiredFields: string[];
-
-  if (schema.oneOf && Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
-    targetSchema = schema.oneOf[0];
-    requiredFields = targetSchema.required ?? [];
-  } else if (schema.properties) {
-    requiredFields = schema.required ?? [];
-  } else {
-    return example;
-  }
-
-  if (!targetSchema.properties) return example;
-
-  for (const [name, prop] of Object.entries(targetSchema.properties)) {
-    if (name === 'action') continue; // Already handled
-
-    const isRequired = requiredFields.includes(name);
-    const description = (prop.description ?? '').toLowerCase();
-
-    // Only include required fields and some common optional ones
-    if (!isRequired) continue;
-
-    // Generate example values based on type and name
-    if (prop.enum && Array.isArray(prop.enum) && prop.enum.length > 0) {
-      example[name] = prop.enum[0];
-    } else if (name.includes('project_id') || name === 'projectId') {
-      example[name] = 'my-group/my-project';
-    } else if (name.includes('group_id') || name === 'groupId') {
-      example[name] = 'my-group';
-    } else if (name.includes('namespace')) {
-      example[name] = 'my-group/my-project';
-    } else if (name.includes('_iid') || name === 'iid') {
-      example[name] = '1';
-    } else if (name.includes('_id') || name === 'id') {
-      example[name] = '123';
-    } else if (name === 'title') {
-      example[name] = 'Example title';
-    } else if (name === 'description') {
-      example[name] = 'Example description';
-    } else if (name === 'url') {
-      example[name] = 'https://example.com/webhook';
-    } else if (name === 'content') {
-      example[name] = 'File content here';
-    } else if (name === 'file_path' || name === 'path') {
-      example[name] = 'path/to/file.txt';
-    } else if (name === 'ref' || name === 'branch') {
-      example[name] = 'main';
-    } else if (name === 'from' || name === 'to') {
-      example[name] = name === 'from' ? 'main' : 'feature-branch';
-    } else if (description.includes('boolean') || prop.type === 'boolean') {
-      example[name] = true;
-    } else if (prop.type === 'number' || prop.type === 'integer') {
-      example[name] = 10;
-    } else if (prop.type === 'array') {
-      example[name] = [];
-    } else {
-      example[name] = `example_${name}`;
+  // A discriminated union is exemplified by its first action.
+  const target = Array.isArray(schema.oneOf) && schema.oneOf.length > 0 ? schema.oneOf[0] : schema;
+  const required = target.required ?? [];
+  for (const [name, prop] of Object.entries(target.properties ?? {})) {
+    if (name !== 'action' && required.includes(name)) {
+      example[name] = exampleValue(name, prop);
     }
   }
+  return { ...example, ...EXAMPLE_ADDITIONS[toolName] };
+}
 
-  return example;
+/** Example values by parameter name, checked in order before the type decides. */
+const NAMED_EXAMPLES: ReadonlyArray<readonly [(name: string) => boolean, unknown]> = [
+  [(name) => name.includes('project_id') || name === 'projectId', 'my-group/my-project'],
+  [(name) => name.includes('group_id') || name === 'groupId', 'my-group'],
+  [(name) => name.includes('namespace'), 'my-group/my-project'],
+  [(name) => name.includes('_iid') || name === 'iid', '1'],
+  [(name) => name.includes('_id') || name === 'id', '123'],
+  [(name) => name === 'title', 'Example title'],
+  [(name) => name === 'description', 'Example description'],
+  [(name) => name === 'url', 'https://example.com/webhook'],
+  [(name) => name === 'content', 'File content here'],
+  [(name) => name === 'file_path' || name === 'path', 'path/to/file.txt'],
+  [(name) => name === 'ref' || name === 'branch' || name === 'from', 'main'],
+  [(name) => name === 'to', 'feature-branch'],
+];
+
+const TYPE_EXAMPLES: Record<string, unknown> = { number: 10, integer: 10, array: [], object: {} };
+
+function exampleValue(name: string, prop: JsonSchemaProperty): unknown {
+  if (Array.isArray(prop.enum) && prop.enum.length > 0) return prop.enum[0];
+  const named = NAMED_EXAMPLES.find(([matches]) => matches(name));
+  if (named) return named[1];
+  if (prop.type === 'boolean' || (prop.description ?? '').toLowerCase().includes('boolean')) {
+    return true;
+  }
+  return TYPE_EXAMPLES[prop.type ?? ''] ?? `example_${name}`;
 }
 
 /**
@@ -710,6 +683,22 @@ function getPackageVersion(): string {
   } catch {
     return 'unknown';
   }
+}
+
+/**
+ * Escape `<` in schema text outside inline code spans. The docs site compiles markdown
+ * as a Vue template, where text such as `<id>` is an unclosed element.
+ */
+function escapeDocText(text: string): string {
+  return text
+    .split(/(`[^`]*`)/)
+    .map((part) => (part.startsWith('`') ? part : part.replaceAll('<', '&lt;')))
+    .join('');
+}
+
+/** Escape a markdown table cell: a raw `|` would start another column, even in code. */
+function escapeTableCell(text: string): string {
+  return escapeDocText(text).replaceAll('|', String.raw`\|`);
 }
 
 /**
@@ -754,10 +743,7 @@ function generateExportMarkdown(
       const tierInfo = getToolTierInfo(tool.requirements);
       const tierDisplay = tierInfo ? ` ${tierInfo}` : '';
 
-      lines.push(`### ${tool.name}${tierDisplay}`);
-      lines.push('');
-      lines.push(tool.description);
-      lines.push('');
+      lines.push(`### ${tool.name}${tierDisplay}`, '', escapeDocText(tool.description), '');
 
       // Actions table
       const actions = extractActions(tool.inputSchema);
@@ -771,7 +757,9 @@ function generateExportMarkdown(
           // Empty badge means the tool declares no requirements: report Unknown
           // rather than assuming Free (consistent with the json "unknown" tier).
           const tierDisplay = actionTierInfo.replace('[tier: ', '').replace(/]/g, '') || 'Unknown';
-          lines.push(`| \`${action.name}\` | ${tierDisplay} | ${action.description} |`);
+          lines.push(
+            `| \`${action.name}\` | ${tierDisplay} | ${escapeTableCell(action.description)} |`,
+          );
         }
         lines.push('');
       }
@@ -794,8 +782,8 @@ function generateExportMarkdown(
           lines.push('|-----------|------|----------|-------------|');
           for (const param of groupedParams.common) {
             const req = param.required ? 'Yes' : 'No';
-            const desc = param.description || '-';
-            lines.push(`| \`${param.name}\` | ${param.type} | ${req} | ${desc} |`);
+            const desc = escapeTableCell(param.description || '-');
+            lines.push(`| \`${param.name}\` | ${escapeTableCell(param.type)} | ${req} | ${desc} |`);
           }
           lines.push('');
         }
@@ -813,8 +801,10 @@ function generateExportMarkdown(
             lines.push('|-----------|------|----------|-------------|');
             for (const param of actionParams) {
               const req = param.requiredForAction ? 'Yes' : 'No';
-              const desc = param.description || '-';
-              lines.push(`| \`${param.name}\` | ${param.type} | ${req} | ${desc} |`);
+              const desc = escapeTableCell(param.description || '-');
+              lines.push(
+                `| \`${param.name}\` | ${escapeTableCell(param.type)} | ${req} | ${desc} |`,
+              );
             }
             lines.push('');
           }
@@ -823,7 +813,7 @@ function generateExportMarkdown(
 
       // Example
       if (!options.noExamples && tool.inputSchema) {
-        const example = generateExample(tool.inputSchema);
+        const example = generateExample(tool.inputSchema, tool.name);
         if (Object.keys(example).length > 0) {
           lines.push('#### Example');
           lines.push('');

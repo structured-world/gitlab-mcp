@@ -1,7 +1,7 @@
 # GitLab MCP Tools Reference
 
 > Auto-generated from source code. Do not edit manually.
-> Generated: 2026-06-07 | Tools: 58 | Version: 8.0.0
+> Generated: 2026-12-08 | Tools: 67 | Version: 13.8.0
 
 ## Table of Contents
 
@@ -12,7 +12,7 @@
 - [Integrations & Content (8)](#integrations-&-content)
 - [Discovery (1)](#discovery)
 - [Session (1)](#session)
-- [Other (15)](#other)
+- [Other (24)](#other)
 
 ---
 
@@ -138,7 +138,7 @@ Explore GitLab groups and user namespaces. Actions: list (discover available nam
 
 ### browse_commits [tier: Free]
 
-Explore repository commit history and diffs. Actions: list (browse commits with filters), get (retrieve commit metadata and stats), diff (view code changes). Related: browse_refs for branch/tag info.
+Explore repository commit history and diffs. Actions: list (browse commits with filters), get (retrieve commit metadata and stats), diff (view code changes, or only the changed lines matching line_patterns), comments (read the comments on one commit). Related: browse_refs for branch/tag info.
 
 #### Actions
 
@@ -147,6 +147,7 @@ Explore repository commit history and diffs. Actions: list (browse commits with 
 | `list` | Free | Browse commit history |
 | `get` | Free | Retrieve commit details |
 | `diff` | Free | Get code changes in a commit |
+| `comments` | Free | List the comments on a commit, oldest first; an empty list means the requested page has none |
 
 #### Parameters
 
@@ -156,13 +157,25 @@ Explore repository commit history and diffs. Actions: list (browse commits with 
 |-----------|------|----------|-------------|
 | `project_id` | string | Yes | Project ID or URL-encoded path. |
 
-**Action `diff`**:
+**Action `comments`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
 | `sha` | string | Yes | Commit SHA. Can be full SHA, short hash, or ref name. |
 | `page` | integer | No | Page number |
+
+**Action `diff`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `sha` | string | Yes | Commit SHA. Can be full SHA, short hash, or ref name. |
+| `context` | integer | No | Diff lines before and after each match, within its hunk (default: 1, max: 5); needs line_patterns |
+| `line_patterns` | string[] | No | RE2 patterns (up to 8, 512 chars each); inline flags such as (?i). A line matches when any pattern does. Returns only the matching diff lines per file, with old_line/new_line for a positioned MR comment, instead of the full diffs |
+| `max_matches` | integer | No | Matches to return (default: 200, max: 1000); match_count still counts all. Needs line_patterns |
+| `page` | integer | No | Page number |
+| `side` | string | No | Changed lines to match with line_patterns (default: added) |
 | `unidiff` | boolean | No | Return unified diff format. |
 
 **Action `get`**:
@@ -203,13 +216,13 @@ Explore repository commit history and diffs. Actions: list (browse commits with 
 
 ### browse_events [tier: Free]
 
-Track GitLab activity and events. Actions: user (your activity across all projects), project (specific project activity feed). Filter by date range, action type, or target type.
+Track GitLab activity and events. Actions: user (your activity across all projects, or another user's visible contributions with user_id), project (specific project activity feed). Filter by date range, action type, or target type.
 
 #### Actions
 
 | Action | Tier | Description |
 |--------|------|-------------|
-| `user` | Free | Show your activity across all projects |
+| `user` | Free | Show your activity across all projects, or the visible contributions of another user |
 | `project` | Free | Show specific project activity |
 
 #### Parameters
@@ -232,6 +245,12 @@ Track GitLab activity and events. Actions: user (your activity across all projec
 |-----------|------|----------|-------------|
 | `project_id` | string | Yes | Project ID. |
 
+**Action `user`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `user_id` | string | No | ID or username of the user whose contribution events to list. Omit for your own events. Only events in projects you can see are returned. |
+
 #### Example
 
 ```json
@@ -245,7 +264,7 @@ Track GitLab activity and events. Actions: user (your activity across all projec
 
 ### manage_project [tier: Free]
 
-Create, update, or manage GitLab projects. Actions: create (new project with settings), fork (copy existing project), update (modify settings), delete (remove permanently), restore (recover a soft-deleted project before purge), archive/unarchive (toggle read-only), transfer (move to different namespace). Related: browse_projects for discovery, including include_deleted to find restorable projects.
+Create, update, or manage GitLab projects. Actions: create (new project with settings), fork (copy existing project), update (modify settings, including GitLab Duo settings such as automatic Duo code review; any Duo setting GitLab could not apply is listed in not_applied with what it requires), delete (remove permanently), restore (recover a soft-deleted project before purge), archive/unarchive (toggle read-only), transfer (move to different namespace). Related: browse_projects for discovery, including include_deleted to find restorable projects.
 
 #### Actions
 
@@ -258,7 +277,7 @@ Create, update, or manage GitLab projects. Actions: create (new project with set
 | `archive` | Free | Archive a project (read-only mode) |
 | `unarchive` | Free | Unarchive a project (restore from archive) |
 | `transfer` | Free | Transfer project to a different namespace |
-| `restore` | Free | Restore a soft-deleted project within its deletion cooldown window (default 7 days). Fails once the project has been purged. Requires project Owner or instance Administrator. |
+| `restore` | Free | Restore a soft-deleted project within its deletion cooldown window (default 7 days). Fails once the project has been purged. On GitLab Free needs 18.0+. Requires project Owner or instance Administrator. |
 
 #### Parameters
 
@@ -336,8 +355,14 @@ Create, update, or manage GitLab projects. Actions: create (new project with set
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `project_id` | string | Yes | Project ID or URL-encoded path. |
+| `auto_duo_code_review_enabled` | boolean | No | Premium+: run GitLab Duo code review automatically on every merge request. Needs a Duo Enterprise add-on or Duo Agent Platform code review. |
 | `default_branch` | string | No | Set default branch name. |
 | `description` | string | No | New project description. |
+| `duo_dependency_bump_breaking_changes_enabled` | boolean | No | Ultimate: let GitLab Duo resolve breaking changes introduced by dependency version bumps. |
+| `duo_remote_flows_enabled` | boolean | No | Premium+: allow GitLab Duo Agent Platform flows to run in this project. |
+| `duo_sast_fp_detection_enabled` | boolean | No | Ultimate: let GitLab Duo flag likely false positives in SAST findings. |
+| `duo_sast_vr_workflow_enabled` | boolean | No | Ultimate: let GitLab Duo run the SAST vulnerability resolution workflow. |
+| `duo_secret_detection_fp_enabled` | boolean | No | Ultimate: let GitLab Duo flag likely false positives in secret detection findings. |
 | `issues_enabled` | boolean | No | Enable issue tracking. |
 | `issues_template` | string | No | Premium+: default description template for new issues. |
 | `jobs_enabled` | boolean | No | Enable CI/CD jobs. |
@@ -369,7 +394,7 @@ Create, update, or manage GitLab projects. Actions: create (new project with set
 
 ### manage_namespace [tier: Free]
 
-Create, update, or delete GitLab groups/namespaces. Actions: create (new group with visibility/settings), update (modify group settings), delete (remove permanently), restore (recover a soft-deleted group before purge; requires GitLab 18.0+). Related: browse_namespaces for discovery.
+Create, update, or delete GitLab groups/namespaces. Actions: create (new group with visibility/settings), update (modify group settings, including automatic GitLab Duo code review cascading to subgroups and projects; a Duo setting GitLab could not apply is listed in not_applied with what it requires), delete (remove permanently), restore (recover a soft-deleted group before purge; on GitLab Free needs 18.0+). Related: browse_namespaces for discovery.
 
 #### Actions
 
@@ -378,7 +403,7 @@ Create, update, or delete GitLab groups/namespaces. Actions: create (new group w
 | `create` | Free | Create a new group/namespace |
 | `update` | Free | Update group settings |
 | `delete` | Free | Delete a group permanently |
-| `restore` | Free | Restore a soft-deleted group within its deletion cooldown window. Requires GitLab 18.0+ (group restore GA in 18.9) and group Owner or instance Administrator. |
+| `restore` | Free | Restore a soft-deleted group within its deletion cooldown window. On GitLab Free needs 18.0+. Requires group Owner or instance Administrator. |
 
 #### Parameters
 
@@ -416,6 +441,7 @@ Create, update, or delete GitLab groups/namespaces. Actions: create (new group w
 |-----------|------|----------|-------------|
 | `group_id` | string | Yes | Group ID or URL-encoded path. |
 | `allowed_email_domains_list` | string | No | Premium+: comma-separated email domains allowed for group membership. |
+| `auto_duo_code_review_enabled` | boolean | No | Premium+: run GitLab Duo code review automatically on merge requests in this group, cascading to its subgroups and projects. Needs a Duo Enterprise add-on or Duo Agent Platform code review; reported in `not_applied` when GitLab skips it. |
 | `default_branch_protection` | number | No | Branch protection level: 0=none, 1=partial, 2=full. |
 | `description` | string | No | New group description. |
 | `ip_restriction_ranges` | string | No | Premium+: comma-separated CIDR ranges that may access the group. |
@@ -443,14 +469,14 @@ Create, update, or delete GitLab groups/namespaces. Actions: create (new group w
 
 ### browse_files [tier: Free]
 
-Explore project file structure and read source code. Actions: tree (list directory contents with recursive depth control), content (read file at specific ref/branch; UTF-8 text or base64 for binary data, with encoding and byte size), download_attachment (get uploaded file by secret+filename). Related: manage_files to create/update files.
+Explore project file structure and read source code. Actions: tree (list directory contents with recursive depth control), content (read file at specific ref/branch; UTF-8 text or base64 for binary data, with encoding, byte size and the last_commit_id an edit can pass back; start_line/end_line read only a line range of a text file), download_attachment (get uploaded file by secret+filename). Related: manage_files to create/update files.
 
 #### Actions
 
 | Action | Tier | Description |
 |--------|------|-------------|
 | `tree` | Free | List files and folders in a directory |
-| `content` | Free | Read file contents as UTF-8 text or base64 binary, with encoding and byte size |
+| `content` | Free | Read file contents as UTF-8 text or base64 binary, with encoding, byte size and the file version (last_commit_id, blob_id, content_sha256); start_line/end_line read only a line range of a text file |
 | `download_attachment` | Free | Download a file attachment from issues/MRs |
 
 #### Parameters
@@ -466,7 +492,9 @@ Explore project file structure and read source code. Actions: tree (list directo
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `file_path` | string | Yes | Path to the file to read |
+| `end_line` | integer | No | Last line to read (1-based, inclusive, not before start_line); alone it reads from line 1 |
 | `ref` | string | No | Branch, tag, or commit SHA |
+| `start_line` | integer | No | First line to read (1-based); with end_line or alone, reads only that range of a UTF-8 text file. At most 2000 lines and 64 KiB are returned per call; continue from next_line |
 
 **Action `download_attachment`**:
 
@@ -499,7 +527,7 @@ Explore project file structure and read source code. Actions: tree (list directo
 
 ### manage_files [tier: Free]
 
-Create, update, or upload repository files. Actions: single (create/update one file with commit message), batch (atomic multi-file commit), upload (add attachment returning markdown link). Related: browse_files to read existing files.
+Create, update, or upload repository files. Actions: single (create/update one file with commit message), batch (atomic multi-file commit of full contents; a new branch can start from a commit or the fork parent), edit (change exact fragments of an existing text file without resending it; dry_run previews the diff, a file changed since it was read is refused), patch (exact-fragment edits of several existing text files in one commit; nothing is written unless every edit applies), upload (add attachment returning markdown link). Related: browse_files to read existing files.
 
 #### Actions
 
@@ -507,6 +535,8 @@ Create, update, or upload repository files. Actions: single (create/update one f
 |--------|------|-------------|
 | `single` | Free | Create or update a single file |
 | `batch` | Free | Commit multiple files atomically |
+| `edit` | Free | Edit an existing text file in place by replacing exact fragments; returns the unified diff and the new last_commit_id |
+| `patch` | Free | Edit several existing text files by exact fragments in one commit; every edit is checked before anything is written, so one invalid edit or changed file commits nothing |
 | `upload` | Free | Upload a file as markdown attachment |
 
 #### Parameters
@@ -527,7 +557,35 @@ Create, update, or upload repository files. Actions: single (create/update one f
 | `author_email` | string | No | Commit author email |
 | `author_name` | string | No | Commit author name |
 | `overwrite` | boolean | No | If true, automatically detect which files exist and update them, create others (requires pre-check for each file via GET requests). If false or omitted, only create new files (fails if any file exists). Use true when batch includes mix of new and existing files. Note: Non-404 errors during any pre-check will fail the entire batch. |
-| `start_branch` | string | No | Base branch to start from |
+| `start_branch` | string | No | Branch to start a new branch from; mutually exclusive with start_sha |
+| `start_project` | string | No | Project this one was forked from, to start a new branch from its start_branch or start_sha (ID or path) |
+| `start_sha` | string | No | Commit SHA to start a new branch from; mutually exclusive with start_branch |
+
+**Action `edit`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `branch` | string | Yes | Target branch name |
+| `commit_message` | string | Yes | Commit message |
+| `edits` | object[] | Yes | 1 to 50 replacements, each located in the original file; overlapping edits are refused |
+| `file_path` | string | Yes | Path to the existing file |
+| `author_email` | string | No | Commit author email |
+| `author_name` | string | No | Commit author name |
+| `dry_run` | boolean | No | Return the diff without committing |
+| `expected_last_commit_id` | string | No | last_commit_id the file was read at (browse_files content returns it); the edit is refused if the file changed since |
+| `start_branch` | string | No | Branch to start the target branch from when it does not exist yet |
+
+**Action `patch`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `branch` | string | Yes | Target branch name |
+| `commit_message` | string | Yes | Commit message |
+| `files` | object[] | Yes | 1 to 20 files, each listed once |
+| `author_email` | string | No | Commit author email |
+| `author_name` | string | No | Commit author name |
+| `dry_run` | boolean | No | Return the diffs without committing; their total size is bounded |
+| `start_branch` | string | No | Branch to start the target branch from when it does not exist yet |
 
 **Action `single`**:
 
@@ -694,7 +752,7 @@ Create, update, or delete project releases with asset management. Actions: creat
 
 ---
 
-### browse_refs [tier: Premium*]
+### browse_refs [tier: Free]
 
 Inspect branches, tags, and their protection rules. Actions: list_branches, get_branch, list_tags, get_tag, list_protected_branches, get_protected_branch, list_protected_tags (protection details and access levels). Related: manage_ref to create/delete/protect, browse_commits for commit history.
 
@@ -708,7 +766,7 @@ Inspect branches, tags, and their protection rules. Actions: list_branches, get_
 | `get_tag` | Free | Get details of a specific tag |
 | `list_protected_branches` | Free | List all protected branches with their protection rules |
 | `get_protected_branch` | Free | Get protection rules for a specific branch |
-| `list_protected_tags` | Premium | List all protected tags with their protection rules |
+| `list_protected_tags` | Free | List all protected tags with their protection rules |
 
 #### Parameters
 
@@ -781,7 +839,7 @@ Inspect branches, tags, and their protection rules. Actions: list_branches, get_
 
 ---
 
-### manage_ref [tier: Premium*]
+### manage_ref [tier: Free]
 
 Create, delete, and protect branches and tags. Actions: create_branch (from ref), delete_branch, protect_branch (set allowed roles), unprotect_branch, update_branch_protection, create_tag (annotated or lightweight), delete_tag, protect_tag, unprotect_tag. Related: browse_refs for inspection.
 
@@ -796,8 +854,8 @@ Create, delete, and protect branches and tags. Actions: create_branch (from ref)
 | `update_branch_protection` | Free | Update protection rules for a branch |
 | `create_tag` | Free | Create a new tag in the repository |
 | `delete_tag` | Free | Delete a tag from the repository |
-| `protect_tag` | Premium | Add protection rules to a tag pattern (Premium) |
-| `unprotect_tag` | Premium | Remove protection from a tag pattern (Premium) |
+| `protect_tag` | Free | Add protection rules to a tag pattern (all tiers) |
+| `unprotect_tag` | Free | Remove protection from a tag pattern (all tiers) |
 
 #### Parameters
 
@@ -840,20 +898,20 @@ Create, delete, and protect branches and tags. Actions: create_branch (from ref)
 |-----------|------|----------|-------------|
 | `name` | string | Yes | Branch name or wildcard pattern (e.g., 'main', 'release-*') |
 | `allow_force_push` | boolean | No | Allow force push to protected branch (default: false) |
-| `allowed_to_merge` | object[] | No | Granular merge access (Premium feature) |
-| `allowed_to_push` | object[] | No | Granular push access (Premium feature) |
-| `allowed_to_unprotect` | object[] | No | Granular unprotect access (Premium feature) |
+| `allowed_to_merge` | object[] | No | Merge access list (EE): role access_level entries work on Free; user_id/group_id entries require Premium or Ultimate. Unapplied entries are reported in not_applied. |
+| `allowed_to_push` | object[] | No | Push access list (EE): role access_level entries work on Free; user_id/group_id entries require Premium or Ultimate. Unapplied entries are reported in not_applied. |
+| `allowed_to_unprotect` | object[] | No | Unprotect access list (EE): role access_level entries work on Free; user_id/group_id entries require Premium or Ultimate. Unapplied entries are reported in not_applied. |
 | `code_owner_approval_required` | boolean | No | Require code owner approval (Premium feature) |
 | `merge_access_level` | integer | No | Who can merge (default: 40=Maintainers) |
 | `push_access_level` | integer | No | Who can push (default: 40=Maintainers) |
-| `unprotect_access_level` | integer | No | Who can unprotect (default: 40=Maintainers) |
+| `unprotect_access_level` | integer | No | Who can unprotect (EE; default: 40=Maintainers). If GitLab does not apply this setting, the result names it in not_applied. |
 
 **Action `protect_tag`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `name` | string | Yes | Tag name or wildcard pattern (e.g., 'v*', 'release-*') |
-| `allowed_to_create` | object[] | No | Granular create access (Premium feature) |
+| `allowed_to_create` | object[] | No | Create access list (EE): role access_level entries work on Free; user_id/group_id entries require Premium or Ultimate. Unapplied entries are reported in not_applied. |
 | `create_access_level` | integer | No | Who can create matching tags (default: 40=Maintainers) |
 
 **Action `unprotect_branch`**:
@@ -874,9 +932,9 @@ Create, delete, and protect branches and tags. Actions: create_branch (from ref)
 |-----------|------|----------|-------------|
 | `name` | string | Yes | Branch name or wildcard pattern |
 | `allow_force_push` | boolean | No | Allow force push to protected branch |
-| `allowed_to_merge` | object[] | No | Granular merge access (Premium feature) |
-| `allowed_to_push` | object[] | No | Granular push access (Premium feature) |
-| `allowed_to_unprotect` | object[] | No | Granular unprotect access (Premium feature) |
+| `allowed_to_merge` | object[] | No | Merge access list (EE): role access_level entries work on Free; user_id/group_id entries require Premium or Ultimate. Unapplied entries are reported in not_applied. |
+| `allowed_to_push` | object[] | No | Push access list (EE): role access_level entries work on Free; user_id/group_id entries require Premium or Ultimate. Unapplied entries are reported in not_applied. |
+| `allowed_to_unprotect` | object[] | No | Unprotect access list (EE): role access_level entries work on Free; user_id/group_id entries require Premium or Ultimate. Unapplied entries are reported in not_applied. |
 | `code_owner_approval_required` | boolean | No | Require code owner approval (Premium feature) |
 
 #### Example
@@ -1019,7 +1077,7 @@ Manage your GitLab todo queue. Actions: mark_done (complete a single todo), mark
 
 ### browse_merge_requests [tier: Premium*]
 
-Find and inspect merge requests. Actions: list (filter by state/author/reviewer/labels/branch), get (MR details by IID or source branch), diffs (file-level changes with inline suggestions), compare (diff between any two refs), versions (list diff versions from pushes), version (get specific version with diffs). Related: manage_merge_request to create/update/merge.
+Find and inspect merge requests. Actions: list (filter by state/author/reviewer/labels/branch), get (MR details by IID or source branch), closing_issues (one page of native issues that close on merge), diffs (file-level changes with inline suggestions), conflicts (GitLab's conflict status and the conflicting files' marker regions of an MR that cannot merge; read-only), compare (diff between any two refs); diffs and compare take line_patterns to return only matching changed lines with positions for comments, versions (list diff versions from pushes), version (get specific version with diffs). Related: manage_merge_request to create/update/merge.
 
 #### Actions
 
@@ -1027,26 +1085,45 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 |--------|------|-------------|
 | `list` | Free | List merge requests with filtering |
 | `get` | Free | Get single MR by IID or branch name |
+| `closing_issues` | Free | Read one page of visible issues GitLab would close on merge; does not close issues |
 | `diffs` | Free | Get file changes/diffs for an MR |
+| `conflicts` | Free | Read why an MR cannot merge: GitLab's conflict status and, for each conflicting file, its paths and the regions between conflict markers; reads only, never resolves |
 | `compare` | Free | Compare two branches or commits |
 | `versions` | Free | List all diff versions of an MR (each push creates a version) |
 | `version` | Free | Get specific MR diff version with file changes |
 
 #### Parameters
 
-**Common** (all actions):
+**Action `closing_issues`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `project_id` | string | No | Project ID or URL-encoded path. Optional for cross-project search. |
+| `merge_request_iid` | string | Yes | Internal MR ID unique to project |
+| `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
+| `page` | integer | No | Page number |
 
 **Action `compare`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `from` | string | Yes | Source reference: branch name or commit SHA |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `to` | string | Yes | Target reference: branch name or commit SHA |
+| `context` | integer | No | Diff lines before and after each match, within its hunk (default: 1, max: 5); needs line_patterns |
+| `line_patterns` | string[] | No | RE2 patterns (up to 8, 512 chars each); inline flags such as (?i). A line matches when any pattern does. Returns only the matching diff lines per file, with old_line/new_line for a positioned MR comment, instead of the full diffs |
+| `max_matches` | integer | No | Matches to return (default: 200, max: 1000); match_count still counts all. Needs line_patterns |
+| `side` | string | No | Changed lines to match with line_patterns (default: added) |
 | `straight` | boolean | No | true=straight diff, false=three-way diff from common ancestor |
+
+**Action `conflicts`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `merge_request_iid` | string | Yes | Internal MR ID unique to project |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
+| `context_lines` | integer | No | Unchanged lines shown around each conflict region (default: 3) |
+| `file_path` | string | No | Return only the conflicting file with this source or target path |
 
 **Action `diffs`**:
 
@@ -1054,17 +1131,23 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
+| `context` | integer | No | Diff lines before and after each match, within its hunk (default: 1, max: 5); needs line_patterns |
 | `exclude_generated` | boolean | No | Exclude build output and minified files: dist/**, **/*.min.js, **/*.map, etc. (default: false) |
 | `exclude_lockfiles` | boolean | No | Exclude common lock files: yarn.lock, package-lock.json, Cargo.lock, etc. (default: false) |
 | `exclude_patterns` | string[] | No | Custom glob patterns to exclude (e.g., ['vendor/**', '*.generated.ts']) |
 | `include_diverged_commits_count` | boolean | No | Include count of commits the source branch is behind target |
 | `include_rebase_in_progress` | boolean | No | Check if MR is currently being rebased |
+| `line_patterns` | string[] | No | RE2 patterns (up to 8, 512 chars each); inline flags such as (?i). A line matches when any pattern does. Returns only the matching diff lines per file, with old_line/new_line for a positioned MR comment, instead of the full diffs |
+| `max_matches` | integer | No | Matches to return (default: 200, max: 1000); match_count still counts all. Needs line_patterns |
 | `page` | integer | No | Page number |
+| `side` | string | No | Changed lines to match with line_patterns (default: added) |
 
 **Action `get`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `branch_name` | string | No | Find MR by its source branch name |
 | `include_diverged_commits_count` | boolean | No | Include count of commits the source branch is behind target |
 | `include_rebase_in_progress` | boolean | No | Check if MR is currently being rebased |
@@ -1086,13 +1169,15 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 | `deployed_after` | string | No | Filter MRs deployed after |
 | `deployed_before` | string | No | Filter MRs deployed before |
 | `environment` | string | No | Filter by deployment environment |
+| `group_id` | string | No | Group ID or path: lists the merge requests of the group's projects and its subgroups'. Not combined with project_id. |
 | `in` | string | No | Search scope |
-| `labels` | string | string[] | No | Filter by labels |
+| `labels` | string \| string[] | No | Filter by labels |
 | `milestone` | string | No | Filter by milestone title. Use "None" or "Any". |
 | `my_reaction_emoji` | string | No | Filter MRs you've reacted to |
 | `not` | object | No | Exclusion filters |
 | `order_by` | string | No | Sort field |
 | `page` | integer | No | Page number |
+| `project_id` | string | No | Project ID or URL-encoded path. Optional for cross-project search. |
 | `reviewer_id` | number | No | Filter by reviewer user ID |
 | `reviewer_username` | string | No | Filter by reviewer username |
 | `scope` | string | No | Filter scope |
@@ -1114,6 +1199,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `version_id` | string | Yes | Diff version ID from versions list |
 
 **Action `versions`**:
@@ -1122,6 +1208,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `page` | integer | No | Page number |
 
 #### Example
@@ -1224,7 +1311,7 @@ Create, update, merge, or approve merge requests. Actions: create (new MR from s
 | `assignee_id` | string | No | Single assignee user ID |
 | `assignee_ids` | string[] | No | Multiple assignee IDs |
 | `description` | string | No | MR description (Markdown) |
-| `labels` | string | string[] | No | Labels to categorize MR |
+| `labels` | string \| string[] | No | Labels to categorize MR |
 | `milestone_id` | string | No | Associate MR with milestone |
 | `remove_source_branch` | boolean | No | Auto-delete source branch after merge |
 | `reviewer_ids` | string[] | No | User IDs for code reviewers |
@@ -1244,7 +1331,7 @@ Create, update, merge, or approve merge requests. Actions: create (new MR from s
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
 | `merge_commit_message` | string | No | Custom merge commit message |
 | `merge_when_pipeline_succeeds` | boolean | No | Merge when pipeline succeeds |
-| `sha` | string | No | SHA of the head commit |
+| `sha` | string | No | Expected head commit SHA; GitLab rejects a different head. When omitted, use the head read from the merge request. |
 | `should_remove_source_branch` | boolean | No | Remove source branch after merge |
 | `squash` | boolean | No | Combine all commits into one when merging |
 | `squash_commit_message` | string | No | Custom squash commit message |
@@ -1260,16 +1347,16 @@ Create, update, merge, or approve merge requests. Actions: create (new MR from s
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
-| `add_labels` | string | string[] | No | Labels to add |
+| `add_labels` | string \| string[] | No | Labels to add |
 | `allow_collaboration` | boolean | No | Let maintainers push to source branch |
 | `allow_maintainer_to_push` | boolean | No | Deprecated - use allow_collaboration |
 | `assignee_id` | string | No | Single assignee user ID |
 | `assignee_ids` | string[] | No | Multiple assignee IDs |
 | `description` | string | No | MR description (Markdown) |
 | `discussion_locked` | boolean | No | Lock discussion thread |
-| `labels` | string | string[] | No | Labels to categorize MR |
+| `labels` | string \| string[] | No | Labels to categorize MR |
 | `milestone_id` | string | No | Associate MR with milestone |
-| `remove_labels` | string | string[] | No | Labels to remove |
+| `remove_labels` | string \| string[] | No | Labels to remove |
 | `remove_source_branch` | boolean | No | Auto-delete source branch after merge |
 | `reviewer_ids` | string[] | No | User IDs for code reviewers |
 | `squash` | boolean | No | Combine all commits into one when merging |
@@ -1293,7 +1380,7 @@ Create, update, merge, or approve merge requests. Actions: create (new MR from s
 
 ### manage_mr_discussion [tier: Free]
 
-Post comments, start threads, and suggest code changes on merge requests. Actions: comment (simple note), thread (line-level discussion), reply (to existing thread), update (edit note text), resolve (toggle thread resolution), suggest (code suggestion block), apply_suggestion/apply_suggestions (accept code suggestions). Related: browse_mr_discussions to read threads.
+Post comments, start threads, and suggest code changes on merge requests. Actions: comment (simple note), thread (line-level discussion), reply (to existing thread), update (edit note text), resolve (toggle thread resolution), suggest (code suggestion block), apply_suggestion/apply_suggestions (accept code suggestions), review (up to 20 diff comments plus an optional summary note in one call, checked against the diff at the head you reviewed, then posted one by one as threads; reports the IDs or failure of every comment and leaves your draft notes alone). Related: browse_mr_discussions to read threads, manage_merge_request approve for an approval.
 
 #### Actions
 
@@ -1307,6 +1394,7 @@ Post comments, start threads, and suggest code changes on merge requests. Action
 | `apply_suggestions` | Free | Batch apply multiple code suggestions |
 | `resolve` | Free | Resolve or unresolve a discussion thread |
 | `suggest` | Free | Create a code suggestion on a diff line |
+| `review` | Free | Post several diff comments and an optional summary note on one MR, anchored to the reviewed head |
 
 #### Parameters
 
@@ -1321,7 +1409,7 @@ Post comments, start threads, and suggest code changes on merge requests. Action
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
-| `suggestion_id` | number | Yes | ID of the suggestion to apply |
+| `suggestion_id` | integer | Yes | ID of the suggestion to apply |
 | `commit_message` | string | No | Custom commit message for the apply commit |
 
 **Action `apply_suggestions`**:
@@ -1329,7 +1417,7 @@ Post comments, start threads, and suggest code changes on merge requests. Action
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
-| `suggestion_ids` | number[] | Yes | Array of suggestion IDs to apply |
+| `suggestion_ids` | integer[] | Yes | Array of suggestion IDs to apply |
 | `commit_message` | string | No | Custom commit message for the apply commit |
 
 **Action `comment`**:
@@ -1358,6 +1446,15 @@ Post comments, start threads, and suggest code changes on merge requests. Action
 | `discussion_id` | string | Yes | ID of the discussion thread to resolve/unresolve |
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
 | `resolved` | boolean | Yes | true to resolve, false to unresolve |
+
+**Action `review`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `comments` | object[] | Yes | Diff comments, 1-20; each names new_line, old_line or both for an unchanged line |
+| `head_sha` | string | Yes | Head commit the comments were written against (diff_refs.head_sha of the MR); the review is refused when the MR's latest diff version is at another head |
+| `merge_request_iid` | string | Yes | Internal MR ID unique to project |
+| `summary` | string | No | Summary note posted after all comments |
 
 **Action `suggest`**:
 
@@ -1431,7 +1528,7 @@ Create and manage unpublished review comments on merge requests. Actions: create
 | `note` | string | Yes | Content of the draft note |
 | `commit_id` | string | No | SHA of commit to start discussion on |
 | `in_reply_to_discussion_id` | string | No | Discussion ID to reply to |
-| `position` | object | No | Position for diff note |
+| `position` | object | No | Diff line of the draft (GitLab 16.3+); without it the draft is a general comment |
 
 **Action `delete`**:
 
@@ -1451,7 +1548,7 @@ Create and manage unpublished review comments on merge requests. Actions: create
 |-----------|------|----------|-------------|
 | `draft_note_id` | string | Yes | ID of the draft note |
 | `note` | string | Yes | New content for the draft note |
-| `position` | object | No | Position for diff note |
+| `position` | object | No | New diff line of the draft (GitLab 16.3+); without it the draft keeps its current line |
 
 #### Example
 
@@ -1570,18 +1667,13 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `user_id` | string | Yes | User ID to remove |
-
 **Action `add_to_group`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `access_level` | integer | Yes | Access level: 0=No access, 5=Minimal, 10=Guest, 20=Reporter, 30=Developer, 40=Maintainer, 50=Owner |
 | `group_id` | string | Yes | Group ID or URL-encoded path |
+| `user_id` | string | Yes | User ID or comma-separated user IDs to add |
 | `expires_at` | string | No | Membership expiration date in ISO 8601 format (YYYY-MM-DD) |
 
 **Action `add_to_project`**:
@@ -1590,6 +1682,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 |-----------|------|----------|-------------|
 | `access_level` | integer | Yes | Access level: 0=No access, 5=Minimal, 10=Guest, 20=Reporter, 30=Developer, 40=Maintainer, 50=Owner |
 | `project_id` | string | Yes | Project ID or URL-encoded path |
+| `user_id` | string | Yes | User ID or comma-separated user IDs to add |
 | `expires_at` | string | No | Membership expiration date in ISO 8601 format (YYYY-MM-DD) |
 
 **Action `remove_from_group`**:
@@ -1597,6 +1690,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `group_id` | string | Yes | Group ID or URL-encoded path |
+| `user_id` | string | Yes | User ID to remove |
 | `skip_subresources` | boolean | No | Skip removing from subgroups and projects |
 | `unassign_issuables` | boolean | No | Unassign member from issues and merge requests |
 
@@ -1605,6 +1699,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `project_id` | string | Yes | Project ID or URL-encoded path |
+| `user_id` | string | Yes | User ID to remove |
 | `skip_subresources` | boolean | No | Skip removing from subprojects and forks |
 | `unassign_issuables` | boolean | No | Unassign member from issues and merge requests |
 
@@ -1614,6 +1709,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 |-----------|------|----------|-------------|
 | `access_level` | integer | Yes | Access level: 0=No access, 5=Minimal, 10=Guest, 20=Reporter, 30=Developer, 40=Maintainer, 50=Owner |
 | `group_id` | string | Yes | Group ID or URL-encoded path |
+| `user_id` | string | Yes | User ID to update |
 | `expires_at` | string | No | Membership expiration date in ISO 8601 format (YYYY-MM-DD) |
 | `member_role_id` | integer | No | ID of a custom member role (Ultimate only) |
 
@@ -1623,6 +1719,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 |-----------|------|----------|-------------|
 | `access_level` | integer | Yes | Access level: 0=No access, 5=Minimal, 10=Guest, 20=Reporter, 30=Developer, 40=Maintainer, 50=Owner |
 | `project_id` | string | Yes | Project ID or URL-encoded path |
+| `user_id` | string | Yes | User ID to update |
 | `expires_at` | string | No | Membership expiration date in ISO 8601 format (YYYY-MM-DD) |
 
 #### Example
@@ -1891,7 +1988,7 @@ Create, update, or delete project/group milestones. Actions: create (title + opt
 
 ### browse_work_items [tier: Free]
 
-Find and inspect issues, epics, tasks, and other work items. Actions: list (filter by type/state), get (details by ID or namespace+iid), list_discussions (paginated comments, replies, and system notes). Related: manage_work_item to create/update/delete.
+Find and inspect issues, epics, tasks, and other work items. Actions: list (filter by type, state, text, author, assignees, labels, milestones or parent, applied before paging; sort), get (details by ID or namespace+iid), list_discussions (paginated comments, replies, and system notes), list_related_merge_requests (paginated merge requests that mention or are linked to a project work item), list_types (work item types of a namespace and the widgets each supports), list_saved_views (a namespace's saved views you can see), get_saved_view (a saved view's filters and sort with a page of its work items, flagged when not exact). Related: manage_work_item to create/update/delete.
 
 #### Actions
 
@@ -1900,14 +1997,12 @@ Find and inspect issues, epics, tasks, and other work items. Actions: list (filt
 | `list` | Free | List work items with filtering |
 | `get` | Free | Get single work item details |
 | `list_discussions` | Free | Read work item comments, replies, and system notes |
+| `list_related_merge_requests` | Free | List the merge requests GitLab relates to a project work item: those that mention it or are linked to it |
+| `list_types` | Free | List the work item types of a namespace with the widgets each supports |
+| `list_saved_views` | Free | List the saved work item views of a namespace that you can see |
+| `get_saved_view` | Free | Read a saved view's filters, sort and a page of the work items it shows |
 
 #### Parameters
-
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `namespace` | string | No | Namespace path (group or project). Groups return epics, projects return issues/tasks. |
 
 **Action `get`**:
 
@@ -1915,15 +2010,34 @@ Find and inspect issues, epics, tasks, and other work items. Actions: list (filt
 |-----------|------|----------|-------------|
 | `id` | string | No | Work item ID to retrieve - use numeric ID from list results (e.g., '5953') |
 | `iid` | string | No | Internal ID from URL (e.g., '95' from /issues/95). Use with namespace parameter. |
+| `namespace` | string | No | Namespace path containing the work item (e.g., 'group/project') |
+
+**Action `get_saved_view`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `first` | integer | Yes | Work items per page (1-100) |
+| `namespace` | string | Yes | Namespace path the view belongs to (group or project) |
+| `simple` | boolean | Yes | Return simplified work items with essential fields only |
+| `view_id` | string | Yes | Saved view ID from list_saved_views (e.g., '42'); its global ID is also accepted |
+| `after` | string | No | Cursor from the previous page of the same view (endCursor) |
 
 **Action `list`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `first` | number | Yes | Number of items to return |
+| `first` | integer | Yes | Number of items to return |
+| `namespace` | string | Yes | Namespace path (group or project). Groups return epics, projects return issues/tasks. |
 | `simple` | boolean | Yes | Return simplified structure with essential fields only. RECOMMENDED: Use default true for most cases. |
 | `state` | string[] | Yes | Filter by work item state. Defaults to OPEN items only. Use ["OPEN", "CLOSED"] for all items. |
-| `after` | string | No | Cursor for pagination (use endCursor from previous response) |
+| `after` | string | No | Cursor for pagination (use endCursor from previous response, with the same filters and sort) |
+| `assignee_usernames` | string[] | No | Only items assigned to all of these usernames |
+| `author_username` | string | No | Only items created by this username |
+| `label_names` | string[] | No | Only items that have all of these labels |
+| `milestone_titles` | string[] | No | Only items in one of these milestones, by title |
+| `parent_ids` | string[] | No | Only direct children of these work items (IDs from list results) |
+| `search` | string | No | Text to find in the title or description |
+| `sort` | string | No | Order of the results; GitLab defaults to CREATED_DESC |
 | `types` | string[] | No | Filter by work item types |
 
 **Action `list_discussions`**:
@@ -1936,7 +2050,34 @@ Find and inspect issues, epics, tasks, and other work items. Actions: list (filt
 | `discussion_id` | string | No | Expected discussion ID when continuing notes |
 | `id` | string | No | Work item ID to retrieve - use numeric ID from list results (e.g., '5953') |
 | `iid` | string | No | Internal ID from URL (e.g., '95' from /issues/95). Use with namespace parameter. |
+| `namespace` | string | No | Namespace path containing the work item (e.g., 'group/project') |
 | `notes_after` | string | No | Notes cursor. Reuse the discussion page cursor with first: 1 and discussion_id. |
+
+**Action `list_related_merge_requests`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `first` | integer | Yes | Merge requests per page (1-100) |
+| `after` | string | No | endCursor from the previous page of the same work item |
+| `id` | string | No | Work item ID to retrieve - use numeric ID from list results (e.g., '5953') |
+| `iid` | string | No | Internal ID from URL (e.g., '95' from /issues/95). Use with namespace parameter. |
+| `namespace` | string | No | Namespace path containing the work item (e.g., 'group/project') |
+
+**Action `list_saved_views`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `first` | integer | Yes | Views per page (1-100) |
+| `namespace` | string | Yes | Namespace path (group or project) |
+| `after` | string | No | Cursor from the previous page (endCursor) |
+| `search` | string | No | Text to find in the view name or description |
+| `subscribed_only` | boolean | No | Only views you are subscribed to |
+
+**Action `list_types`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `namespace` | string | Yes | Namespace path (group or project) |
 
 #### Example
 
@@ -1954,7 +2095,7 @@ Find and inspect issues, epics, tasks, and other work items. Actions: list (filt
 
 ### manage_work_item [tier: Free]
 
-Create, update, delete, or link work items (issues, epics, tasks). Actions: create (epics need GROUP namespace, issues/tasks need PROJECT), update (widgets: dates, time tracking, weight, iterations, health, progress, hierarchy), delete (permanent), delete_timelog (remove a time tracking entry by its global ID), add_link/remove_link (BLOCKS/BLOCKED_BY/RELATED). Related: browse_work_items for discovery.
+Create, update, delete, reorder, or link work items (issues, epics, tasks). Actions: create (epics need GROUP namespace, issues/tasks need PROJECT), update (widgets: dates, time tracking, weight, iterations, health, progress, hierarchy; the description as a whole or by exact-fragment edits with a dry_run preview), reorder (issue card before/after other global IDs; board discovered internally), delete (permanent), delete_timelog (remove a time tracking entry by its global ID), add_link/remove_link (BLOCKS/BLOCKED_BY/RELATED), comment (add a note, optionally internal), reply (answer a thread from browse_work_items list_discussions), resolve_thread (resolve or reopen a resolvable thread). Works for project items and group epics. Related: browse_work_items for discovery.
 
 #### Actions
 
@@ -1966,6 +2107,10 @@ Create, update, delete, or link work items (issues, epics, tasks). Actions: crea
 | `delete_timelog` | Free | Delete a time tracking entry from a work item |
 | `add_link` | Free | Add a relationship link between two work items |
 | `remove_link` | Free | Remove a relationship link between two work items |
+| `reorder` | Free | Reorder an issue card without changing its list or hierarchy |
+| `comment` | Free | Add a comment to a work item (issue, task, epic) |
+| `reply` | Free | Reply to a thread of a work item's discussion |
+| `resolve_thread` | Free | Resolve or reopen a resolvable thread of a work item |
 
 #### Parameters
 
@@ -1976,6 +2121,16 @@ Create, update, delete, or link work items (issues, epics, tasks). Actions: crea
 | `id` | string | Yes | Source work item ID |
 | `linkType` | string | Yes | Relationship type: BLOCKS (this blocks target), BLOCKED_BY (this is blocked by target), RELATED (general relationship) |
 | `targetId` | string | Yes | Target work item ID to link to |
+
+**Action `comment`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `body` | string | Yes | Markdown text of the note. A line starting with / outside a code block is refused, so the text cannot run a GitLab quick action. |
+| `id` | string | No | Work item ID - use numeric ID from list results (e.g., '5953'). GID format also accepted and auto-normalized (e.g., 'gid://gitlab/WorkItem/5953'). |
+| `iid` | string | No | Internal ID from the URL (e.g. '95'). Use with namespace. |
+| `internal` | boolean | No | Post as an internal note, visible only to members with at least the Reporter role. A reply takes the visibility of its thread. |
+| `namespace` | string | No | Namespace path of the work item (group for epics, e.g. 'group/project') |
 
 **Action `create`**:
 
@@ -2019,6 +2174,35 @@ Create, update, delete, or link work items (issues, epics, tasks). Actions: crea
 | `id` | string | Yes | Source work item ID |
 | `targetId` | string | Yes | Target work item ID to unlink |
 
+**Action `reorder`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | string | Yes | Global work item ID of the issue to move, not its project-local IID |
+| `afterId` | string | No | Global work item ID to place the issue after |
+| `beforeId` | string | No | Global work item ID to place the issue before |
+
+**Action `reply`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `body` | string | Yes | Markdown text of the note. A line starting with / outside a code block is refused, so the text cannot run a GitLab quick action. |
+| `discussion_id` | string | Yes | Discussion ID from browse_work_items list_discussions (gid://gitlab/Discussion/&lt;id> or the bare &lt;id>); it must be a thread of this work item |
+| `id` | string | No | Work item ID - use numeric ID from list results (e.g., '5953'). GID format also accepted and auto-normalized (e.g., 'gid://gitlab/WorkItem/5953'). |
+| `iid` | string | No | Internal ID from the URL (e.g. '95'). Use with namespace. |
+| `internal` | boolean | No | Post as an internal note, visible only to members with at least the Reporter role. A reply takes the visibility of its thread. |
+| `namespace` | string | No | Namespace path of the work item (group for epics, e.g. 'group/project') |
+
+**Action `resolve_thread`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `discussion_id` | string | Yes | Discussion ID from browse_work_items list_discussions (gid://gitlab/Discussion/&lt;id> or the bare &lt;id>); it must be a thread of this work item |
+| `resolved` | boolean | Yes | true resolves the thread, false reopens it |
+| `id` | string | No | Work item ID - use numeric ID from list results (e.g., '5953'). GID format also accepted and auto-normalized (e.g., 'gid://gitlab/WorkItem/5953'). |
+| `iid` | string | No | Internal ID from the URL (e.g. '95'). Use with namespace. |
+| `namespace` | string | No | Namespace path of the work item (group for epics, e.g. 'group/project') |
+
 **Action `update`**:
 
 | Parameter | Type | Required | Description |
@@ -2028,18 +2212,20 @@ Create, update, delete, or link work items (issues, epics, tasks). Actions: crea
 | `assigneeIds` | string[] | No | Array of assignee user IDs |
 | `childrenIds` | string[] | No | Array of child work item IDs to add |
 | `color` | string | No | Custom hex color for epics (Ultimate tier) |
-| `description` | string | No | Description of the work item |
-| `dueDate` | string | null | No | Due date in YYYY-MM-DD format (null to clear) |
-| `healthStatus` | string | null | No | Health status indicator, null to clear (Ultimate tier) |
+| `description` | string | No | Complete new description, replacing the current one. Excludes description_edits. |
+| `description_edits` | object[] | No | Replace exact fragments of the current description instead of sending all of it; the rest is sent unchanged. Edits may not overlap or add a quick action line. GitLab has no atomic check, so a change saved by someone else between the read and the write is overwritten. Excludes description. |
+| `dry_run` | boolean | No | With description_edits only: return the diff of the edited description without saving anything |
+| `dueDate` | string \| null | No | Due date in YYYY-MM-DD format (null to clear) |
+| `healthStatus` | string \| null | No | Health status indicator, null to clear (Ultimate tier) |
 | `isFixed` | boolean | No | Fixed dates - not inherited from children (Premium tier) |
-| `iterationId` | string | null | No | Iteration/sprint ID, null to unassign (Premium tier) |
+| `iterationId` | string \| null | No | Iteration/sprint ID, null to unassign (Premium tier) |
 | `labelIds` | string[] | No | Array of label IDs to SET (replaces all existing labels). Cannot be used with addLabelIds or removeLabelIds. |
 | `linkType` | string | No | Relationship type to create. Use with targetId to link work items during update. Applied via separate mutation after the main update. |
 | `milestoneId` | string | No | Milestone ID |
-| `parentId` | string | null | No | Parent work item ID (null to unlink parent) |
+| `parentId` | string \| null | No | Parent work item ID (null to unlink parent) |
 | `progressCurrentValue` | integer | No | Current progress value 0-100 for OKR key results (Premium tier) |
 | `removeLabelIds` | string[] | No | Array of label IDs to REMOVE from existing labels. Can be used with addLabelIds. Cannot be used with labelIds. |
-| `startDate` | string | null | No | Start date in YYYY-MM-DD format (null to clear) |
+| `startDate` | string \| null | No | Start date in YYYY-MM-DD format (null to clear) |
 | `state` | string | No | State event for the work item (CLOSE, REOPEN) |
 | `targetId` | string | No | Target work item ID to link to. Use with linkType to create a relationship during update. |
 | `timeEstimate` | string | No | Time estimate in human-readable format (e.g. "1h 30m", "2d", "0h" to clear) |
@@ -2048,7 +2234,7 @@ Create, update, delete, or link work items (issues, epics, tasks). Actions: crea
 | `timeSpentSummary` | string | No | Summary/description of work done for the timelog entry |
 | `title` | string | No | Title of the work item |
 | `verificationStatus` | string | No | Set verification status for requirement work items: PASSED or FAILED (Ultimate tier). Creates a test report internally. |
-| `weight` | integer | null | No | Story points / weight value, null to clear (Premium tier) |
+| `weight` | integer \| null | No | Story points / weight value, null to clear (Premium tier) |
 
 #### Example
 
@@ -2114,7 +2300,7 @@ View group iterations for agile sprint planning. Actions: list (filter by state:
 
 ### browse_pipelines [tier: Free]
 
-Monitor CI/CD pipelines and read job logs. Actions: list (filter by status/ref/source/username), get (pipeline details), jobs (list pipeline jobs), triggers (bridge/trigger jobs), job (single job details), logs (job console output). Related: manage_pipeline to trigger/retry/cancel pipelines and play/retry/cancel individual jobs.
+Monitor CI/CD pipelines and read job logs or individual artifact files. Actions: list (filter by status/ref/source/username), get (pipeline details), jobs (list pipeline jobs), triggers (bridge/trigger jobs), schedules (pipeline schedule definitions: cron, timezone, ref, next run, owner, active; filter active or inactive; input and variable values left out), job (single job details), log_sections (sections of a job log such as step_script, with line ranges and durations), logs (job console output; section reads within one section), log_grep (RE2 search over a whole job log with context, or within one section; with pipeline_id instead of job_id, searches the failed jobs of a pipeline and its child pipelines in one call, grouped per job; preset 'failures' finds errors without a pattern), artifact_file (bounded UTF-8 text with byte continuation; an archive entry by artifact_path, or a report uploaded through artifacts:reports, such as JUnit XML, by report_type), artifact_grep (RE2 search over one such text artifact file, with context, line numbers and byte offsets for artifact_file). Related: manage_pipeline to trigger/retry/cancel pipelines and play/retry/cancel individual jobs.
 
 #### Actions
 
@@ -2124,8 +2310,13 @@ Monitor CI/CD pipelines and read job logs. Actions: list (filter by status/ref/s
 | `get` | Free | Get single pipeline details |
 | `jobs` | Free | List jobs in a pipeline |
 | `triggers` | Free | List bridge/trigger jobs in a pipeline |
+| `schedules` | Free | List pipeline schedule definitions (cron, timezone, ref, next run, owner, active); input and variable values are left out |
 | `job` | Free | Get single job details |
-| `logs` | Free | Get job console output/logs |
+| `log_sections` | Free | List the sections of a job log (runner steps such as step_script, and custom sections) with line ranges and durations |
+| `logs` | Free | Read job logs with bounded memory and explicit byte truncation |
+| `log_grep` | Free | Search a whole job log, or the logs of a pipeline's failed jobs, with RE2 patterns; returns matching lines with context and absolute line numbers |
+| `artifact_file` | Free | Read one artifact file as bounded UTF-8 text: an archive entry by path, or a report such as JUnit XML by type |
+| `artifact_grep` | Free | Search one text artifact file (an archive entry by path, or a report such as JUnit XML by type) with RE2 patterns; returns matching lines with context, absolute line numbers and the byte offset of each hunk for artifact_file |
 
 #### Parameters
 
@@ -2134,6 +2325,30 @@ Monitor CI/CD pipelines and read job logs. Actions: list (filter by status/ref/s
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `project_id` | string | Yes | Project ID or URL-encoded path |
+
+**Action `artifact_file`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `byte_limit` | integer | Yes | Maximum source bytes returned (default: 64 KiB, max: 1 MiB). An undersized window cannot split a UTF-8 character |
+| `byte_offset` | integer | Yes | Source byte offset (default: 0, max: 20 MiB); use next_byte_offset to preserve UTF-8 boundaries |
+| `job_id` | string | Yes | The ID of the job that uploaded the artifacts |
+| `artifact_path` | string | No | Relative path within artifacts:paths, such as reports/test-results.txt. A file uploaded only through artifacts:reports is not an archive entry: read it with report_type instead |
+| `report_type` | string | No | Read a report the job uploaded through artifacts:reports, by its type (for example junit or sast), instead of an archive entry (GitLab 19.4+). Give it instead of artifact_path. Offsets and limits count the report's own bytes, after decompression |
+
+**Action `artifact_grep`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `after` | integer | Yes | Context lines after each match (default: 2, max: 20) |
+| `before` | integer | Yes | Context lines before each match (default: 2, max: 20) |
+| `job_id` | string | Yes | The ID of the job that uploaded the artifacts |
+| `max_matches` | integer | Yes | Matches to return (default: 50, max: 500); match_count still counts all |
+| `patterns` | string[] | Yes | RE2 patterns (up to 8, 512 chars each); inline flags such as (?i). A line matches when any pattern does |
+| `artifact_path` | string | No | Relative path within artifacts:paths, such as reports/test-results.txt. A file uploaded only through artifacts:reports is not an archive entry: read it with report_type instead |
+| `invert` | boolean | No | Select lines that match no pattern instead of lines that match one |
+| `report_type` | string | No | Read a report the job uploaded through artifacts:reports, by its type (for example junit or sast), instead of an archive entry (GitLab 19.4+). Give it instead of artifact_path. Offsets and limits count the report's own bytes, after decompression |
+| `start_line` | integer | No | First line to search (0-based); pass resume_from from a truncated result. The first 20 MiB of the file are searched |
 
 **Action `get`**:
 
@@ -2176,13 +2391,51 @@ Monitor CI/CD pipelines and read job logs. Actions: list (filter by status/ref/s
 | `username` | string | No | Filter by username who triggered pipeline |
 | `yaml_errors` | boolean | No | Filter by YAML errors |
 
+**Action `log_grep`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `after` | integer | Yes | Context lines after each match (default: 2, max: 20) |
+| `before` | integer | Yes | Context lines before each match (default: 2, max: 20) |
+| `max_matches` | integer | Yes | Matches to return (default: 50, max: 500); match_count still counts all |
+| `include_allowed_failures` | boolean | No | With pipeline_id: also search failed jobs and follow failed trigger jobs marked allow_failure (default: false) |
+| `include_downstream` | boolean | No | With pipeline_id: also search jobs of child and multi-project pipelines started by its trigger jobs of any status, up to 2 levels down (default: true) |
+| `invert` | boolean | No | Select lines that match no pattern instead of lines that match one |
+| `job_id` | string | No | The job to search; omit when pipeline_id is given |
+| `job_scope` | string[] | No | With pipeline_id: statuses of the jobs to search (default: failed) |
+| `max_jobs` | integer | No | With pipeline_id: most jobs to search (default: 10, max: 20); further jobs are listed as skipped |
+| `patterns` | string[] | No | RE2 patterns (up to 8, 512 chars each); inline flags such as (?i). A line matches when any pattern does |
+| `pipeline_id` | string | No | Search the logs of this pipeline's jobs instead of one job, grouped per job; omit when job_id is given. Without patterns the failures preset is used |
+| `preset` | string | No | failures: common compiler, test, interpreter and runner failure output. Usable alone or with patterns |
+| `raw` | boolean | No | Match source bytes as stored. By default timestamps, ANSI escapes, CR rewrites and section markers are removed, as the GitLab log view shows them |
+| `resume` | object[] | No | With pipeline_id: pass the resume list of a previous result to search only the jobs and lines it left |
+| `section` | string | No | Only this log section, by its exact name from log_sections (for example step_script); an unknown name returns the available ones |
+| `section_index` | integer | No | Which section of that name, counting from 0 (default: 0); requires section |
+| `start_line` | integer | No | With job_id: first line to search (0-based); pass resume_from from a truncated result |
+
+**Action `log_sections`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `job_id` | string | Yes | The ID of the job |
+
 **Action `logs`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `job_id` | string | Yes | The ID of the job |
-| `per_page` | integer | No | Maximum number of lines to return (default: 200, max: 10000). Use with start for pagination |
-| `start` | number | No | Start from specific line number (0-based). Positive from beginning, negative from end (e.g., -100 = last 100 lines). Use nextStart from previous response to paginate |
+| `per_page` | integer | No | Maximum source lines to return (default: 200, max: 10000). Up to 16 KiB per line and 1 MiB per page of source bytes; omitted content is reported in truncation.lines. Use with start for pagination |
+| `section` | string | No | Only this log section, by its exact name from log_sections (for example step_script); an unknown name returns the available ones |
+| `section_index` | integer | No | Which section of that name, counting from 0 (default: 0); requires section |
+| `start` | integer | No | Start from specific line number (0-based). Positive from beginning, negative from end (e.g., -100 = last 100 lines). Use nextStart from previous response to paginate. With section, counted within the section |
+
+**Action `schedules`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `page` | integer | No | Page number |
+| `schedule_scope` | string | No | Only active or only inactive schedules (default: both) |
 
 **Action `triggers`**:
 
@@ -2208,66 +2461,76 @@ Monitor CI/CD pipelines and read job logs. Actions: list (filter by status/ref/s
 
 ### manage_pipeline [tier: Free]
 
-Trigger, retry, or cancel CI/CD pipelines and individual jobs. Pipeline actions: create (run pipeline on ref with variables or typed inputs), retry (re-run failed jobs), cancel (stop running pipeline). Job actions: play_job (trigger a manual/delayed job with variables), retry_job (re-run a single job), cancel_job (stop a running job). Related: browse_pipelines actions 'job'/'logs' for job details.
+Trigger, retry, cancel or rename CI/CD pipelines and control individual jobs. Pipeline actions: create (run a pipeline on a branch/tag ref with variables or typed inputs, or a merge request pipeline with merge_request_iid), retry (re-run failed jobs), cancel (stop running pipeline), rename (set a pipeline's name, GitLab 16.6+). Job actions: play_job (trigger a manual/delayed job with variables), retry_job (re-run a single job), cancel_job (stop a running job). Related: browse_pipelines actions 'job'/'logs' for job details.
 
 #### Actions
 
 | Action | Tier | Description |
 |--------|------|-------------|
-| `create` | Free | Trigger a new pipeline on branch/tag |
+| `create` | Free | Trigger a new pipeline: on a branch/tag (ref) or for a merge request (merge_request_iid). Exactly one target. |
 | `retry` | Free | Re-run a failed/canceled pipeline |
 | `cancel` | Free | Stop a running pipeline |
+| `rename` | Free | Set the name of a pipeline (GitLab 16.6+) |
 | `play_job` | Free | Trigger a manual job |
 | `retry_job` | Free | Re-run a failed/canceled job |
 | `cancel_job` | Free | Stop a running job |
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `project_id` | string | Yes | Project ID or URL-encoded path |
-
 **Action `cancel`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `pipeline_id` | string | Yes | The ID of the pipeline |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 
 **Action `cancel_job`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `job_id` | string | Yes | The ID of the job |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `force` | boolean | No | Force cancellation of the job |
 
 **Action `create`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `ref` | string | Yes | The branch or tag to run the pipeline on |
-| `inputs` | object | No | Typed pipeline inputs defined in .gitlab-ci.yml spec (GitLab 15.5+). Keys must match input names in pipeline spec. |
-| `variables` | object[] | No | Legacy variables to pass to the pipeline (key-value pairs with optional type) |
+| `project_id` | string | Yes | Project ID or URL-encoded path. For a merge request pipeline: the project the merge request belongs to (the target project of a fork MR). |
+| `inputs` | object | No | Typed pipeline inputs defined in the .gitlab-ci.yml spec (GitLab 17.10+), for a branch/tag pipeline. Keys must match input names in the pipeline spec. |
+| `merge_request_iid` | string | No | Internal ID of a merge request to run a merge request pipeline for (source merge_request_event; a merged results pipeline when the project enables them). Not combinable with ref, variables or inputs. |
+| `ref` | string | No | The branch or tag to run a branch/tag pipeline on. Omit with merge_request_iid. |
+| `variables` | object[] | No | CI/CD variables to pass to a branch/tag pipeline (key-value pairs with optional type) |
 
 **Action `play_job`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `job_id` | string | Yes | The ID of the job |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `job_variables_attributes` | object[] | No | Variables to pass to the job |
+
+**Action `rename`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `name` | string | Yes | New pipeline name, 1 to 255 characters after trimming |
+| `pipeline_id` | string | Yes | The ID of the pipeline |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 
 **Action `retry`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `pipeline_id` | string | Yes | The ID of the pipeline |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 
 **Action `retry_job`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `job_id` | string | Yes | The ID of the job |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 
 #### Example
 
@@ -2479,7 +2742,7 @@ Create, update, or delete wiki pages. Actions: create (new page with title/conte
 | `slug` | string | Yes | URL-encoded slug of the wiki page |
 | `content` | string | No | New content of the wiki page |
 | `format` | string | No | Content format (markdown, rdoc, asciidoc, org). Defaults to markdown. |
-| `title` | string | No | New title of the wiki page |
+| `title` | string | No | Rename the page, changing its slug/URL. A leaf-only title keeps the current directory; a title containing / specifies the full destination path. Omit title to preserve the existing path when updating content or format. |
 
 #### Example
 
@@ -2507,18 +2770,13 @@ Find and read code snippets with versioning support. Actions: list (personal/pro
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `projectId` | string | No | Project ID or URL-encoded path. Required for project snippets, leave empty for personal snippets |
-
 **Action `get`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | string | Yes | The ID of the snippet to retrieve |
 | `raw` | boolean | Yes | Return raw content of snippet files instead of metadata |
+| `projectId` | string | No | Project ID or URL-encoded path. Required for project snippets, leave empty for personal snippets |
 
 **Action `list`**:
 
@@ -2529,6 +2787,7 @@ Find and read code snippets with versioning support. Actions: list (personal/pro
 | `created_after` | string | No | Return snippets created after this date (ISO 8601). Example: '2024-01-01T00:00:00Z' |
 | `created_before` | string | No | Return snippets created before this date (ISO 8601). Example: '2024-12-31T23:59:59Z' |
 | `page` | integer | No | Page number |
+| `projectId` | string | No | Project ID or URL-encoded path. Required when scope is 'project' |
 | `visibility` | string | No | Filter by visibility: private (author only), internal (authenticated users), public (everyone) |
 
 #### Example
@@ -2557,12 +2816,6 @@ Create, update, or delete code snippets with multi-file support. Actions: create
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `projectId` | string | No | Project ID or URL-encoded path to create a project snippet. Leave empty for personal snippet |
-
 **Action `create`**:
 
 | Parameter | Type | Required | Description |
@@ -2571,12 +2824,14 @@ Create, update, or delete code snippets with multi-file support. Actions: create
 | `title` | string | Yes | The title of the snippet. Displayed in snippet list and as page title. Max 255 chars |
 | `visibility` | string | Yes | Visibility: 'private' (author only), 'internal' (authenticated users), 'public' (everyone). Defaults to 'private' |
 | `description` | string | No | Optional description explaining the snippet purpose. Supports markdown |
+| `projectId` | string | No | Project ID or URL-encoded path to create a project snippet. Leave empty for personal snippet |
 
 **Action `delete`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | string | Yes | The ID of the snippet to delete. This operation cannot be undone |
+| `projectId` | string | No | Project ID or URL-encoded path. Required for project snippets, leave empty for personal |
 
 **Action `update`**:
 
@@ -2585,6 +2840,7 @@ Create, update, or delete code snippets with multi-file support. Actions: create
 | `id` | string | Yes | The ID of the snippet to update |
 | `description` | string | No | Update the snippet description. Supports markdown |
 | `files` | object[] | No | Array of file operations. Each file must specify 'action': create/update/delete/move. Move requires previous_path |
+| `projectId` | string | No | Project ID or URL-encoded path. Required for project snippets, leave empty for personal |
 | `title` | string | No | Update the snippet title. Max 255 chars |
 | `visibility` | string | No | Update the visibility level |
 
@@ -2647,7 +2903,7 @@ List and inspect webhook configurations for projects or groups. Actions: list (a
 
 ---
 
-### manage_webhook [tier: Premium*]
+### manage_webhook [tier: Free]
 
 Create, update, delete, or test webhooks for event-driven automation. Actions: create (URL + event types + optional secret), update (modify settings), delete (remove), test (trigger delivery for specific event). Related: browse_webhooks for inspection.
 
@@ -2678,7 +2934,7 @@ Create, update, delete, or test webhooks for event-driven automation. Actions: c
 | `confidential_issues_events` | boolean | No | Enable confidential issue events |
 | `confidential_note_events` | boolean | No | Enable confidential note events |
 | `deployment_events` | boolean | No | Enable deployment events |
-| `description` | string | No | Webhook description (GitLab 16.11+) |
+| `description` | string | No | Webhook description (GitLab 17.1+) |
 | `emoji_events` | boolean | No | Enable emoji events |
 | `enable_ssl_verification` | boolean | No | Enable SSL certificate verification |
 | `feature_flag_events` | boolean | No | Enable feature flag events |
@@ -2686,7 +2942,7 @@ Create, update, delete, or test webhooks for event-driven automation. Actions: c
 | `job_events` | boolean | No | Enable job/build events |
 | `member_events` | boolean | No | Enable member events |
 | `merge_requests_events` | boolean | No | Enable merge request events |
-| `name` | string | No | Human-readable webhook name (GitLab 16.11+) |
+| `name` | string | No | Human-readable webhook name (GitLab 17.1+) |
 | `note_events` | boolean | No | Enable note/comment events |
 | `pipeline_events` | boolean | No | Enable pipeline events |
 | `project_events` | boolean | No | Enable project events (group webhooks only) |
@@ -2720,7 +2976,7 @@ Create, update, delete, or test webhooks for event-driven automation. Actions: c
 | `confidential_issues_events` | boolean | No | Enable confidential issue events |
 | `confidential_note_events` | boolean | No | Enable confidential note events |
 | `deployment_events` | boolean | No | Enable deployment events |
-| `description` | string | No | Webhook description (GitLab 16.11+) |
+| `description` | string | No | Webhook description (GitLab 17.1+) |
 | `emoji_events` | boolean | No | Enable emoji events |
 | `enable_ssl_verification` | boolean | No | Enable SSL certificate verification |
 | `feature_flag_events` | boolean | No | Enable feature flag events |
@@ -2728,7 +2984,7 @@ Create, update, delete, or test webhooks for event-driven automation. Actions: c
 | `job_events` | boolean | No | Enable job/build events |
 | `member_events` | boolean | No | Enable member events |
 | `merge_requests_events` | boolean | No | Enable merge request events |
-| `name` | string | No | Human-readable webhook name (GitLab 16.11+) |
+| `name` | string | No | Human-readable webhook name (GitLab 17.1+) |
 | `note_events` | boolean | No | Enable note/comment events |
 | `pipeline_events` | boolean | No | Enable pipeline events |
 | `project_events` | boolean | No | Enable project events (group webhooks only) |
@@ -2851,45 +3107,75 @@ Configure or disable project integrations (50+ supported). Actions: update (enab
 
 ## Discovery
 
-### browse_search [tier: Free]
+### browse_search [tier: Premium*]
 
-Search across GitLab resources globally or within a scope. Actions: global (entire instance), project (within specific project), group (within specific group). Searchable: projects, issues, merge_requests, milestones, users, blobs (code), commits, wiki_blobs, notes.
+Search across GitLab resources globally or within a scope. Actions: global (entire instance), project (within specific project), group (within specific group), semantic (a project's code by meaning, through GitLab's own semantic search). Searchable: projects, groups, issues, work_items (every work item type), merge_requests, milestones, users, blobs (code), commits, wiki_blobs, notes.
 
 #### Actions
 
 | Action | Tier | Description |
 |--------|------|-------------|
-| `global` | Free | Search across entire GitLab instance |
+| `global` | Free | Search across the GitLab instance. blobs requires Advanced Search or exact code search; commits, notes and wiki_blobs require Advanced Search. Use project search when unavailable. |
 | `project` | Free | Search within a specific project |
-| `group` | Free | Search within a specific group and its subgroups |
+| `group` | Free | Search within a group and its subgroups. blobs requires Advanced Search or exact code search; commits, notes and wiki_blobs require Advanced Search. Use project search when unavailable. |
+| `semantic` | Premium | Search a project's code by meaning rather than keywords, through the semantic search GitLab itself provides (Premium or Ultimate with GitLab Duo, GitLab 18.11+, project indexed). Results are grouped by file with matching line ranges and scores. Use project search with scope blobs for exact keyword matches. |
 
 #### Parameters
 
-**Common** (all actions):
+**Action `global`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
-| `scope` | string | Yes | Search scope determining what type of resources to search |
+| `scope` | string | Yes | Search scope determining what type of resources to search. work_items returns every work item type, not only issues (instance-wide from GitLab 18.11; a project or group is searched through its work item listing before that); groups is searched natively from GitLab 19.4 and listed by name before that |
 | `search` | string | Yes | Search query string (minimum 1 character) |
-| `confidential` | boolean | No | Filter by confidentiality (for issues scope, Premium only) |
+| `confidential` | boolean | No | Filter by confidentiality (for issues and work_items scopes, Premium only) |
 | `order_by` | string | No | Sort results by field |
 | `page` | integer | No | Page number |
 | `sort` | string | No | Sort direction |
-| `state` | string | No | Filter by state (for issues and merge_requests scopes) |
+| `state` | string | No | Filter by state (for issues, work_items and merge_requests scopes) |
+| `work_item_types` | string[] | No | Filter the work_items scope by work item type; only valid with scope work_items |
 
 **Action `group`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `group_id` | string | Yes | Group ID or URL-encoded path (e.g., 'my-group' or '123') |
+| `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `scope` | string | Yes | Search scope determining what type of resources to search. work_items returns every work item type, not only issues (instance-wide from GitLab 18.11; a project or group is searched through its work item listing before that); groups is searched natively from GitLab 19.4 and listed by name before that |
+| `search` | string | Yes | Search query string (minimum 1 character) |
+| `confidential` | boolean | No | Filter by confidentiality (for issues and work_items scopes, Premium only) |
+| `order_by` | string | No | Sort results by field |
+| `page` | integer | No | Page number |
+| `sort` | string | No | Sort direction |
+| `state` | string | No | Filter by state (for issues, work_items and merge_requests scopes) |
+| `work_item_types` | string[] | No | Filter the work_items scope by work item type; only valid with scope work_items |
 
 **Action `project`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
+| `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
 | `project_id` | string | Yes | Project ID or URL-encoded path (e.g., 'group/project' or '123') |
+| `scope` | string | Yes | Search scope determining what type of resources to search. work_items returns every work item type, not only issues (instance-wide from GitLab 18.11; a project or group is searched through its work item listing before that); groups is searched natively from GitLab 19.4 and listed by name before that |
+| `search` | string | Yes | Search query string (minimum 1 character) |
+| `confidential` | boolean | No | Filter by confidentiality (for issues and work_items scopes, Premium only) |
+| `order_by` | string | No | Sort results by field |
+| `page` | integer | No | Page number |
 | `ref` | string | No | Branch/tag reference for code search (blobs, commits) |
+| `sort` | string | No | Sort direction |
+| `state` | string | No | Filter by state (for issues, work_items and merge_requests scopes) |
+| `work_item_types` | string[] | No | Filter the work_items scope by work item type; only valid with scope work_items |
+
+**Action `semantic`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `project_id` | string | Yes | Project ID or URL-encoded path (e.g., 'group/project' or '123') |
+| `search` | string | Yes | Natural language query, e.g. 'authentication middleware' |
+| `directory_path` | string | No | Restrict the search to files under this relative directory, e.g. 'app/services/' |
+| `knn` | integer | No | Nearest neighbours GitLab considers; higher improves recall, slower (1-100) |
+| `limit` | integer | No | Maximum number of code snippets to return (1-100; omitted, the GitLab version's own default) |
 
 #### Example
 
@@ -2908,7 +3194,7 @@ Search across GitLab resources globally or within a scope. Actions: global (enti
 
 ### manage_context
 
-View and manage runtime session configuration. Actions: show (current host/preset/scope/mode), list_presets (available tool configurations), list_profiles (OAuth users), whoami (token introspection with live refresh - detects permission changes and updates available tools), switch_preset (change active preset), switch_profile (change OAuth user), set_scope (restrict to namespace), reset (restore initial state). Use whoami to diagnose access issues and verify token permissions.
+View the connection's configuration and manage its GitLab accounts. Actions: show (current host/preset/scope/mode), list_presets (available tool configurations), whoami (token introspection with live refresh - detects permission changes and updates available tools), list_accounts (GitLab accounts of this connection, on one or several instances; with several, tool calls name theirs in the 'account' argument), link_account (sign in with another account, e.g. a personal GitLab.com account next to a company instance, and link it), unlink_account (remove a linked account). Preset, scope and read-only mode are account settings: change them with update_settings. Use whoami to diagnose access issues and verify token permissions.
 
 #### Actions
 
@@ -2916,33 +3202,30 @@ View and manage runtime session configuration. Actions: show (current host/prese
 |--------|------|-------------|
 | `show` | Unknown | Display current context including host, preset, scope, and mode |
 | `list_presets` | Unknown | List all available presets with descriptions |
-| `list_profiles` | Unknown | List available OAuth profiles - only works in OAuth mode |
-| `switch_preset` | Unknown | Switch to a different preset configuration |
-| `switch_profile` | Unknown | Switch to a different OAuth profile - OAuth mode only |
-| `set_scope` | Unknown | Set scope to restrict operations to a namespace |
-| `reset` | Unknown | Reset context to initial state from session start |
 | `whoami` | Unknown | Get authentication status, token capabilities, and server configuration. Re-introspects token to detect permission changes - if scopes changed, automatically refreshes available tools (scopesRefreshed=true in response). Use to diagnose access issues or verify new token permissions are active. |
+| `list_accounts` | Unknown | List the GitLab accounts this connection can use, on one or several instances. With more than one, a tool call names the one it works with in its 'account' argument |
+| `link_account` | Unknown | Sign in with another GitLab account, on this or another configured instance, and link it to this connection. Returns a sign-in link the user opens in the browser |
+| `unlink_account` | Unknown | Remove a linked account from this connection and revoke its OAuth grant |
 
 #### Parameters
 
-**Action `set_scope`**:
+**Action `link_account`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `includeSubgroups` | boolean | Yes | Include subgroups when scope is a group (default: true) |
-| `namespace` | string | Yes | Namespace path (e.g., 'my-group' or 'group/project') - type is auto-detected |
+| `instance` | string | No | Instance URL of the account to link (e.g. 'https://gitlab.com'); default: this connection's instance |
 
-**Action `switch_preset`**:
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `preset` | string | Yes | Name of the preset to activate |
-
-**Action `switch_profile`**:
+**Action `show`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `profile` | string | Yes | Name of the profile to activate |
+| `account` | string | No | Account id from list_accounts whose context to show; default: the connection's own account |
+
+**Action `unlink_account`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `account` | string | Yes | Account id from list_accounts |
 
 #### Example
 
@@ -2955,6 +3238,72 @@ View and manage runtime session configuration. Actions: show (current host/prese
 ---
 
 ## Other
+
+### get_profile
+
+Identify the GitLab account this connection uses: a stable account id, display name, email when GitLab provides it, and the username with its instance.
+
+---
+
+### get_settings
+
+Show this account's settings, which apply to all of its chats: working preset, read-only mode, working project or group, and which tool groups are on, with what each can be set to.
+
+---
+
+### update_settings
+
+Change this account's settings, at once for all of its chats. Pass only the settings to change, by the names get_settings lists; the others keep their value. Nothing is saved when any value is invalid. Returns the saved values.
+
+#### Parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `set` | object | Yes | Settings to change, by name; settings left out keep their value. |
+
+#### Example
+
+```json
+{
+  "set": {
+    "readOnly": true
+  }
+}
+```
+
+---
+
+### check_connection
+
+Check the GitLab connection: which account it uses, whether GitLab answers, the restrictions in effect, and what to do about problems.
+
+---
+
+### open_settings_panel
+
+Open the GitLab connection panel to search projects and groups, choose where the account works, and check the connection. With several accounts the panel switches between them and opens on the one named.
+
+---
+
+### find_scope_targets
+
+Find projects you are a member of and groups you can see by name or path, to choose a working scope.
+
+#### Parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | Yes | Part of a project or group name or path. |
+
+#### Example
+
+```json
+{
+  "query": "example_query"
+}
+```
+
+---
 
 ### browse_job_token_scope [tier: Free]
 
@@ -3078,17 +3427,12 @@ List and inspect deploy keys (SSH keys granting repo access to CI/automation). A
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `project_id` | string | No | Project to list keys for. Omit to list all instance deploy keys (admin only). |
-
 **Action `get`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `key_id` | integer | Yes | Numeric deploy key ID. |
+| `project_id` | string | Yes | Project ID or URL-encoded path (e.g. 'group/project' or '123'). |
 
 **Action `list`**:
 
@@ -3096,6 +3440,7 @@ List and inspect deploy keys (SSH keys granting repo access to CI/automation). A
 |-----------|------|----------|-------------|
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
 | `page` | integer | No | Page number |
+| `project_id` | string | No | Project to list keys for. Omit to list all instance deploy keys (admin only). |
 | `public` | boolean | No | Instance list only: when true, return only the public (non-sensitive) fields. |
 
 #### Example
@@ -3495,7 +3840,7 @@ Create, rotate, or revoke access tokens. Actions: create_project / create_group 
 | `group_id` | string | Yes | Group ID or URL-encoded path (e.g. 'my-group' or '42'). |
 | `name` | string | Yes | Human-readable token name. |
 | `scopes` | string[] | Yes | Token scopes, e.g. ['api'], ['read_repository','write_repository']. At least one required. |
-| `access_level` | number | number | number | number | number | No | Access level: 10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner. |
+| `access_level` | number | No | Access level: 10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner. |
 | `expires_at` | string | No | Expiry date in YYYY-MM-DD format (e.g. "2026-12-31"). |
 
 **Action `create_project`**:
@@ -3505,7 +3850,7 @@ Create, rotate, or revoke access tokens. Actions: create_project / create_group 
 | `name` | string | Yes | Human-readable token name. |
 | `project_id` | string | Yes | Project ID or URL-encoded path (e.g. 'group/project' or '123'). |
 | `scopes` | string[] | Yes | Token scopes, e.g. ['api'], ['read_repository','write_repository']. At least one required. |
-| `access_level` | number | number | number | number | number | No | Access level: 10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner. |
+| `access_level` | number | No | Access level: 10 Guest, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner. |
 | `expires_at` | string | No | Expiry date in YYYY-MM-DD format (e.g. "2026-12-31"). |
 
 **Action `revoke`**:
@@ -3593,7 +3938,7 @@ Inspect CI runners. Actions: list_all (every runner on the instance - admin), li
 | `runner_id` | integer | Yes | Numeric ID of the runner (from a list action); expanded to a global ID internally |
 | `after` | string | No | Cursor for the next page (endCursor) |
 | `first` | integer | No | Max items to return (cursor pagination, default 20, max 100) |
-| `statuses` | string | No | Filter jobs by status |
+| `statuses` | string[] | No | Filter jobs by one or more statuses (e.g. ["FAILED", "CANCELED"]) |
 
 **Action `list_owned`**:
 
@@ -3779,7 +4124,7 @@ Inspect audit events: the immutable record of who did what, when. Actions: list_
 
 ### browse_vulnerabilities [tier: Ultimate]
 
-Inspect security vulnerabilities (Ultimate). Actions: list (a project, a group, or the whole instance when neither id is given; filter by state, severity, report_type), get (a single vulnerability by ID with full detail). Related: manage_vulnerability to dismiss, confirm, resolve, or revert findings.
+Inspect security vulnerabilities (Ultimate). Actions: list (a project, a group, or the whole instance when neither id is given; filter by state, severity, report_type), get (a single vulnerability by ID with full detail). Related: manage_vulnerability to triage findings, override their severity or create linked issues.
 
 #### Actions
 
@@ -3821,7 +4166,7 @@ Inspect security vulnerabilities (Ultimate). Actions: list (a project, a group, 
 
 ### manage_vulnerability [tier: Ultimate]
 
-Drive the vulnerability state machine (Ultimate). Actions: dismiss (with optional dismissal_reason + comment), confirm (genuine finding), resolve (fixed), revert (back to detected). Related: browse_vulnerabilities to discover vulnerability IDs.
+Triage vulnerabilities (Ultimate). Actions: dismiss (with optional dismissal_reason + comment), confirm (genuine finding), resolve (fixed), revert (back to detected), update_severity (override the severity with a required comment), create_issue (a confidential issue in project_id linked to the finding; never retried, a failure names the issue that may exist). Related: browse_vulnerabilities to discover vulnerability IDs.
 
 #### Actions
 
@@ -3831,6 +4176,8 @@ Drive the vulnerability state machine (Ultimate). Actions: dismiss (with optiona
 | `confirm` | Ultimate | Confirm a vulnerability as a genuine finding |
 | `resolve` | Ultimate | Mark a vulnerability as resolved |
 | `revert` | Ultimate | Revert a vulnerability back to the detected state (un-dismiss / un-resolve) |
+| `update_severity` | Ultimate | Override the severity of a vulnerability; GitLab records the reason on it |
+| `create_issue` | Ultimate | Create a confidential issue in a project and link it to the vulnerability. GitLab gives the issue a generic title, so the finding details stay out of it |
 
 #### Parameters
 
@@ -3840,6 +4187,12 @@ Drive the vulnerability state machine (Ultimate). Actions: dismiss (with optiona
 |-----------|------|----------|-------------|
 | `vulnerability_id` | integer | Yes | Numeric vulnerability ID (from a list action); expanded to a global ID internally. |
 
+**Action `create_issue`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `project_id` | string | Yes | Project to create the issue in (path or ID). It may differ from the vulnerability's project. |
+
 **Action `dismiss`**:
 
 | Parameter | Type | Required | Description |
@@ -3847,12 +4200,143 @@ Drive the vulnerability state machine (Ultimate). Actions: dismiss (with optiona
 | `comment` | string | No | Free-text justification for the dismissal. |
 | `dismissal_reason` | string | No | Structured dismissal reason. |
 
+**Action `update_severity`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `comment` | string | Yes | Why the severity changes (required, at most 50,000 characters). |
+| `severity` | string | Yes | New severity of the vulnerability. |
+
 #### Example
 
 ```json
 {
   "action": "dismiss",
   "vulnerability_id": "123"
+}
+```
+
+---
+
+### manage_scan_profile [tier: Ultimate]
+
+Configure security scanning of a project (Ultimate). Actions: attach (add GitLab's default scan profile of a scan type to one project; other profiles of that type stay unless replace_existing is set; returns the project's profiles as GitLab holds them). Related: browse_vulnerabilities for findings.
+
+#### Actions
+
+| Action | Tier | Description |
+|--------|------|-------------|
+| `attach` | Ultimate | Attach GitLab's default scan profile of a scan type to one project and report the project's profiles afterwards |
+
+#### Parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `project_id` | string | Yes | Project ID or path (e.g., "group/project" or "123"). |
+| `replace_existing` | boolean | Yes | Remove the project's other profiles of the same scan type. Default false: they stay attached next to the new one. |
+| `scan_type` | string | Yes | Scan type whose GitLab-provided profile to attach (GitLab's default for that type). |
+
+#### Example
+
+```json
+{
+  "action": "attach",
+  "project_id": "my-group/my-project",
+  "scan_type": "sast",
+  "replace_existing": true
+}
+```
+
+---
+
+### browse_duo_sessions [tier: Free]
+
+Discover and inspect GitLab Duo sessions. Actions: agents_and_flows (project catalog and foundational agents; keep paging even after an empty filtered page), list (your sessions, optionally in a project), get (progress, pending input, latest answer and created objects). Reads do not start Duo or consume execution credits. Related: manage_duo_session.
+
+#### Actions
+
+| Action | Tier | Description |
+|--------|------|-------------|
+| `agents_and_flows` | Free | Discover configured agents, flows and foundational agents |
+| `list` | Free | List your sessions with project provenance and cursor pagination |
+| `get` | Free | Read session progress, pending input, latest answer and created objects |
+
+#### Parameters
+
+**Action `agents_and_flows`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `first` | integer | Yes | Page size, default 20, maximum 100 |
+| `project_id` | string | Yes | Project ID or full path |
+| `after` | string | No | Opaque cursor from the preceding page |
+| `item_type` | string | No | Return only this catalog item type |
+
+**Action `get`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `workflow_id` | string | Yes | Duo workflow ID returned by session discovery or start |
+
+**Action `list`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `first` | integer | Yes | Page size, default 20, maximum 100 |
+| `after` | string | No | Opaque cursor from the preceding page |
+| `project_id` | string | No | Project ID or full path |
+
+#### Example
+
+```json
+{
+  "action": "agents_and_flows",
+  "project_id": "my-group/my-project",
+  "first": 10
+}
+```
+
+---
+
+### manage_duo_session [tier: Free]
+
+Run GitLab Duo asynchronously in CI. Actions: start (select an enabled flow, configured consumer or foundational agent discovered in the project), send_input (answer, approve or reject a waiting session after its CI job finishes). Both actions can change repositories, create objects and consume credits. Execute only when the user requested the operation. Never automatically replay a timed-out or disconnected command; inspect sessions first.
+
+#### Actions
+
+| Action | Tier | Description |
+|--------|------|-------------|
+| `start` | Free | Start a real asynchronous Duo CI session that can change GitLab and consume credits |
+| `send_input` | Free | Answer, approve or reject a waiting session; schedules another CI job and can consume credits |
+
+#### Parameters
+
+**Action `send_input`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `human_approval` | boolean | Yes | True approves a pending action; false sends an answer or rejection |
+| `workflow_id` | string | Yes | Duo workflow ID returned by session discovery or start |
+| `human_message` | string | No | Answer or rejection feedback, maximum 2000 Unicode characters; omit when approving |
+
+**Action `start`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `goal` | string | Yes | Goal; fix_pipeline/v1 and code_review/v1 require the target pipeline or merge request URL |
+| `project_id` | string | Yes | Project ID or full path |
+| `agent` | string | No | Foundational agent reference returned by discovery; GitLab Duo itself is not startable |
+| `consumer_id` | string | No | Configured catalog consumer ID returned by discovery, not a catalog item ID |
+| `flow` | string | No | Enabled foundational flow reference returned by discovery |
+
+#### Example
+
+```json
+{
+  "action": "start",
+  "project_id": "my-group/my-project",
+  "goal": "https://gitlab.example.com/my-group/my-project/-/pipelines/123",
+  "flow": "fix_pipeline/v1"
 }
 ```
 

@@ -185,6 +185,8 @@ it.each([
   [20, 'offset:10', { page: 2, per_page: 10 }, 'offset:20'],
   [20, 'offset:40', { page: 3, per_page: 20 }, 'offset:60'],
   [8, 'offset:12', { page: 3, per_page: 6 }, 'offset:18'],
+  // 9 = 3 * 3 and 3 > 2, so only single rows start right after the ninth.
+  [2, 'offset:9', { page: 10, per_page: 1 }, 'offset:10'],
 ])('continues with first %d from %s at %j', async (first, after, query, next) => {
   mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
   mockGetPage.mockResolvedValueOnce({ items: [restMr], nextPage: query.page + 1 });
@@ -220,6 +222,30 @@ it.each([
   await expect(browse(lookup)).rejects.toThrow(
     'GitLab returned a related merge request in an unexpected shape',
   );
+});
+
+// A merge request whose author account is gone comes back without one from either API.
+it.each([
+  [
+    'the development widget',
+    () =>
+      mockRequest.mockResolvedValueOnce({
+        container: { item: item([development(connection([{ ...graphqlMr, author: null }]))]) },
+      }),
+  ],
+  [
+    'REST',
+    () => {
+      mockUnsupported.add('WorkItemWidgetDevelopment.relatedMergeRequests');
+      mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
+      mockGetPage.mockResolvedValueOnce({ items: [{ ...restMr, author: null }], nextPage: null });
+    },
+  ],
+])('lists a merge request without an author from %s', async (_source, arrange) => {
+  arrange();
+  await expect(browse(lookup)).resolves.toMatchObject({
+    mergeRequests: [{ ...listed, author: null }],
+  });
 });
 
 // Optional REST fields of older releases read as their absence.
@@ -292,6 +318,15 @@ it('reports a REST 404 as an inaccessible work item', async () => {
   mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
   mockGetPage.mockRejectedValueOnce(new GitLabApiError(404, '', 'GitLab API error: 404'));
   await expect(browse(lookup)).rejects.toThrow('Work item not found or not accessible');
+});
+
+// Any other REST failure keeps its own error, so a server fault is not read as a missing item.
+it('passes other REST failures through unchanged', async () => {
+  mockUnsupported.add('WorkItemWidgetDevelopment.relatedMergeRequests');
+  mockRequest.mockResolvedValueOnce({ container: { item: item([]) } });
+  const failure = new GitLabApiError(500, '', 'GitLab API error: 500');
+  mockGetPage.mockRejectedValueOnce(failure);
+  await expect(browse(lookup)).rejects.toBe(failure);
 });
 
 it('looks the work item up by global ID', async () => {

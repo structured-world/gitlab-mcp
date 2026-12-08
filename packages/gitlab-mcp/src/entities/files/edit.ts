@@ -314,7 +314,7 @@ function assertResultSize(text: string, edits: readonly TextEdit[], matches: rea
     if (piece.length === 0) return;
     size += bytes;
     if (isHighSurrogate(last) && isLowSurrogate(piece[0])) size -= 2;
-    last = piece[piece.length - 1];
+    last = piece.at(-1) ?? '';
   };
   let cursor = 0;
   for (const match of matches) {
@@ -328,13 +328,15 @@ function assertResultSize(text: string, edits: readonly TextEdit[], matches: rea
   if (size > EDIT_MAX_FILE_BYTES) throw new EditTooLargeError(size, EDIT_MAX_FILE_BYTES);
 }
 
+// Both take a single UTF-16 code unit, so codePointAt returns the unit itself, a lone
+// surrogate included.
 function isHighSurrogate(char: string): boolean {
-  const code = char.charCodeAt(0);
+  const code = char.codePointAt(0) ?? 0;
   return code >= 0xd800 && code <= 0xdbff;
 }
 
 function isLowSurrogate(char: string): boolean {
-  const code = char.charCodeAt(0);
+  const code = char.codePointAt(0) ?? 0;
   return code >= 0xdc00 && code <= 0xdfff;
 }
 

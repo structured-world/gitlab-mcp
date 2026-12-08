@@ -261,6 +261,32 @@ it('sends other fields in the same update as the edited description', async () =
   });
 });
 
+// A link added in the same update has its own outcomes; each keeps the edit's note and its
+// saved-text check, so the agent never loses them to the link result.
+it.each([
+  ['the link is refused', { workItemAddLinkedItems: { errors: ['Target not found'] } }],
+  [
+    'the link is added',
+    { workItemAddLinkedItems: { errors: [], workItem: { id: gid, iid: '7', widgets: [] } } },
+  ],
+  ['the link returns nothing', { workItemAddLinkedItems: { errors: [] } }],
+  ['the link request fails', new Error('network down')],
+])('keeps the edit notice when %s', async (_case, linkResult) => {
+  mockRequest.mockResolvedValueOnce(read('Alpha')).mockResolvedValueOnce(saved('Changed'));
+  if (linkResult instanceof Error) mockRequest.mockRejectedValueOnce(linkResult);
+  else mockRequest.mockResolvedValueOnce(linkResult);
+  const result = (await update({
+    description_edits: [{ old_text: 'Alpha', new_text: 'Beta' }],
+    linkType: 'RELATED',
+    targetId: '20',
+  })) as Record<string, unknown>;
+  expect(mockRequest).toHaveBeenCalledTimes(3);
+  expect(result.note).toContain('no atomic check');
+  expect(result.descriptionWarning).toBe(
+    'GitLab saved a description that differs from the edited one, either through its own processing or a change saved at the same time; read the work item and check its description.',
+  );
+});
+
 // The full-description path keeps working as before: no read, no note.
 it('keeps the complete-description update unchanged', async () => {
   mockRequest.mockResolvedValueOnce(saved('Whole new text'));

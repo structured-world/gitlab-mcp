@@ -28,6 +28,13 @@ describe('Markdown command lines', () => {
     ['an ordered marker that cannot interrupt a paragraph', 'text\n2. x\n/close'],
     ['a quote that ends a list', '- a\n> q\n\n/close'],
     ['a setext heading before it', 'Title\n===\n/close'],
+    ['an empty list item', '-\n\n/close'],
+    // CommonMark 0.31 5.3: an empty item cannot interrupt a paragraph, which goes on.
+    ['an empty ordered item inside a paragraph', 'text\n1.\n/close'],
+    ['a block quote of several lines', '> quote\n> more\n\n/close'],
+    ['a lazy quote line', '> quote\ntext\n\n/close'],
+    ['a lazy list line', '- a\ntext\n\n/close'],
+    ['a tab-indented paragraph continuation', 'text\n\t# more\n/close'],
   ])('takes the command after %s as certain', (_case, body) => {
     expect(possible(body)).toEqual(['/close']);
     expect(certain(body)).toEqual(['/close']);
@@ -89,6 +96,9 @@ describe('Markdown command lines', () => {
     ['a processing instruction after a list item', '- a\n<?x\n\n/close'],
     ['a >>> quote after a list', '- a\n\n>>>\n/close\n>>>'],
     ['a lazy ordered line with another item width', '- a\n10. b\n\n  ```\n/close\n  ```'],
+    ['a tab after a later list marker', '- a\n-\tb\n/close'],
+    // Indented four columns, the break is a lazy paragraph line of the quote, not a block.
+    ['an indented thematic break in a quote', '> q\n    * * *\n/close'],
   ])('keeps the command after %s possible but not certain', (_case, body) => {
     expect(possible(body)).toContain('/close');
     expect(certain(body)).toEqual([]);

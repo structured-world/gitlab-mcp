@@ -34,12 +34,12 @@ const MULTILINE_QUOTE = /^ {0,3}>>>/;
 // line ends at BACKSLASH_R, which besides LF takes VT, FF, NEL, U+2028 and U+2029 anywhere
 // on the line; the opener's language may run up to one of them.
 // U+2028 and U+2029 are built from their codes to keep the source ASCII.
-const LINE_BREAKS = `\\v\\f\\x85${String.fromCharCode(0x2028, 0x2029)}`;
+const LINE_BREAKS = String.raw`\v\f\x85${String.fromCodePoint(0x2028, 0x2029)}`;
 const FRONT_MATTER_OPEN = new RegExp(
-  `^(?:---|\\+\\+\\+|;;;)[ \\t]*[^\\t\\f\\r ]*?(?:$|[${LINE_BREAKS}])`,
+  String.raw`^(?:---|\+\+\+|;;;)[ \t]*[^\t\f\r ]*?(?:$|[${LINE_BREAKS}])`,
 );
 const FRONT_MATTER_CLOSE = new RegExp(
-  `^(?:---|\\+\\+\\+|;;;|\\.{3})[\\t\\f ]*(?:$|[${LINE_BREAKS}])`,
+  String.raw`^(?:---|\+\+\+|;;;|\.{3})[\t\f ]*(?:$|[${LINE_BREAKS}])`,
 );
 const WHITESPACE_LINE = /^[\t\n\f\r ]*$/;
 const BYTE_ORDER_MARK = 0xfeff;
@@ -58,7 +58,7 @@ function frontMatterFrom(lines: string[], from: number): boolean {
  * treated as a possible start of it; delimiters count only as a closed pair.
  */
 function opensFrontMatter(lines: string[]): boolean {
-  if (lines[0].charCodeAt(0) === BYTE_ORDER_MARK) return true;
+  if (lines[0].codePointAt(0) === BYTE_ORDER_MARK) return true;
   return frontMatterFrom(lines, 0) || (lines[0].includes('coding:') && frontMatterFrom(lines, 1));
 }
 
@@ -110,9 +110,11 @@ function indentOf(line: string): number {
   return column;
 }
 
-/** CommonMark 0.31 4.1: three or more *, - or _ alone on a line, spaces and tabs between. */
+/**
+ * CommonMark 0.31 4.1: three or more *, - or _ alone on a line, spaces and tabs between.
+ * Callers have already ruled out an indent of 4 or more, which makes the line code.
+ */
 function isThematicBreak(line: string, chars: string): boolean {
-  if (indentOf(line) > 3) return false;
   const marks = line.replaceAll(/[ \t]/g, '');
   return marks.length >= 3 && chars.includes(marks[0]) && [...marks].every((c) => c === marks[0]);
 }
@@ -153,7 +155,7 @@ function listItemOffset(match: RegExpExecArray): number | undefined {
   if (BLANK.test(rest)) return base + 1; // an empty item
   if (rest.startsWith('\t') || /^ +\t/.test(rest)) return undefined;
   // Only spaces count: CommonMark 0.31 2.1 whitespace is space and tab, not U+00A0.
-  const spaces = /^ */.exec(rest)?.[0].length ?? 0;
+  const spaces = rest.search(/[^ ]/); // rest is not blank, so a non-space follows
   // CommonMark 0.31 5.2: five or more spaces start indented code one column after the marker.
   return base + (spaces >= 5 ? 1 : spaces);
 }
@@ -193,6 +195,8 @@ type MarkdownState =
   | { kind: 'html'; endsAtBlank: boolean; end?: (line: string) => boolean }
   | { kind: 'quote' }
   | { kind: 'list'; offset: number; afterBlank: boolean };
+
+type Paragraph = Extract<MarkdownState, { kind: 'paragraph' }>;
 
 /**
  * The command lines GitLab 16.7+ may take: lines starting with / and a letter in top-level
@@ -258,50 +262,70 @@ class MarkdownCommands {
       paragraph?.lines.push(line);
       return;
     }
-    if (MULTILINE_QUOTE.test(line)) return this.loseTrack();
+    if (this.startsLeafBlock(line, paragraph) || this.startsContainer(line, paragraph)) return;
+    if (paragraph) return this.continueParagraph(line, paragraph);
+    // A paragraph opened by [ may be link reference or footnote definitions.
+    this.state = { kind: 'paragraph', lines: [line], doubtful: /^ {0,3}\[/.test(line) };
+  }
+
+  /** Take a >>> quote, fence, heading or thematic break the line starts; false for none. */
+  private startsLeafBlock(line: string, paragraph: Paragraph | undefined): boolean {
+    if (MULTILINE_QUOTE.test(line)) {
+      this.loseTrack();
+      return true;
+    }
     const fence = openedFence(line);
     if (fence !== undefined) {
       this.endParagraph();
       this.state = { kind: 'fence', fence };
-      return;
+      return true;
     }
-    if (ATX_HEADING.test(line)) return this.endParagraph();
     if (paragraph && SETEXT_UNDERLINE.test(line)) {
       // The paragraph is a heading: none of its lines is a command.
       this.state = { kind: 'top' };
-      return;
+      return true;
     }
-    if (isThematicBreak(line, '*-_')) return this.endParagraph();
+    if (!ATX_HEADING.test(line) && !isThematicBreak(line, '*-_')) return false;
+    this.endParagraph();
+    return true;
+  }
+
+  /** Take an HTML block, block quote or list item the line starts; false for none. */
+  private startsContainer(line: string, paragraph: Paragraph | undefined): boolean {
     const html = htmlStart(line);
     if (html?.kind === 'block') {
       this.endParagraph();
       if (!html.end?.(line))
         this.state = { kind: 'html', endsAtBlank: html.endsAtBlank, end: html.end };
-      return;
+      return true;
     }
-    if (html?.kind === 'unknown' || (html?.kind === 'tag' && !paragraph)) return this.loseTrack();
+    if (html?.kind === 'unknown' || (html?.kind === 'tag' && !paragraph)) {
+      this.loseTrack();
+      return true;
+    }
     if (BLOCK_QUOTE.test(line)) {
       this.endParagraph();
       this.state = { kind: 'quote' };
-      return;
+      return true;
     }
     const marker = LIST_MARKER.exec(line);
-    if (marker && (!paragraph || interruptsParagraph(marker))) {
-      const offset = listItemOffset(marker);
-      if (offset === undefined) return this.loseTrack();
-      this.endParagraph();
-      this.state = { kind: 'list', offset, afterBlank: false };
-      return;
+    if (!marker || (paragraph && !interruptsParagraph(marker))) return false;
+    const offset = listItemOffset(marker);
+    if (offset === undefined) {
+      this.loseTrack();
+      return true;
     }
-    if (paragraph) {
-      if (mayBeTableDelimiter(line)) return this.loseTrack();
-      // A definition line of a description list turns the paragraph into its term.
-      if (/^ {0,3}:/.test(line)) paragraph.doubtful = true;
-      paragraph.lines.push(line);
-      return;
-    }
-    // A paragraph opened by [ may be link reference or footnote definitions.
-    this.state = { kind: 'paragraph', lines: [line], doubtful: /^ {0,3}\[/.test(line) };
+    this.endParagraph();
+    this.state = { kind: 'list', offset, afterBlank: false };
+    return true;
+  }
+
+  /** A line that starts no block continues the open paragraph. */
+  private continueParagraph(line: string, paragraph: Paragraph): void {
+    if (mayBeTableDelimiter(line)) return this.loseTrack();
+    // A definition line of a description list turns the paragraph into its term.
+    if (/^ {0,3}:/.test(line)) paragraph.doubtful = true;
+    paragraph.lines.push(line);
   }
 
   /**
@@ -508,8 +532,8 @@ export function instanceQuickActionSyntaxes(): QuickActionSyntax[] {
  * commands, so a note is refused rather than acted on.
  */
 export function quickActionLine(body: string, syntaxes: QuickActionSyntax[]): string | undefined {
-  for (const line of quickActionLines(body, syntaxes)) return line;
-  return undefined;
+  const first = quickActionLines(body, syntaxes).next();
+  return first.done ? undefined : first.value;
 }
 
 /** Every line GitLab may run as a quick action under any of the syntaxes, in text order per syntax. */

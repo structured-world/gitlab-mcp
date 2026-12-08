@@ -231,33 +231,34 @@ function relatedFieldResolves(): boolean {
 export async function listRelatedMergeRequests(client: GraphQLClient, input: Input) {
   const offsetCursor = input.after === undefined ? undefined : OFFSET_CURSOR.exec(input.after);
   if (offsetCursor) return restListing(client, input, Number(offsetCursor[1]));
+  return relatedFieldResolves() ? graphqlListing(client, input) : fallback(client, input);
+}
 
-  if (relatedFieldResolves()) {
-    let read: Item | null;
-    try {
-      read = await fetchWorkItem(client, WITH_RELATED, input, {
-        first: input.first,
-        after: input.after,
-      });
-    } catch (error) {
-      // Only an unconfirmed schema may lack the field; a confirmed one failed for another reason.
-      if (graphqlConfirms('WorkItemWidgetDevelopment', 'relatedMergeRequests')) throw error;
-      if (!rejectsRelatedField(error)) throw error;
-      return fallback(client, input);
-    }
-    const item = projectItem(read);
-    const widget = item.widgets?.find((entry) => entry.type === 'DEVELOPMENT');
-    // A type without the development widget is still an issue record REST can answer for.
-    if (!widget) return fallback(client, input, item);
-    const connection = widget.relatedMergeRequests;
-    if (!connection) throw new Error('GitLab did not return the related merge requests');
-    return {
-      mergeRequests: connection.nodes.map(fromGraphQL),
-      hasMore: connection.pageInfo.hasNextPage,
-      endCursor: connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null,
-    };
+/** One page through the development widget, or through REST where the item has no widget. */
+async function graphqlListing(client: GraphQLClient, input: Input) {
+  let read: Item | null;
+  try {
+    read = await fetchWorkItem(client, WITH_RELATED, input, {
+      first: input.first,
+      after: input.after,
+    });
+  } catch (error) {
+    // Only an unconfirmed schema may lack the field; a confirmed one failed for another reason.
+    if (graphqlConfirms('WorkItemWidgetDevelopment', 'relatedMergeRequests')) throw error;
+    if (!rejectsRelatedField(error)) throw error;
+    return fallback(client, input);
   }
-  return fallback(client, input);
+  const item = projectItem(read);
+  const widget = item.widgets?.find((entry) => entry.type === 'DEVELOPMENT');
+  // A type without the development widget is still an issue record REST can answer for.
+  if (!widget) return fallback(client, input, item);
+  const connection = widget.relatedMergeRequests;
+  if (!connection) throw new Error('GitLab did not return the related merge requests');
+  return {
+    mergeRequests: connection.nodes.map(fromGraphQL),
+    hasMore: connection.pageInfo.hasNextPage,
+    endCursor: connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null,
+  };
 }
 
 /** Continue through REST; a GraphQL cursor has no meaning there. */

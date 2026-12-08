@@ -249,6 +249,33 @@ describe('browse_pipelines artifacts', () => {
     expect(requested(/\/pipelines\/(300|400|500)\/jobs/)).toEqual([]);
   });
 
+  // A retried trigger started a pipeline of its own, with its own artifacts: with retried
+  // jobs asked for, the superseded trigger's pipeline is listed beside the latest one.
+  it('lists the pipeline a superseded trigger started only with include_retried', async () => {
+    serve({
+      [`${PIPELINE}/jobs`]: [[]],
+      [`${PIPELINE}/bridges`]: [
+        [
+          { ...bridge(10, { id: 300, project_id: 56 }), retried: true },
+          bridge(11, { id: 301, project_id: 56 }),
+        ],
+      ],
+      '/api/v4/projects/56/pipelines/300': {
+        resource: { id: 300, status: 'failed', web_url: 'https://gitlab.example.com/p/300' },
+      },
+      '/api/v4/projects/56/pipelines/301': {
+        resource: { id: 301, status: 'success', web_url: 'https://gitlab.example.com/p/301' },
+      },
+    });
+
+    const pipelines = (result: Record<string, unknown>) =>
+      (result.downstream as Array<{ pipeline_id: string }>).map((target) => target.pipeline_id);
+    expect(pipelines(await inventory({ downstream_targets: true }))).toEqual(['301']);
+    expect(
+      pipelines(await inventory({ downstream_targets: true, include_retried: true })),
+    ).toEqual(['300', '301']);
+  });
+
   // More trigger jobs than one listing page leaves the downstream list incomplete.
   it('marks the downstream list incomplete past one page of trigger jobs', async () => {
     serve({

@@ -185,8 +185,14 @@ export async function listPipelineArtifacts(input: InventoryInput): Promise<Arti
   };
   if (!input.downstream_targets) return inventory;
 
+  // A superseded trigger's pipeline holds artifacts too. The bridges endpoint does not
+  // declare include_retried, but its job finder honours it.
   const bridges = await gitlab.getPage<unknown>(`${base}/bridges`, {
-    query: { per_page: BRIDGE_PAGE, page: 1 },
+    query: {
+      per_page: BRIDGE_PAGE,
+      page: 1,
+      ...(input.include_retried ? { include_retried: true } : {}),
+    },
   });
   const triggers = parsed(z.array(BridgeSchema), bridges.items, 'trigger job listing');
   // Triggers into one project share its scope check.

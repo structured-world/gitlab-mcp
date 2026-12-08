@@ -614,84 +614,50 @@ const EXAMPLE_ADDITIONS: Record<string, Record<string, unknown>> = {
 /**
  * Generate example JSON for a tool based on its schema
  */
-function generateExample(schema: JsonSchemaProperty, toolName = ''): Record<string, unknown> {
-  return { ...generateSchemaExample(schema), ...EXAMPLE_ADDITIONS[toolName] };
-}
-
-function generateSchemaExample(schema: JsonSchemaProperty): Record<string, unknown> {
+function generateExample(schema: JsonSchemaProperty, toolName: string): Record<string, unknown> {
   const example: Record<string, unknown> = {};
   const actions = extractActions(schema);
-
-  // Use first action as default
   if (actions.length > 0) {
     example.action = actions[0].name;
   }
 
-  // For oneOf, use first branch for example
-  let targetSchema = schema;
-  let requiredFields: string[];
-
-  if (schema.oneOf && Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
-    targetSchema = schema.oneOf[0];
-    requiredFields = targetSchema.required ?? [];
-  } else if (schema.properties) {
-    requiredFields = schema.required ?? [];
-  } else {
-    return example;
-  }
-
-  if (!targetSchema.properties) return example;
-
-  for (const [name, prop] of Object.entries(targetSchema.properties)) {
-    if (name === 'action') continue; // Already handled
-
-    const isRequired = requiredFields.includes(name);
-    const description = (prop.description ?? '').toLowerCase();
-
-    // Only include required fields and some common optional ones
-    if (!isRequired) continue;
-
-    // Generate example values based on type and name
-    if (prop.enum && Array.isArray(prop.enum) && prop.enum.length > 0) {
-      example[name] = prop.enum[0];
-    } else if (name.includes('project_id') || name === 'projectId') {
-      example[name] = 'my-group/my-project';
-    } else if (name.includes('group_id') || name === 'groupId') {
-      example[name] = 'my-group';
-    } else if (name.includes('namespace')) {
-      example[name] = 'my-group/my-project';
-    } else if (name.includes('_iid') || name === 'iid') {
-      example[name] = '1';
-    } else if (name.includes('_id') || name === 'id') {
-      example[name] = '123';
-    } else if (name === 'title') {
-      example[name] = 'Example title';
-    } else if (name === 'description') {
-      example[name] = 'Example description';
-    } else if (name === 'url') {
-      example[name] = 'https://example.com/webhook';
-    } else if (name === 'content') {
-      example[name] = 'File content here';
-    } else if (name === 'file_path' || name === 'path') {
-      example[name] = 'path/to/file.txt';
-    } else if (name === 'ref' || name === 'branch') {
-      example[name] = 'main';
-    } else if (name === 'from' || name === 'to') {
-      example[name] = name === 'from' ? 'main' : 'feature-branch';
-    } else if (description.includes('boolean') || prop.type === 'boolean') {
-      example[name] = true;
-    } else if (prop.type === 'number' || prop.type === 'integer') {
-      example[name] = 10;
-    } else if (prop.type === 'array') {
-      example[name] = [];
-    } else if (prop.type === 'object') {
-      example[name] = {};
-    } else {
-      example[name] = `example_${name}`;
+  // A discriminated union is exemplified by its first action.
+  const target = Array.isArray(schema.oneOf) && schema.oneOf.length > 0 ? schema.oneOf[0] : schema;
+  const required = target.required ?? [];
+  for (const [name, prop] of Object.entries(target.properties ?? {})) {
+    if (name !== 'action' && required.includes(name)) {
+      example[name] = exampleValue(name, prop);
     }
   }
+  return { ...example, ...EXAMPLE_ADDITIONS[toolName] };
+}
 
-  return example;
+/** Example values by parameter name, checked in order before the type decides. */
+const NAMED_EXAMPLES: ReadonlyArray<readonly [(name: string) => boolean, unknown]> = [
+  [(name) => name.includes('project_id') || name === 'projectId', 'my-group/my-project'],
+  [(name) => name.includes('group_id') || name === 'groupId', 'my-group'],
+  [(name) => name.includes('namespace'), 'my-group/my-project'],
+  [(name) => name.includes('_iid') || name === 'iid', '1'],
+  [(name) => name.includes('_id') || name === 'id', '123'],
+  [(name) => name === 'title', 'Example title'],
+  [(name) => name === 'description', 'Example description'],
+  [(name) => name === 'url', 'https://example.com/webhook'],
+  [(name) => name === 'content', 'File content here'],
+  [(name) => name === 'file_path' || name === 'path', 'path/to/file.txt'],
+  [(name) => name === 'ref' || name === 'branch' || name === 'from', 'main'],
+  [(name) => name === 'to', 'feature-branch'],
+];
+
+const TYPE_EXAMPLES: Record<string, unknown> = { number: 10, integer: 10, array: [], object: {} };
+
+function exampleValue(name: string, prop: JsonSchemaProperty): unknown {
+  if (Array.isArray(prop.enum) && prop.enum.length > 0) return prop.enum[0];
+  const named = NAMED_EXAMPLES.find(([matches]) => matches(name));
+  if (named) return named[1];
+  if (prop.type === 'boolean' || (prop.description ?? '').toLowerCase().includes('boolean')) {
+    return true;
+  }
+  return TYPE_EXAMPLES[prop.type ?? ''] ?? `example_${name}`;
 }
 
 /**

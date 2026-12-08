@@ -874,6 +874,59 @@ describe('list-tools script', () => {
       expect(output).toContain(JSON.stringify({ set: { readOnly: true } }, null, 2));
     });
 
+    // Fallbacks of the reference: an undescribed parameter shows "-", a parameter without
+    // a type gets a placeholder, a "boolean" description gets true, and a schema without
+    // required fields gets no example at all.
+    it('falls back for undescribed, untyped and optional-only parameters', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_fixture',
+          description: 'Fixture command',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'run', description: 'Run it' },
+                  flag: { type: 'string', description: 'Pass a boolean string' },
+                  mode: {},
+                },
+                required: ['action', 'flag', 'mode'],
+              },
+              {
+                type: 'object',
+                properties: { action: { type: 'string', const: 'stop', description: 'Stop it' } },
+                required: ['action'],
+              },
+            ],
+          },
+        },
+        {
+          name: 'browse_fixture',
+          description: 'Optional only',
+          inputSchema: { type: 'object', properties: { page: { type: 'integer' } } },
+        },
+        { name: 'get_fixture', description: 'No parameters', inputSchema: { type: 'object' } },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(output).toContain('| `mode` | unknown | Yes | - |');
+      expect(output).toContain(
+        JSON.stringify({ action: 'run', flag: true, mode: 'example_mode' }, null, 2),
+      );
+      const optionalOnly = output.slice(
+        output.indexOf('### browse_fixture'),
+        output.indexOf('### manage_fixture'),
+      );
+      expect(optionalOnly).not.toContain('#### Example');
+      const noParameters = output.slice(output.indexOf('### get_fixture'));
+      expect(noParameters).not.toContain('#### Example');
+    });
+
     it('should include table of contents with --toc', async () => {
       process.argv = ['node', 'list-tools.ts', '--export', '--toc'];
 

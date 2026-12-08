@@ -1094,18 +1094,13 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `project_id` | string | No | Project ID or URL-encoded path. Optional for cross-project search. |
-
 **Action `closing_issues`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `page` | integer | No | Page number |
 
 **Action `compare`**:
@@ -1113,6 +1108,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `from` | string | Yes | Source reference: branch name or commit SHA |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `to` | string | Yes | Target reference: branch name or commit SHA |
 | `context` | integer | No | Diff lines before and after each match, within its hunk (default: 1, max: 5); needs line_patterns |
 | `line_patterns` | string[] | No | RE2 patterns (up to 8, 512 chars each); inline flags such as (?i). A line matches when any pattern does. Returns only the matching diff lines per file, with old_line/new_line for a positioned MR comment, instead of the full diffs |
@@ -1125,6 +1121,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `context_lines` | integer | No | Unchanged lines shown around each conflict region (default: 3) |
 | `file_path` | string | No | Return only the conflicting file with this source or target path |
 
@@ -1134,6 +1131,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `context` | integer | No | Diff lines before and after each match, within its hunk (default: 1, max: 5); needs line_patterns |
 | `exclude_generated` | boolean | No | Exclude build output and minified files: dist/**, **/*.min.js, **/*.map, etc. (default: false) |
 | `exclude_lockfiles` | boolean | No | Exclude common lock files: yarn.lock, package-lock.json, Cargo.lock, etc. (default: false) |
@@ -1149,6 +1147,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `branch_name` | string | No | Find MR by its source branch name |
 | `include_diverged_commits_count` | boolean | No | Include count of commits the source branch is behind target |
 | `include_rebase_in_progress` | boolean | No | Check if MR is currently being rebased |
@@ -1178,6 +1177,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 | `not` | object | No | Exclusion filters |
 | `order_by` | string | No | Sort field |
 | `page` | integer | No | Page number |
+| `project_id` | string | No | Project ID or URL-encoded path. Optional for cross-project search. |
 | `reviewer_id` | number | No | Filter by reviewer user ID |
 | `reviewer_username` | string | No | Filter by reviewer username |
 | `scope` | string | No | Filter scope |
@@ -1199,6 +1199,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `version_id` | string | Yes | Diff version ID from versions list |
 
 **Action `versions`**:
@@ -1207,6 +1208,7 @@ Find and inspect merge requests. Actions: list (filter by state/author/reviewer/
 |-----------|------|----------|-------------|
 | `merge_request_iid` | string | Yes | Internal MR ID unique to project |
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `page` | integer | No | Page number |
 
 #### Example
@@ -1665,18 +1667,13 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `user_id` | string | Yes | User ID or comma-separated user IDs to add |
-
 **Action `add_to_group`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `access_level` | integer | Yes | Access level: 0=No access, 5=Minimal, 10=Guest, 20=Reporter, 30=Developer, 40=Maintainer, 50=Owner |
 | `group_id` | string | Yes | Group ID or URL-encoded path |
+| `user_id` | string | Yes | User ID or comma-separated user IDs to add |
 | `expires_at` | string | No | Membership expiration date in ISO 8601 format (YYYY-MM-DD) |
 
 **Action `add_to_project`**:
@@ -1685,6 +1682,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 |-----------|------|----------|-------------|
 | `access_level` | integer | Yes | Access level: 0=No access, 5=Minimal, 10=Guest, 20=Reporter, 30=Developer, 40=Maintainer, 50=Owner |
 | `project_id` | string | Yes | Project ID or URL-encoded path |
+| `user_id` | string | Yes | User ID or comma-separated user IDs to add |
 | `expires_at` | string | No | Membership expiration date in ISO 8601 format (YYYY-MM-DD) |
 
 **Action `remove_from_group`**:
@@ -1692,6 +1690,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `group_id` | string | Yes | Group ID or URL-encoded path |
+| `user_id` | string | Yes | User ID to remove |
 | `skip_subresources` | boolean | No | Skip removing from subgroups and projects |
 | `unassign_issuables` | boolean | No | Unassign member from issues and merge requests |
 
@@ -1700,6 +1699,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `project_id` | string | Yes | Project ID or URL-encoded path |
+| `user_id` | string | Yes | User ID to remove |
 | `skip_subresources` | boolean | No | Skip removing from subprojects and forks |
 | `unassign_issuables` | boolean | No | Unassign member from issues and merge requests |
 
@@ -1709,6 +1709,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 |-----------|------|----------|-------------|
 | `access_level` | integer | Yes | Access level: 0=No access, 5=Minimal, 10=Guest, 20=Reporter, 30=Developer, 40=Maintainer, 50=Owner |
 | `group_id` | string | Yes | Group ID or URL-encoded path |
+| `user_id` | string | Yes | User ID to update |
 | `expires_at` | string | No | Membership expiration date in ISO 8601 format (YYYY-MM-DD) |
 | `member_role_id` | integer | No | ID of a custom member role (Ultimate only) |
 
@@ -1718,6 +1719,7 @@ Add, remove, or update access levels for project/group members. Actions: add_to_
 |-----------|------|----------|-------------|
 | `access_level` | integer | Yes | Access level: 0=No access, 5=Minimal, 10=Guest, 20=Reporter, 30=Developer, 40=Maintainer, 50=Owner |
 | `project_id` | string | Yes | Project ID or URL-encoded path |
+| `user_id` | string | Yes | User ID to update |
 | `expires_at` | string | No | Membership expiration date in ISO 8601 format (YYYY-MM-DD) |
 
 #### Example
@@ -2002,24 +2004,20 @@ Find and inspect issues, epics, tasks, and other work items. Actions: list (filt
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `namespace` | string | No | Namespace path (group or project). Groups return epics, projects return issues/tasks. |
-
 **Action `get`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | string | No | Work item ID to retrieve - use numeric ID from list results (e.g., '5953') |
 | `iid` | string | No | Internal ID from URL (e.g., '95' from /issues/95). Use with namespace parameter. |
+| `namespace` | string | No | Namespace path containing the work item (e.g., 'group/project') |
 
 **Action `get_saved_view`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `first` | integer | Yes | Work items per page (1-100) |
+| `namespace` | string | Yes | Namespace path the view belongs to (group or project) |
 | `simple` | boolean | Yes | Return simplified work items with essential fields only |
 | `view_id` | string | Yes | Saved view ID from list_saved_views (e.g., '42'); its global ID is also accepted |
 | `after` | string | No | Cursor from the previous page of the same view (endCursor) |
@@ -2029,6 +2027,7 @@ Find and inspect issues, epics, tasks, and other work items. Actions: list (filt
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `first` | integer | Yes | Number of items to return |
+| `namespace` | string | Yes | Namespace path (group or project). Groups return epics, projects return issues/tasks. |
 | `simple` | boolean | Yes | Return simplified structure with essential fields only. RECOMMENDED: Use default true for most cases. |
 | `state` | string[] | Yes | Filter by work item state. Defaults to OPEN items only. Use ["OPEN", "CLOSED"] for all items. |
 | `after` | string | No | Cursor for pagination (use endCursor from previous response, with the same filters and sort) |
@@ -2051,6 +2050,7 @@ Find and inspect issues, epics, tasks, and other work items. Actions: list (filt
 | `discussion_id` | string | No | Expected discussion ID when continuing notes |
 | `id` | string | No | Work item ID to retrieve - use numeric ID from list results (e.g., '5953') |
 | `iid` | string | No | Internal ID from URL (e.g., '95' from /issues/95). Use with namespace parameter. |
+| `namespace` | string | No | Namespace path containing the work item (e.g., 'group/project') |
 | `notes_after` | string | No | Notes cursor. Reuse the discussion page cursor with first: 1 and discussion_id. |
 
 **Action `list_related_merge_requests`**:
@@ -2061,15 +2061,23 @@ Find and inspect issues, epics, tasks, and other work items. Actions: list (filt
 | `after` | string | No | endCursor from the previous page of the same work item |
 | `id` | string | No | Work item ID to retrieve - use numeric ID from list results (e.g., '5953') |
 | `iid` | string | No | Internal ID from URL (e.g., '95' from /issues/95). Use with namespace parameter. |
+| `namespace` | string | No | Namespace path containing the work item (e.g., 'group/project') |
 
 **Action `list_saved_views`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `first` | integer | Yes | Views per page (1-100) |
+| `namespace` | string | Yes | Namespace path (group or project) |
 | `after` | string | No | Cursor from the previous page (endCursor) |
 | `search` | string | No | Text to find in the view name or description |
 | `subscribed_only` | boolean | No | Only views you are subscribed to |
+
+**Action `list_types`**:
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `namespace` | string | Yes | Namespace path (group or project) |
 
 #### Example
 
@@ -2469,29 +2477,26 @@ Trigger, retry, cancel or rename CI/CD pipelines and control individual jobs. Pi
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `project_id` | string | Yes | Project ID or URL-encoded path. For a merge request pipeline: the project the merge request belongs to (the target project of a fork MR). |
-
 **Action `cancel`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `pipeline_id` | string | Yes | The ID of the pipeline |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 
 **Action `cancel_job`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `job_id` | string | Yes | The ID of the job |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `force` | boolean | No | Force cancellation of the job |
 
 **Action `create`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
+| `project_id` | string | Yes | Project ID or URL-encoded path. For a merge request pipeline: the project the merge request belongs to (the target project of a fork MR). |
 | `inputs` | object | No | Typed pipeline inputs defined in the .gitlab-ci.yml spec (GitLab 17.10+), for a branch/tag pipeline. Keys must match input names in the pipeline spec. |
 | `merge_request_iid` | string | No | Internal ID of a merge request to run a merge request pipeline for (source merge_request_event; a merged results pipeline when the project enables them). Not combinable with ref, variables or inputs. |
 | `ref` | string | No | The branch or tag to run a branch/tag pipeline on. Omit with merge_request_iid. |
@@ -2502,6 +2507,7 @@ Trigger, retry, cancel or rename CI/CD pipelines and control individual jobs. Pi
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `job_id` | string | Yes | The ID of the job |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 | `job_variables_attributes` | object[] | No | Variables to pass to the job |
 
 **Action `rename`**:
@@ -2510,18 +2516,21 @@ Trigger, retry, cancel or rename CI/CD pipelines and control individual jobs. Pi
 |-----------|------|----------|-------------|
 | `name` | string | Yes | New pipeline name, 1 to 255 characters after trimming |
 | `pipeline_id` | string | Yes | The ID of the pipeline |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 
 **Action `retry`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `pipeline_id` | string | Yes | The ID of the pipeline |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 
 **Action `retry_job`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `job_id` | string | Yes | The ID of the job |
+| `project_id` | string | Yes | Project ID or URL-encoded path |
 
 #### Example
 
@@ -2761,18 +2770,13 @@ Find and read code snippets with versioning support. Actions: list (personal/pro
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `projectId` | string | No | Project ID or URL-encoded path. Required for project snippets, leave empty for personal snippets |
-
 **Action `get`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | string | Yes | The ID of the snippet to retrieve |
 | `raw` | boolean | Yes | Return raw content of snippet files instead of metadata |
+| `projectId` | string | No | Project ID or URL-encoded path. Required for project snippets, leave empty for personal snippets |
 
 **Action `list`**:
 
@@ -2783,6 +2787,7 @@ Find and read code snippets with versioning support. Actions: list (personal/pro
 | `created_after` | string | No | Return snippets created after this date (ISO 8601). Example: '2024-01-01T00:00:00Z' |
 | `created_before` | string | No | Return snippets created before this date (ISO 8601). Example: '2024-12-31T23:59:59Z' |
 | `page` | integer | No | Page number |
+| `projectId` | string | No | Project ID or URL-encoded path. Required when scope is 'project' |
 | `visibility` | string | No | Filter by visibility: private (author only), internal (authenticated users), public (everyone) |
 
 #### Example
@@ -2811,12 +2816,6 @@ Create, update, or delete code snippets with multi-file support. Actions: create
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `projectId` | string | No | Project ID or URL-encoded path to create a project snippet. Leave empty for personal snippet |
-
 **Action `create`**:
 
 | Parameter | Type | Required | Description |
@@ -2825,12 +2824,14 @@ Create, update, or delete code snippets with multi-file support. Actions: create
 | `title` | string | Yes | The title of the snippet. Displayed in snippet list and as page title. Max 255 chars |
 | `visibility` | string | Yes | Visibility: 'private' (author only), 'internal' (authenticated users), 'public' (everyone). Defaults to 'private' |
 | `description` | string | No | Optional description explaining the snippet purpose. Supports markdown |
+| `projectId` | string | No | Project ID or URL-encoded path to create a project snippet. Leave empty for personal snippet |
 
 **Action `delete`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | string | Yes | The ID of the snippet to delete. This operation cannot be undone |
+| `projectId` | string | No | Project ID or URL-encoded path. Required for project snippets, leave empty for personal |
 
 **Action `update`**:
 
@@ -2839,6 +2840,7 @@ Create, update, or delete code snippets with multi-file support. Actions: create
 | `id` | string | Yes | The ID of the snippet to update |
 | `description` | string | No | Update the snippet description. Supports markdown |
 | `files` | object[] | No | Array of file operations. Each file must specify 'action': create/update/delete/move. Move requires previous_path |
+| `projectId` | string | No | Project ID or URL-encoded path. Required for project snippets, leave empty for personal |
 | `title` | string | No | Update the snippet title. Max 255 chars |
 | `visibility` | string | No | Update the visibility level |
 
@@ -3120,18 +3122,13 @@ Search across GitLab resources globally or within a scope. Actions: global (enti
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `search` | string | Yes | Natural language query, e.g. 'authentication middleware' |
-
 **Action `global`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
 | `scope` | string | Yes | Search scope determining what type of resources to search. work_items returns every work item type, not only issues (instance-wide from GitLab 18.11; a project or group is searched through its work item listing before that); groups is searched natively from GitLab 19.4 and listed by name before that |
+| `search` | string | Yes | Search query string (minimum 1 character) |
 | `confidential` | boolean | No | Filter by confidentiality (for issues and work_items scopes, Premium only) |
 | `order_by` | string | No | Sort results by field |
 | `page` | integer | No | Page number |
@@ -3146,6 +3143,7 @@ Search across GitLab resources globally or within a scope. Actions: global (enti
 | `group_id` | string | Yes | Group ID or URL-encoded path (e.g., 'my-group' or '123') |
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
 | `scope` | string | Yes | Search scope determining what type of resources to search. work_items returns every work item type, not only issues (instance-wide from GitLab 18.11; a project or group is searched through its work item listing before that); groups is searched natively from GitLab 19.4 and listed by name before that |
+| `search` | string | Yes | Search query string (minimum 1 character) |
 | `confidential` | boolean | No | Filter by confidentiality (for issues and work_items scopes, Premium only) |
 | `order_by` | string | No | Sort results by field |
 | `page` | integer | No | Page number |
@@ -3160,6 +3158,7 @@ Search across GitLab resources globally or within a scope. Actions: global (enti
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
 | `project_id` | string | Yes | Project ID or URL-encoded path (e.g., 'group/project' or '123') |
 | `scope` | string | Yes | Search scope determining what type of resources to search. work_items returns every work item type, not only issues (instance-wide from GitLab 18.11; a project or group is searched through its work item listing before that); groups is searched natively from GitLab 19.4 and listed by name before that |
+| `search` | string | Yes | Search query string (minimum 1 character) |
 | `confidential` | boolean | No | Filter by confidentiality (for issues and work_items scopes, Premium only) |
 | `order_by` | string | No | Sort results by field |
 | `page` | integer | No | Page number |
@@ -3173,6 +3172,7 @@ Search across GitLab resources globally or within a scope. Actions: global (enti
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `project_id` | string | Yes | Project ID or URL-encoded path (e.g., 'group/project' or '123') |
+| `search` | string | Yes | Natural language query, e.g. 'authentication middleware' |
 | `directory_path` | string | No | Restrict the search to files under this relative directory, e.g. 'app/services/' |
 | `knn` | integer | No | Nearest neighbours GitLab considers; higher improves recall, slower (1-100) |
 | `limit` | integer | No | Maximum number of code snippets to return (1-100; omitted, the GitLab version's own default) |
@@ -3427,17 +3427,12 @@ List and inspect deploy keys (SSH keys granting repo access to CI/automation). A
 
 #### Parameters
 
-**Common** (all actions):
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `project_id` | string | No | Project to list keys for. Omit to list all instance deploy keys (admin only). |
-
 **Action `get`**:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `key_id` | integer | Yes | Numeric deploy key ID. |
+| `project_id` | string | Yes | Project ID or URL-encoded path (e.g. 'group/project' or '123'). |
 
 **Action `list`**:
 
@@ -3445,6 +3440,7 @@ List and inspect deploy keys (SSH keys granting repo access to CI/automation). A
 |-----------|------|----------|-------------|
 | `per_page` | integer | Yes | Number of items per page (default: 20, max: 100) |
 | `page` | integer | No | Page number |
+| `project_id` | string | No | Project to list keys for. Omit to list all instance deploy keys (admin only). |
 | `public` | boolean | No | Instance list only: when true, return only the public (non-sensitive) fields. |
 
 #### Example
@@ -4339,7 +4335,7 @@ Run GitLab Duo asynchronously in CI. Actions: start (select an enabled flow, con
 {
   "action": "start",
   "project_id": "my-group/my-project",
-  "goal": "Fix the failing pipeline https://gitlab.example.com/my-group/my-project/-/pipelines/123",
+  "goal": "https://gitlab.example.com/my-group/my-project/-/pipelines/123",
   "flow": "fix_pipeline/v1"
 }
 ```

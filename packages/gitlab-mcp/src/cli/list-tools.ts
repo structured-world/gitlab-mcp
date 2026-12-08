@@ -515,11 +515,7 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
   // Track parameter occurrences across actions
   const paramOccurrences = new Map<
     string,
-    {
-      actions: Map<string, { required: boolean; type: string; description: string }>;
-      type: string;
-      description: string;
-    }
+    Map<string, { required: boolean; type: string; description: string }>
   >();
 
   // Collect all parameters from all action branches
@@ -536,38 +532,28 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
       const required = requiredFields.includes(name);
       const description = prop.description ?? '';
 
-      if (!paramOccurrences.has(name)) {
-        paramOccurrences.set(name, {
-          actions: new Map(),
-          type,
-          description,
-        });
-      }
-
-      const occurrence = paramOccurrences.get(name)!;
-      occurrence.actions.set(actionName, { required, type, description });
-      // Use longer description
-      if (description.length > occurrence.description.length) {
-        occurrence.description = description;
-      }
+      const actions = paramOccurrences.get(name) ?? new Map();
+      actions.set(actionName, { required, type, description });
+      paramOccurrences.set(name, actions);
     }
   }
 
-  // Separate into common vs action-specific
-  for (const [name, data] of paramOccurrences) {
-    if (data.actions.size === totalActions) {
-      // Parameter appears in ALL actions - it's common
+  // Separate into common vs action-specific. A parameter is common only when every action
+  // has it with the same type and description; otherwise one action's rule (such as
+  // comma-separated IDs) would read as every action's.
+  for (const [name, actions] of paramOccurrences) {
+    const occurrences = Array.from(actions.values());
+    const variants = new Set(occurrences.map((action) => `${action.type}\n${action.description}`));
+    if (actions.size === totalActions && variants.size === 1) {
       // Required only if required in all actions
-      const requiredInAll = Array.from(data.actions.values()).every((a) => a.required);
       result.common.push({
         name,
-        type: data.type,
-        required: requiredInAll,
-        description: data.description,
+        type: occurrences[0].type,
+        required: occurrences.every((action) => action.required),
+        description: occurrences[0].description,
       });
     } else {
-      // Parameter is action-specific
-      for (const [actionName, actionData] of data.actions) {
+      for (const [actionName, actionData] of actions) {
         if (!result.byAction.has(actionName)) {
           result.byAction.set(actionName, []);
         }
@@ -576,7 +562,7 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
           type: actionData.type,
           required: actionData.required,
           requiredForAction: actionData.required,
-          description: actionData.description || data.description,
+          description: actionData.description,
         });
       }
     }
@@ -604,8 +590,9 @@ function extractParametersGrouped(schema: JsonSchemaProperty): GroupedParameters
  */
 const EXAMPLE_ADDITIONS: Record<string, Record<string, unknown>> = {
   manage_pipeline: { ref: 'main' },
+  // fix_pipeline/v1 takes the whole goal as the pipeline URL.
   manage_duo_session: {
-    goal: 'Fix the failing pipeline https://gitlab.example.com/my-group/my-project/-/pipelines/123',
+    goal: 'https://gitlab.example.com/my-group/my-project/-/pipelines/123',
     flow: 'fix_pipeline/v1',
   },
   update_settings: { set: { readOnly: true } },

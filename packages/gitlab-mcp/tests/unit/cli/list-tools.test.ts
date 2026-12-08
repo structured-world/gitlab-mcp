@@ -870,7 +870,10 @@ describe('list-tools script', () => {
           2,
         ),
       );
-      expect(output).toContain('"flow": "fix_pipeline/v1"');
+      // fix_pipeline/v1 parses the whole goal as the pipeline URL.
+      expect(output).toContain(
+        '"goal": "https://gitlab.example.com/my-group/my-project/-/pipelines/123",\n  "flow": "fix_pipeline/v1"',
+      );
       expect(output).toContain(JSON.stringify({ set: { readOnly: true } }, null, 2));
     });
 
@@ -925,6 +928,54 @@ describe('list-tools script', () => {
       expect(optionalOnly).not.toContain('#### Example');
       const noParameters = output.slice(output.indexOf('### get_fixture'));
       expect(noParameters).not.toContain('#### Example');
+    });
+
+    // A parameter every action has is shared only when every action means the same by it:
+    // "comma-separated IDs" for add must not read as the rule for remove.
+    it('lists a parameter per action when the actions describe it differently', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_fixture',
+          description: 'Members',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'add', description: 'Add' },
+                  project_id: { type: 'string', description: 'Project' },
+                  user_id: { type: 'string', description: 'User ID or comma-separated IDs' },
+                },
+                required: ['action', 'project_id', 'user_id'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'remove', description: 'Remove' },
+                  project_id: { type: 'string', description: 'Project' },
+                  user_id: { type: 'string', description: 'User ID to remove' },
+                },
+                required: ['action', 'project_id', 'user_id'],
+              },
+            ],
+          },
+        },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export', '--no-examples'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      const common = output.slice(output.indexOf('**Common**'), output.indexOf('**Action `add`**'));
+      expect(common).toContain('| `project_id` | string | Yes | Project |');
+      expect(common).not.toContain('`user_id`');
+      expect(output).toMatch(
+        /\*\*Action `add`\*\*:[\s\S]*\| `user_id` \| string \| Yes \| User ID or comma-separated IDs \|/,
+      );
+      expect(output).toMatch(
+        /\*\*Action `remove`\*\*:[\s\S]*\| `user_id` \| string \| Yes \| User ID to remove \|/,
+      );
     });
 
     it('should include table of contents with --toc', async () => {
@@ -1172,8 +1223,8 @@ describe('list-tools script', () => {
                 type: 'object',
                 properties: {
                   action: { type: 'string', const: 'get', description: 'Get single item' },
-                  // Common param - same in all actions
-                  project_id: { type: 'string', description: 'Project identifier for lookup' }, // Longer description
+                  // Common param - same type and description in all actions
+                  project_id: { type: 'string', description: 'Project ID' },
                   // Action-specific - only in get
                   id: { type: 'string', description: 'Item ID' },
                 },
@@ -1193,9 +1244,10 @@ describe('list-tools script', () => {
       expect(mockConsoleLog).toHaveBeenCalledWith(
         expect.stringContaining('**Common** (all actions):'),
       );
-      // Common param should use the longer description from the "get" action
       expect(mockConsoleLog).toHaveBeenCalledWith(
-        expect.stringContaining('Project identifier for lookup'),
+        expect.stringContaining(
+          '**Common** (all actions):\n\n| Parameter | Type | Required | Description |\n|-----------|------|----------|-------------|\n| `project_id` | string | Yes | Project ID |',
+        ),
       );
       // Action-specific sections
       expect(mockConsoleLog).toHaveBeenCalledWith(expect.stringContaining('**Action `list`**:'));

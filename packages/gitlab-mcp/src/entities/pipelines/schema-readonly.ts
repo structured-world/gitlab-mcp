@@ -232,7 +232,7 @@ const TriggerJobScopeSchema = z
 
 // ============================================================================
 // browse_pipelines - CQRS Query Tool (discriminated union schema)
-// Actions: list, get, jobs, triggers, schedules, job, log_sections, logs, log_grep, artifact_file, artifact_grep
+// Actions: list, get, jobs, triggers, artifacts, schedules, job, log_sections, logs, log_grep, artifact_file, artifact_grep
 // Uses z.discriminatedUnion() for type-safe action handling.
 // Schema pipeline flattens to flat JSON Schema for AI clients that don't support oneOf.
 // ============================================================================
@@ -289,6 +289,24 @@ const ListPipelineTriggersSchema = z.object({
     .optional()
     .describe('Scope of trigger jobs to show'),
   include_retried: z.boolean().optional().describe('Include retried jobs in the response'),
+  ...paginationFields(),
+});
+
+// --- Action: artifacts ---
+const ListPipelineArtifactsSchema = z.object({
+  action: z
+    .literal('artifacts')
+    .describe(
+      "Inventory the artifacts a pipeline's jobs uploaded, one page of jobs at a time, with how artifact_file reads each one",
+    ),
+  project_id: projectIdField,
+  pipeline_id: numericId.describe('The ID of the pipeline'),
+  include_retried: z.boolean().optional().describe('Include retried jobs in the response'),
+  downstream_targets: flexibleBoolean
+    .optional()
+    .describe(
+      "Also list the child and multi-project pipelines this pipeline's trigger jobs started, one level down, with the project and pipeline to inventory next (default: false)",
+    ),
   ...paginationFields(),
 });
 
@@ -622,6 +640,7 @@ export const BrowsePipelinesSchema = z.discriminatedUnion('action', [
   GetPipelineSchema,
   ListPipelineJobsSchema,
   ListPipelineTriggersSchema,
+  ListPipelineArtifactsSchema,
   ListPipelineSchedulesSchema,
   GetJobSchema,
   ListLogSectionsSchema,

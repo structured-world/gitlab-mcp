@@ -7,29 +7,12 @@ import {
   SCAN_PROFILE_STATE,
   type ScanProfileNode,
 } from '../../graphql/scanProfiles';
-import { gitlab } from '../../utils/gitlab-api';
-import { canonicalProjectPath, encodeApiSegment } from '../../utils/api-path';
 import { graphqlConfirms, graphqlSupports } from '../instance-version';
+import { projectPath } from './project-path';
 import type { ManageScanProfileInput } from './schema';
 
 type AttachInput = Extract<ManageScanProfileInput, { action: 'attach' }>;
 type StoredProfile = ScanProfileNode & { id: string };
-
-/**
- * The project's path: GraphQL finds projects by path, the caller may name one by ID or by
- * its URL-encoded path.
- */
-async function projectPath(projectId: string): Promise<string> {
-  const id = canonicalProjectPath(projectId);
-  if (!/^\d+$/.test(id)) return id;
-  const project = await gitlab.get<{ path_with_namespace?: unknown } | undefined>(
-    `projects/${encodeApiSegment(id)}`,
-  );
-  if (typeof project?.path_with_namespace !== 'string') {
-    throw new Error(`Project "${projectId}" not found or not accessible`);
-  }
-  return project.path_with_namespace;
-}
 
 const describe = (profile: ScanProfileNode) => ({
   id: profile.id,

@@ -10,6 +10,9 @@ import { TypedDocumentNode } from '@graphql-typed-document-node/core';
  *   Connection filters: `state`, `severity`, `reportType`, `sort`.
  * - Mutations: `vulnerabilityDismiss` (id, comment, dismissalReason), `vulnerabilityConfirm`,
  *   `vulnerabilityResolve`, `vulnerabilityRevertToDetected` - each returns `{ vulnerability, errors }`.
+ * - Since 17.9 (ee/app/graphql/mutations/vulnerabilities at v17.9.0-ee):
+ *   `vulnerabilitiesSeverityOverride` returns `{ vulnerabilities, errors }`, and
+ *   `vulnerabilitiesCreateIssue` returns `{ issue, errors }`.
  *
  * Vulnerabilities have a far richer GraphQL surface than REST (nested scanner /
  * location / identifiers, state timestamps), so the entity is GraphQL-first.
@@ -202,6 +205,109 @@ export const RESOLVE_VULN: TypedDocumentNode<ResolveVulnResult, VulnIdVars> = gq
   mutation ResolveVulnerability($id: VulnerabilityID!) {
     vulnerabilityResolve(input: { id: $id }) {
       vulnerability { ${VULN_FIELDS} }
+      errors
+    }
+  }
+`;
+
+// --- Mutation: severity override (GitLab 17.9+, one vulnerability per call here) ---
+export interface OverrideVulnSeverityResult {
+  vulnerabilitiesSeverityOverride: {
+    vulnerabilities: (VulnerabilityNode | null)[] | null;
+    errors: string[];
+  } | null;
+}
+export interface OverrideVulnSeverityVars {
+  id: string;
+  severity: string;
+  comment: string;
+}
+export const OVERRIDE_VULN_SEVERITY: TypedDocumentNode<
+  OverrideVulnSeverityResult,
+  OverrideVulnSeverityVars
+> = gql`
+  mutation OverrideVulnerabilitySeverity(
+    $id: VulnerabilityID!
+    $severity: VulnerabilitySeverity!
+    $comment: String!
+  ) {
+    vulnerabilitiesSeverityOverride(
+      input: { vulnerabilityIds: [$id], severity: $severity, comment: $comment }
+    ) {
+      vulnerabilities { ${VULN_FIELDS} }
+      errors
+    }
+  }
+`;
+
+// --- Query: what a linked issue needs before anything is created ---
+export interface VulnIssueTargetsResult {
+  vulnerability: {
+    id: string;
+    userPermissions: { adminVulnerabilityIssueLink: boolean } | null;
+  } | null;
+  project: {
+    id: string;
+    fullPath: string;
+    userPermissions: { createIssue: boolean } | null;
+  } | null;
+}
+export interface VulnIssueTargetsVars {
+  id: string;
+  project: string;
+}
+export const VULN_ISSUE_TARGETS: TypedDocumentNode<VulnIssueTargetsResult, VulnIssueTargetsVars> =
+  gql`
+    query VulnerabilityIssueTargets($id: VulnerabilityID!, $project: ID!) {
+      vulnerability(id: $id) {
+        id
+        userPermissions {
+          adminVulnerabilityIssueLink
+        }
+      }
+      project(fullPath: $project) {
+        id
+        fullPath
+        userPermissions {
+          createIssue
+        }
+      }
+    }
+  `;
+
+// --- Mutation: create an issue linked to a vulnerability (GitLab 17.9+) ---
+export interface CreatedVulnIssue {
+  id: string;
+  iid: string;
+  title: string | null;
+  confidential: boolean | null;
+  webUrl: string | null;
+  reference: string | null;
+  relatedVulnerabilities: { nodes: ({ id: string } | null)[] | null } | null;
+}
+export interface CreateVulnIssueResult {
+  vulnerabilitiesCreateIssue: { issue: CreatedVulnIssue | null; errors: string[] } | null;
+}
+export interface CreateVulnIssueVars {
+  id: string;
+  project: string;
+}
+export const CREATE_VULN_ISSUE: TypedDocumentNode<CreateVulnIssueResult, CreateVulnIssueVars> = gql`
+  mutation CreateVulnerabilityIssue($id: VulnerabilityID!, $project: ProjectID!) {
+    vulnerabilitiesCreateIssue(input: { project: $project, vulnerabilityIds: [$id] }) {
+      issue {
+        id
+        iid
+        title
+        confidential
+        webUrl
+        reference(full: true)
+        relatedVulnerabilities {
+          nodes {
+            id
+          }
+        }
+      }
       errors
     }
   }

@@ -713,6 +713,17 @@ function getPackageVersion(): string {
 }
 
 /**
+ * Escape `<` in schema text outside inline code spans. The docs site compiles markdown
+ * as a Vue template, where text such as `<id>` is an unclosed element.
+ */
+function escapeDocText(text: string): string {
+  return text
+    .split(/(`[^`]*`)/)
+    .map((part) => (part.startsWith('`') ? part : part.replace(/</g, '&lt;')))
+    .join('');
+}
+
+/**
  * Generate complete API reference markdown content
  */
 function generateExportMarkdown(
@@ -756,7 +767,7 @@ function generateExportMarkdown(
 
       lines.push(`### ${tool.name}${tierDisplay}`);
       lines.push('');
-      lines.push(tool.description);
+      lines.push(escapeDocText(tool.description));
       lines.push('');
 
       // Actions table
@@ -771,7 +782,9 @@ function generateExportMarkdown(
           // Empty badge means the tool declares no requirements: report Unknown
           // rather than assuming Free (consistent with the json "unknown" tier).
           const tierDisplay = actionTierInfo.replace('[tier: ', '').replace(/]/g, '') || 'Unknown';
-          lines.push(`| \`${action.name}\` | ${tierDisplay} | ${action.description} |`);
+          lines.push(
+            `| \`${action.name}\` | ${tierDisplay} | ${escapeDocText(action.description)} |`,
+          );
         }
         lines.push('');
       }
@@ -794,7 +807,7 @@ function generateExportMarkdown(
           lines.push('|-----------|------|----------|-------------|');
           for (const param of groupedParams.common) {
             const req = param.required ? 'Yes' : 'No';
-            const desc = param.description || '-';
+            const desc = escapeDocText(param.description || '-');
             lines.push(`| \`${param.name}\` | ${param.type} | ${req} | ${desc} |`);
           }
           lines.push('');
@@ -813,7 +826,7 @@ function generateExportMarkdown(
             lines.push('|-----------|------|----------|-------------|');
             for (const param of actionParams) {
               const req = param.requiredForAction ? 'Yes' : 'No';
-              const desc = param.description || '-';
+              const desc = escapeDocText(param.description || '-');
               lines.push(`| \`${param.name}\` | ${param.type} | ${req} | ${desc} |`);
             }
             lines.push('');

@@ -738,6 +738,43 @@ describe('list-tools script', () => {
       expect(mockConsoleLog).toHaveBeenCalledWith(expect.stringContaining('| `page` |'));
     });
 
+    // VitePress compiles the reference as a Vue template: a raw "<id>" in a description
+    // is an unclosed element that fails the whole docs build. Inline code stays verbatim.
+    it('escapes angle brackets in descriptions outside inline code', async () => {
+      mockManager.getAllToolDefinitionsUnfiltered.mockReturnValue([
+        {
+          name: 'manage_fixture',
+          description: 'Reply to <thread> threads',
+          inputSchema: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  action: { type: 'string', const: 'reply', description: 'Answer a <note>' },
+                  discussion_id: {
+                    type: 'string',
+                    description: 'gid://gitlab/Discussion/<id> or `a<b>`',
+                  },
+                },
+                required: ['action', 'discussion_id'],
+              },
+            ],
+          },
+        },
+      ]);
+      process.argv = ['node', 'list-tools.ts', '--export'];
+
+      const { main } = await import('../../../src/cli/list-tools');
+      await main();
+
+      const output = mockConsoleLog.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(output).toContain('Reply to &lt;thread> threads');
+      expect(output).toContain('| `reply` | Unknown | Answer a &lt;note> |');
+      expect(output).toContain(
+        '| `discussion_id` | string | Yes | gid://gitlab/Discussion/&lt;id> or `a<b>` |',
+      );
+    });
+
     it('should include table of contents with --toc', async () => {
       process.argv = ['node', 'list-tools.ts', '--export', '--toc'];
 

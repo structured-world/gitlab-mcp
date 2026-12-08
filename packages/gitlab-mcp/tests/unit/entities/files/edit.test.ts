@@ -166,6 +166,35 @@ describe('applyEdits', () => {
     ).toThrow(EditTooLargeError);
   });
 
+  // A lone surrogate counts 3 bytes alone but its pair counts 4 together, so the size has to
+  // come from the assembled text, not from the edits' byte deltas.
+  it.each([
+    ['refuses', 'abc', 'abc', new EditTooLargeError(EDIT_MAX_FILE_BYTES + 2, EDIT_MAX_FILE_BYTES)],
+    ['allows', 'ab', 'cd', undefined],
+  ])(
+    '%s edits splitting a surrogate pair by the size they assemble to',
+    (_case, high, low, error) => {
+      const emoji = String.fromCodePoint(0x1f600); // 4 UTF-8 bytes
+      const text = 'x'.repeat(EDIT_MAX_FILE_BYTES - 4) + emoji;
+      const edits = [
+        { old_text: emoji[0], new_text: high },
+        { old_text: emoji[1], new_text: low },
+      ];
+      if (error) expect(() => applyEdits('f.txt', text, edits)).toThrow(error);
+      else
+        expect(Buffer.byteLength(applyEdits('f.txt', text, edits).text)).toBe(EDIT_MAX_FILE_BYTES);
+    },
+  );
+
+  // A replacement may complete a pair with the text around it: a high surrogate new_text
+  // before a low surrogate left in place is one 4-byte character.
+  it('counts a pair that a replacement completes with the text around it', () => {
+    const emoji = String.fromCodePoint(0x1f600);
+    const text = 'x'.repeat(EDIT_MAX_FILE_BYTES - 4) + 'h' + emoji[1];
+    const result = applyEdits('f.txt', text, [{ old_text: 'h', new_text: emoji[0] }]);
+    expect(Buffer.byteLength(result.text)).toBe(EDIT_MAX_FILE_BYTES);
+  });
+
   it('builds a truncated diff for a change spanning a huge number of lines', () => {
     // Every one of 140000 lines is removed: far more than a call can take as arguments.
     const text = 'a\n'.repeat(140_000);

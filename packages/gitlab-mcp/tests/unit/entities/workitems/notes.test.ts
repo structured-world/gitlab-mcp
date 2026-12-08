@@ -1,6 +1,6 @@
 import { print, type DocumentNode } from 'graphql';
 import { workitemsToolRegistry } from '../../../../src/entities/workitems/registry';
-import { quickActionLine } from '../../../../src/entities/workitems/notes';
+import { quickActionLine } from '../../../../src/entities/workitems/quick-actions';
 import { GraphQLResponseError } from '../../../../src/graphql/client';
 
 const mockRequest = jest.fn();

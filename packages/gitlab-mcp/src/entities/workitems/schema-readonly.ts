@@ -43,7 +43,8 @@ export const WorkItemStateEventSchema = z
 
 // ============================================================================
 // browse_work_items - CQRS Query Tool (discriminated union schema)
-// Actions: list, get, list_discussions, list_types, list_saved_views, get_saved_view
+// Actions: list, get, list_discussions, list_related_merge_requests, list_types,
+// list_saved_views, get_saved_view
 // Uses z.discriminatedUnion() for type-safe action handling.
 // Schema pipeline flattens to flat JSON Schema for AI clients that don't support oneOf.
 // ============================================================================
@@ -163,6 +164,21 @@ const ListDiscussionsSchema = z.object({
     .describe('Expected discussion ID when continuing notes'),
 });
 
+const ListRelatedMergeRequestsSchema = z.object({
+  action: z
+    .literal('list_related_merge_requests')
+    .describe(
+      'List the merge requests GitLab relates to a project work item: those that mention it or are linked to it',
+    ),
+  ...workItemLookup,
+  first: z.number().int().min(1).max(100).default(20).describe('Merge requests per page (1-100)'),
+  after: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('endCursor from the previous page of the same work item'),
+});
+
 const ListTypesSchema = z.object({
   action: z
     .literal('list_types')
@@ -209,6 +225,7 @@ const BrowseWorkItemsBaseSchema = z.discriminatedUnion('action', [
   ListWorkItemsSchema,
   GetWorkItemSchema,
   ListDiscussionsSchema,
+  ListRelatedMergeRequestsSchema,
   ListTypesSchema,
   ListSavedViewsSchema,
   GetSavedViewSchema,
@@ -216,7 +233,11 @@ const BrowseWorkItemsBaseSchema = z.discriminatedUnion('action', [
 
 // A single work item is identified by (namespace + IID) or a global ID.
 export const BrowseWorkItemsSchema = BrowseWorkItemsBaseSchema.superRefine((data, ctx) => {
-  if (data.action === 'get' || data.action === 'list_discussions') {
+  if (
+    data.action === 'get' ||
+    data.action === 'list_discussions' ||
+    data.action === 'list_related_merge_requests'
+  ) {
     const hasNamespaceIid = data.namespace !== undefined && data.iid !== undefined;
     const hasId = data.id !== undefined;
 

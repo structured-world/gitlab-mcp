@@ -43,8 +43,8 @@ Optional: GITLAB_API_URL (defaults to https://gitlab.com)
 - manage_ref: Create/delete branches and tags, manage branch/tag protection.
 
 ## Work Items (Issues, Epics, Tasks)
-- browse_work_items: List and get issues, epics, tasks, incidents. Filter by state, type.
-- manage_work_item: Create, update, delete work items. Assign users, labels, milestones. Comment, reply to and resolve work item threads, including group epics.
+- browse_work_items: List and get issues, epics, tasks, incidents. Filter by state, type. List the merge requests related to a project work item.
+- manage_work_item: Create, update, delete work items. Assign users, labels, milestones. Edit exact fragments of a description with a preview. Comment, reply to and resolve work item threads, including group epics.
 
 ## Milestones
 - browse_milestones: List, get, view issues/MRs in milestone, burndown charts.

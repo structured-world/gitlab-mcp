@@ -15,8 +15,8 @@ Work items, milestones, labels, and team collaboration tools.
 
 | Tool | Type | Purpose |
 |------|------|---------|
-| `browse_work_items` | Query | List and get issues, epics, tasks, and their discussions |
-| `manage_work_item` | Command | Create, update, delete work items |
+| `browse_work_items` | Query | List and get issues, epics, tasks, their discussions and related merge requests |
+| `manage_work_item` | Command | Create, update, delete work items; edit exact fragments of a description |
 | `browse_milestones` | Query | Milestone tracking and burndown |
 | `manage_milestone` | Command | Create, update, delete milestones |
 | `browse_labels` | Query | List and get labels |
@@ -36,6 +36,7 @@ GitLab work items include Issues, Epics, Tasks, Incidents, and more.
 | `list` | List work items with filtering |
 | `get` | Get single work item details |
 | `list_discussions` | Read work item comments, replies, and system notes |
+| `list_related_merge_requests` | List the merge requests GitLab relates to a project work item: those that mention it or are linked to it |
 | `list_types` | List the work item types of a namespace with the widgets each supports |
 | `list_saved_views` | List the saved work item views of a namespace that you can see |
 | `get_saved_view` | Read a saved view's filters, sort and a page of the work items it shows |
@@ -135,6 +136,15 @@ GitLab work items include Issues, Epics, Tasks, Incidents, and more.
 }
 ```
 
+```json [Related merge requests]
+{
+  "action": "list_related_merge_requests",
+  "namespace": "my-org/api",
+  "iid": "95",
+  "first": 20
+}
+```
+
 :::
 
 `list` filters on the server: GitLab applies them before paginating, so each page and
@@ -205,6 +215,19 @@ with `first: 1`, then repeat that same one-discussion page using the same `after
 `notes.pageInfo.endCursor` as `notes_after`. Both page sizes default to 10 and accept
 1 to 20. Reduce `first` or `notes_first` if the response exceeds the 4 MiB limit.
 
+`list_related_merge_requests` returns the merge requests GitLab relates to a project work
+item: those that mention it and those linked to it, filtered by GitLab to the ones you
+can read. Each has its `id`, `iid`, `title`, `state`, `draft`, full `reference`,
+`webUrl`, `createdAt`, `mergedAt` and `author`. `first` takes 1 to 100 (default 20);
+pass `endCursor` as `after` while `hasMore` is true, in GitLab's order. From GitLab 17.7
+the list comes from the work item's development widget; on older instances or an unknown
+version, and for a work item type without that widget, from the REST issue endpoint in
+IID order. A REST cursor continues right after the last merge request returned, even when
+the next call asks for a different `first`. An empty list means nothing relates to the item; a work
+item you cannot see is an error, and a group work item such as an epic is refused,
+since GitLab relates merge requests only to project work items. Merge requests are
+never guessed from keywords; closing merge requests are part of `get`.
+
 :::info
 Time tracking: when available, `browse_work_items` returns a `TIME_TRACKING` widget with fields like `timeEstimate` and `totalTimeSpent`. In `simple: true` mode, time tracking is included as a simplified widget.
 :::
@@ -258,6 +281,17 @@ Time tracking: when available, `browse_work_items` returns a `TIME_TRACKING` wid
 }
 ```
 
+```json [Edit description fragment]
+{
+  "action": "update",
+  "id": "5953",
+  "description_edits": [
+    { "old_text": "- [ ] Reproduce", "new_text": "- [x] Reproduce" }
+  ],
+  "dry_run": true
+}
+```
+
 ```json [Comment on epic]
 {
   "action": "comment",
@@ -288,6 +322,25 @@ Time tracking: when available, `browse_work_items` returns a `TIME_TRACKING` wid
 ```
 
 :::
+
+#### Description edits
+
+`update` takes either `description`, which replaces the whole description, or
+`description_edits`, a list of up to 100 `{ old_text, new_text }` replacements applied
+to the description as it is when the call runs; the rest of it, template sections and
+line endings included, is sent byte for byte (GitLab itself drops carriage returns and
+trailing whitespace when it saves). Each `old_text` must occur exactly once and
+edits may not overlap. The edited description must stay within GitLab's 1 MiB limit and
+may not gain a line GitLab would run as a quick action; one already there may stay.
+Anything refused leaves the work item unchanged.
+
+`dry_run: true` returns the edited description and its diff without saving; it takes
+only `description_edits`. Saving reads the description again, so the fragments are
+matched against what it holds then. GitLab has no atomic check for descriptions: a change
+saved by someone else between that read and the write is overwritten, and the result of
+each save says so in `note`. When GitLab saves a description other than the edited one
+(beyond that normalisation), the result carries a `descriptionWarning`; the tool reports
+it and does not write again.
 
 #### Notes and threads
 

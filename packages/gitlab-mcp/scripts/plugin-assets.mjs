@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv';
-import crossSpawn from 'cross-spawn';
+import { spawn, spawnSync } from 'cross-spawn';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const assets = join(root, 'plugin', 'assets');
@@ -32,7 +32,7 @@ const chrome =
     : process.argv[chromeAt + 1];
 
 function run(command, args) {
-  const result = crossSpawn.sync(command, args, { encoding: 'utf8', timeout: 120_000 });
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 120_000 });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`${command} exited with ${result.status}: ${result.stderr}`);
@@ -47,7 +47,7 @@ function run(command, args) {
 function screenshot(url, file, height, profile) {
   rmSync(file, { force: true });
   return new Promise((resolve, reject) => {
-    const child = crossSpawn(
+    const child = spawn(
       chrome,
       [
         '--headless=new',

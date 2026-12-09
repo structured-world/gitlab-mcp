@@ -26,13 +26,10 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Enable Corepack
         run: corepack enable
-
-      - name: Install Yarn
-        run: corepack prepare yarn@4.12.0 --activate
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
@@ -75,9 +72,6 @@ jobs:
       - name: Enable Corepack
         run: corepack enable
 
-      - name: Install Yarn
-        run: corepack prepare yarn@4.12.0 --activate
-
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
@@ -113,9 +107,6 @@ jobs:
       - name: Enable Corepack
         run: corepack enable
 
-      - name: Install Yarn
-        run: corepack prepare yarn@4.12.0 --activate
-
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
@@ -147,13 +138,10 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Enable Corepack
         run: corepack enable
-
-      - name: Install Yarn
-        run: corepack prepare yarn@4.12.0 --activate
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile

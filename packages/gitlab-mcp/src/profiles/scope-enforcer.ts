@@ -402,7 +402,8 @@ function identifierOf(value: unknown): string | undefined {
 
 /**
  * Arguments that name a project. Destinations count too: a cross-project merge request or
- * job token target, and the project a commit starts from, whose files it brings in.
+ * job token target, and the project a commit starts from, whose files it brings in. So does
+ * the custom template a new project is copied from.
  */
 const PROJECT_FIELDS = [
   'project_id',
@@ -413,6 +414,7 @@ const PROJECT_FIELDS = [
   'fullPath',
   'target_project_id',
   'start_project',
+  'template_project_id',
 ];
 
 /** Of those, the ones that name a project or a group (labels, wiki, milestones of either). */
@@ -424,7 +426,8 @@ const PROJECT_OR_GROUP_FIELDS: ReadonlySet<string> = new Set([
 
 /**
  * Arguments that name a group. Destinations count too: a fork's target namespace, a job
- * token target group, a new subgroup's parent, and a namespace read by id or path.
+ * token target group, a new subgroup's parent, and a namespace read by id or path. So does
+ * the group holding the custom templates a new project is copied from.
  */
 const GROUP_FIELDS = [
   'group_id',
@@ -434,6 +437,7 @@ const GROUP_FIELDS = [
   'parent_id',
   'namespace_path',
   'namespace_id',
+  'template_group_id',
 ];
 
 /** Whether a declared target was supplied, including an invalid value that must be validated. */

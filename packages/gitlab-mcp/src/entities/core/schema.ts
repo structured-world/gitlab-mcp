@@ -29,15 +29,49 @@ const repoDiscussionMergeField = flexibleBoolean
 
 // --- Action: create ---
 const CreateProjectSchema = z.object({
-  action: z.literal('create').describe('Create a new project'),
+  action: z
+    .literal('create')
+    .describe(
+      'Create a new project, blank or from a built-in or custom project template. A project from a template is filled in the background: the result reports provisioning.state importing, ready or failed, and browse_projects get shows import_status until the import finishes.',
+    ),
   name: requiredId.describe('Project name.'),
+  path: z
+    .string()
+    .optional()
+    .describe(
+      'Project path in URLs. Defaults to the name lowercased with other characters replaced by hyphens.',
+    ),
   namespace: repoNamespaceField,
   description: z.string().optional().describe('Project description.'),
   visibility: z
     .enum(['private', 'internal', 'public'])
     .optional()
     .describe('Project visibility level.'),
-  initialize_with_readme: flexibleBoolean.optional().describe('Create initial README.md file.'),
+  initialize_with_readme: flexibleBoolean
+    .optional()
+    .describe('Create initial README.md file. Not combined with a template.'),
+  template_name: z
+    .string()
+    .optional()
+    .describe(
+      "Built-in project template to create the project from, such as 'rails', 'express' or 'hugo'. Not combined with template_project_id.",
+    ),
+  template_project_id: z.coerce
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'Premium+: ID of the custom project template (an instance-level template, or a group-level one with template_group_id) to create the project from.',
+    ),
+  template_group_id: z.coerce
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'Premium+: ID of the group holding the group-level custom template projects. Needs template_project_id; the new project must be inside the parent of that group.',
+    ),
   issues_enabled: repoIssuesEnabledField,
   merge_requests_enabled: repoMrEnabledField,
   jobs_enabled: repoJobsEnabledField,

@@ -561,10 +561,13 @@ describe('enforceArgsScope', () => {
 
   // A destination (fork target, cross-project MR target, job token allowlist entry) is
   // checked like the primary target: an allowed source must not reach an outside place.
-  // So is the project a commit starts from, which brings its files into the scope.
+  // So is the project a commit starts from, which brings its files into the scope, and the
+  // custom template a new project is copied from, with the group holding the templates.
   it.each([
     [{ project: 'team/app' }, { project_id: 'team/app', target_project_id: 'other/api' }],
     [{ project: 'me/fork' }, { project_id: 'me/fork', start_project: 'team/app' }],
+    [{ group: 'team' }, { namespace_id: 'team', template_project_id: 'other/template' }],
+    [{ group: 'team' }, { namespace_id: 'team', template_group_id: 'other/templates' }],
     [{ group: 'team' }, { project_id: 'team/app', namespace_path: 'other' }],
     [{ group: 'team' }, { project_id: 'team/app', target_group_id: 'other' }],
     [{ group: 'team' }, { action: 'get', namespace_id: 'other' }],
@@ -597,12 +600,16 @@ describe('enforceArgsScope', () => {
         group_id: 'team',
         namespace_id: 4,
         projectId: 'team/app',
+        template_project_id: 42,
+        template_group_id: 9,
       }),
     ).toEqual([
       { field: 'project_id', id: '7', kind: 'project' },
       { field: 'namespace', id: '9', kind: 'either' },
       { field: 'target_project_id', id: '8', kind: 'project' },
+      { field: 'template_project_id', id: '42', kind: 'project' },
       { field: 'namespace_id', id: '4', kind: 'group' },
+      { field: 'template_group_id', id: '9', kind: 'group' },
     ]);
   });
 
@@ -625,6 +632,8 @@ describe('enforceArgsScope', () => {
         namespace_path: 'team/sub',
         target_project_id: 'team/api',
         target_group_id: 'team/sub',
+        template_project_id: 'team/templates/service',
+        template_group_id: 'team/templates',
       }),
     ).not.toThrow();
   });

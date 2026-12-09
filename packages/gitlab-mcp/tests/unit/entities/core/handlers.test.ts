@@ -394,13 +394,19 @@ describe('Core Registry Handlers', () => {
       it('should create repository with correct API call', async () => {
         const handler = coreToolRegistry.get('manage_project')?.handler;
 
-        // Mock project existence check (step 1) - project doesn't exist
+        // The caller's own namespace (step 1)
+        mockEnhancedFetch.mockResolvedValueOnce({
+          ok: true,
+          json: jest.fn().mockResolvedValue({ username: 'alice' }),
+        } as any);
+
+        // Mock project existence check (step 2) - project doesn't exist
         mockEnhancedFetch.mockResolvedValueOnce({
           ok: false,
           status: 404,
         } as any);
 
-        // Mock project creation (step 2)
+        // Mock project creation (step 3)
         mockEnhancedFetch.mockResolvedValueOnce({
           ok: true,
           json: jest.fn().mockResolvedValue({
@@ -417,7 +423,7 @@ describe('Core Registry Handlers', () => {
           visibility: 'private',
         });
 
-        expect(mockEnhancedFetch).toHaveBeenCalledTimes(2);
+        expect(mockEnhancedFetch).toHaveBeenCalledTimes(3);
         expect(result).toEqual(
           expect.objectContaining({
             id: 1000,
@@ -429,17 +435,24 @@ describe('Core Registry Handlers', () => {
       it('should handle repository creation failure', async () => {
         const handler = coreToolRegistry.get('manage_project')?.handler;
 
-        // Mock project existence check (step 1) - project doesn't exist
+        // The caller's own namespace (step 1)
+        mockEnhancedFetch.mockResolvedValueOnce({
+          ok: true,
+          json: jest.fn().mockResolvedValue({ username: 'alice' }),
+        } as any);
+
+        // Mock project existence check (step 2) - project doesn't exist
         mockEnhancedFetch.mockResolvedValueOnce({
           ok: false,
           status: 404,
         } as any);
 
-        // Mock project creation failure (step 2)
+        // Mock project creation failure (step 3), with no reason in the body
         mockEnhancedFetch.mockResolvedValueOnce({
           ok: false,
           status: 422,
           statusText: 'Unprocessable Entity',
+          text: jest.fn().mockResolvedValue(''),
         } as any);
 
         await expect(

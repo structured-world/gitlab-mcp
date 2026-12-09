@@ -306,17 +306,16 @@ function templateChoice(input: ProjectCreate): TemplateChoice | undefined {
     );
   if (input.template_group_id !== undefined && input.template_project_id === undefined)
     throw new Error('template_group_id needs template_project_id, the custom template to use');
-  const choice: TemplateChoice | undefined =
-    input.template_project_id !== undefined
-      ? { customProjectId: input.template_project_id, groupId: input.template_group_id }
-      : input.template_name !== undefined
-        ? { builtIn: input.template_name }
-        : undefined;
-  if (choice && input.initialize_with_readme)
+  let choice: TemplateChoice;
+  if (input.template_project_id !== undefined)
+    choice = { customProjectId: input.template_project_id, groupId: input.template_group_id };
+  else if (input.template_name !== undefined) choice = { builtIn: input.template_name };
+  else return undefined;
+  if (input.initialize_with_readme)
     throw new Error(
       'initialize_with_readme cannot be combined with a template; the template provides the repository',
     );
-  if (choice && 'customProjectId' in choice && currentInstance()?.tier === 'free')
+  if ('customProjectId' in choice && currentInstance()?.tier === 'free')
     throw new Error('Custom project templates need GitLab Premium or Ultimate');
   return choice;
 }

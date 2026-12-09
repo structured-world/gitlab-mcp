@@ -71,6 +71,44 @@ test('a direct dependency keeps its version when an earlier package needs anothe
   expect(requireRuntime('./src/plugin/main.js')).toEqual(['nested', 'direct']);
 });
 
+test('a dependency cycle with a conflicting version at every step is packaged finitely', () => {
+  // Each package of the cycle needs another version of the next one, kept in its own
+  // node_modules. Every package must resolve exactly the version it resolves in the source,
+  // and the traversal must end: reserving every level first would nest the cycle forever.
+  const source: Record<string, { path: string; dependencies: Record<string, string> }> = {
+    'x@1': { path: 'node_modules/x', dependencies: { a: '1', b: 'x', c: 'x' } },
+    'a@1': { path: 'node_modules/a', dependencies: { b: '1', c: 'a' } },
+    'b@1': { path: 'node_modules/b', dependencies: { a: 'b', c: '1' } },
+    'c@1': { path: 'node_modules/c', dependencies: { a: '1', b: 'c' } },
+    'b@x': { path: 'node_modules/x/node_modules/b', dependencies: {} },
+    'c@x': { path: 'node_modules/x/node_modules/c', dependencies: {} },
+    'c@a': { path: 'node_modules/a/node_modules/c', dependencies: {} },
+    'a@b': { path: 'node_modules/b/node_modules/a', dependencies: {} },
+    'b@c': { path: 'node_modules/c/node_modules/b', dependencies: {} },
+  };
+  write('package.json', JSON.stringify({ version: '1.2.3', dependencies: { x: '*' } }));
+  write('dist/src/plugin/main.js', 'module.exports = {};');
+  for (const [id, { path, dependencies }] of Object.entries(source)) {
+    const [name, version] = id.split('@');
+    const ranges = Object.fromEntries(Object.keys(dependencies).map((dep) => [dep, '*']));
+    write(`${path}/package.json`, JSON.stringify({ name, version, dependencies: ranges }));
+  }
+  const files = new Map<string, Buffer>();
+  collectRuntime(root, files);
+  const manifests = [...files.keys()].filter((path) => path.endsWith('/package.json'));
+  for (const path of manifests) write(`exported/${path}`, files.get(path)!.toString());
+  const packages = manifests.filter((path) => path.startsWith('runtime/node_modules/'));
+  expect(packages).toHaveLength(Object.keys(source).length);
+  for (const path of packages) {
+    const { name, version } = JSON.parse(files.get(path)!.toString()) as Record<string, string>;
+    const requirePackage = createRequire(join(root, 'exported', path));
+    for (const [dep, expected] of Object.entries(source[`${name}@${version}`].dependencies)) {
+      const resolved = requirePackage(`${dep}/package.json`) as { version: string };
+      expect(`${path} -> ${dep}@${resolved.version}`).toBe(`${path} -> ${dep}@${expected}`);
+    }
+  }
+});
+
 test('a missing compiled connector prevents packaging', () => {
   // Publishing an archive without its entry point must fail before producing a runtime.
   expect(() => collectRuntime(root, new Map())).toThrow('Build the core package');

@@ -45,9 +45,10 @@ export function collectRuntime(root: string, files: Map<string, Buffer>): void {
       else throw new Error(`Runtime package contains an unsupported symbolic link: ${entry.name}`);
     }
   };
-  // A package's own dependencies are placed before any of them is descended into, so a
-  // transitive version cannot take a shared slot the runtime's own dependency needs: the
-  // runtime has no nested directory to fall back to.
+  // The runtime's own dependencies are all placed before any of them is descended into, so a
+  // transitive version cannot take a shared slot one of them needs: the runtime has no nested
+  // directory to fall back to. Every other package is descended into as soon as it is placed;
+  // reserving each level first can nest a cycle of conflicting versions without end.
   const dependencies = (source: string, parent: string): void => {
     const requireFrom = createRequire(join(source, 'package.json'));
     const placed: Array<[string, string]> = [];
@@ -65,7 +66,8 @@ export function collectRuntime(root: string, files: Map<string, Buffer>): void {
       const target = occupied.has(shared) ? posix.join(parent, 'node_modules', name) : shared;
       occupied.set(target, dependency);
       copy(dependency, target);
-      placed.push([dependency, target]);
+      if (parent === 'runtime') placed.push([dependency, target]);
+      else dependencies(dependency, target);
     }
     for (const [dependency, target] of placed) dependencies(dependency, target);
   };

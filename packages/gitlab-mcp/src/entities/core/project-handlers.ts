@@ -247,6 +247,21 @@ function gitlabResponse<T>(schema: z.ZodType<T>, data: unknown, what: string): T
   return parsed.data;
 }
 
+/** Decodes and validates a GitLab answer; a body that is not JSON is reported like a wrong one. */
+async function readGitlabResponse<T>(
+  schema: z.ZodType<T>,
+  response: Response,
+  what: string,
+): Promise<T> {
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw new Error(`Unexpected GitLab response for ${what}: ${String(error)}`, { cause: error });
+  }
+  return gitlabResponse(schema, data, what);
+}
+
 /** Where a new project goes: a named namespace, or the caller's own, named after the username. */
 interface Destination {
   id?: string;
@@ -267,11 +282,7 @@ async function resolveDestination(namespace: string | undefined): Promise<Destin
     `${getGitLabBaseUrl()}/api/v4/namespaces/${encodeURIComponent(namespace)}`,
   );
   if (!response.ok) throw new Error(`Namespace '${namespace}' not found or not accessible`);
-  const resolved = gitlabResponse(
-    NamespaceSchema,
-    await response.json(),
-    `namespace '${namespace}'`,
-  );
+  const resolved = await readGitlabResponse(NamespaceSchema, response, `namespace '${namespace}'`);
   return {
     id: String(resolved.id),
     fullPath: resolved.full_path,
@@ -384,7 +395,7 @@ async function createProject(input: ProjectCreate): Promise<unknown> {
     `${getGitLabBaseUrl()}/api/v4/projects/${encodeURIComponent(fullPath)}`,
   );
   if (existing.ok) {
-    const project = gitlabResponse(ExistingProjectSchema, await existing.json(), fullPath);
+    const project = await readGitlabResponse(ExistingProjectSchema, existing, fullPath);
     throw new Error(`Project '${fullPath}' already exists (ID: ${project.id}).`);
   }
   // POST is never retried (enhancedFetch retries only idempotent methods): a create whose
@@ -395,9 +406,9 @@ async function createProject(input: ProjectCreate): Promise<unknown> {
   );
   if (!response.ok) throw await refusal(response);
   // The project exists from here on, so a response that cannot be read names where it went.
-  const project = gitlabResponse(
+  const project = await readGitlabResponse(
     CreatedProjectSchema,
-    await response.json(),
+    response,
     `the project created at '${fullPath}'`,
   );
   // A project from a template always has an import; none means GitLab created a blank one.

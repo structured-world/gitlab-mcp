@@ -289,6 +289,23 @@ describe('manage_project create', () => {
       ).rejects.toThrow("Unexpected GitLab response for the project created at 'test/team/web'");
     });
 
+    // A truncated body after a successful create still names where the project now exists, so
+    // the caller checks it there instead of creating it again.
+    it('names the created project when its answer is not JSON', async () => {
+      mockOk({ id: 7, full_path: 'test/team' });
+      mockNotFound();
+      mockEnhancedFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        statusText: 'Created',
+        json: jest.fn().mockRejectedValue(new SyntaxError('Unexpected end of JSON input')),
+      } as unknown as Response);
+
+      await expect(create({ name: 'web', namespace: 'test/team' })).rejects.toThrow(
+        "Unexpected GitLab response for the project created at 'test/team/web': SyntaxError: Unexpected end of JSON input",
+      );
+    });
+
     // The created project's other fields are returned unchanged.
     it('keeps every field of the created project', async () => {
       mockGroupCreate({ id: 64, import_status: 'none', web_url: 'https://gitlab.example.com/x' });

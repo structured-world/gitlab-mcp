@@ -213,6 +213,39 @@ describe('manage_project create', () => {
       expect(result).toMatchObject({ provisioning: { state: 'ready', import_status: 'finished' } });
     });
 
+    // Coercion would turn true into project 1 and [42] into project 42, selecting a real
+    // template from a malformed value; only numbers and numeric strings are IDs.
+    it.each([
+      ['template_project_id', true],
+      ['template_project_id', [42]],
+      ['template_project_id', 1.5],
+      ['template_group_id', true],
+      ['template_group_id', [9]],
+    ])('refuses %s %j before any request', async (field, value) => {
+      onTier('premium');
+
+      await expect(
+        create({ name: 'svc', namespace: 'test/team', template_project_id: 42, [field]: value }),
+      ).rejects.toThrow();
+      expect(mockEnhancedFetch).not.toHaveBeenCalled();
+    });
+
+    // A numeric string is an ID like a number, as for the other ID fields.
+    it('accepts template IDs given as numeric strings', async () => {
+      onTier('premium');
+      mockGroupCreate({ id: 71, import_status: 'scheduled' });
+
+      await create({
+        name: 'svc',
+        namespace: 'test/team',
+        template_project_id: '42',
+        template_group_id: '9',
+      });
+
+      expect(sentBody().get('template_project_id')).toBe('42');
+      expect(sentBody().get('group_with_project_templates_id')).toBe('9');
+    });
+
     // GitLab Free ignores the custom template flag and would create the wrong project, so the
     // call is refused before anything is sent.
     it('is refused on GitLab Free before any request', async () => {
@@ -222,6 +255,109 @@ describe('manage_project create', () => {
         create({ name: 'svc', namespace: 'test/team', template_project_id: 42 }),
       ).rejects.toThrow('Custom project templates need GitLab Premium or Ultimate');
       expect(mockEnhancedFetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('GitLab responses', () => {
+    // A namespace answer without an ID would send namespace_id=undefined and create the
+    // project in the caller's own namespace instead.
+    it('refuses a namespace answer without an ID before creating anything', async () => {
+      mockOk({ full_path: 'test/team' });
+
+      await expect(create({ name: 'svc', namespace: 'test/team' })).rejects.toThrow(
+        "Unexpected GitLab response for namespace 'test/team'",
+      );
+      expect(mockEnhancedFetch).toHaveBeenCalledTimes(1);
+    });
+
+    // An unreadable user answer has no username to build the destination path from.
+    it('refuses a current user answer without a username', async () => {
+      mockOk({ id: 3 });
+
+      await expect(create({ name: 'svc' })).rejects.toThrow(
+        'Unexpected GitLab response for the current user',
+      );
+      expect(mockEnhancedFetch).toHaveBeenCalledTimes(1);
+    });
+
+    // A malformed import status must not be reported as an import in progress.
+    it('names the created project when its answer cannot be read', async () => {
+      mockGroupCreate({ id: 63, import_status: false });
+
+      await expect(
+        create({ name: 'web', namespace: 'test/team', template_name: 'express' }),
+      ).rejects.toThrow("Unexpected GitLab response for the project created at 'test/team/web'");
+    });
+
+    // The created project's other fields are returned unchanged.
+    it('keeps every field of the created project', async () => {
+      mockGroupCreate({ id: 64, import_status: 'none', web_url: 'https://gitlab.example.com/x' });
+
+      expect(await create({ name: 'x', namespace: 'test/team' })).toMatchObject({
+        web_url: 'https://gitlab.example.com/x',
+      });
+    });
+
+    // Without a returned path the error names the path the create was sent to.
+    it('names the requested path when GitLab omits it from a templateless answer', async () => {
+      mockGroupCreate({ id: 65 });
+
+      await expect(
+        create({ name: 'web', namespace: 'test/team', template_name: 'express' }),
+      ).rejects.toThrow(
+        "Project 'test/team/web' (ID: 65) was created without the requested template",
+      );
+    });
+
+    // A failed import without GitLab's error still reports the failure.
+    it('reports a failed import without an error text', async () => {
+      mockGroupCreate({ id: 66, import_status: 'canceled' });
+
+      expect(
+        await create({ name: 'web', namespace: 'test/team', template_name: 'express' }),
+      ).toMatchObject({
+        provisioning: { state: 'failed', import_status: 'canceled', import_error: null },
+      });
+    });
+
+    // Each shape of a refusal body yields the most specific reason available.
+    it.each([
+      ['a string message', JSON.stringify({ message: '403 Forbidden' }), ': 403 Forbidden'],
+      ['an error field', JSON.stringify({ error: 'invalid_scope' }), ': invalid_scope'],
+      ['a plain text body', 'gateway down', ': gateway down'],
+      ['a JSON body without a reason', JSON.stringify({ other: 1 }), ': {"other":1}'],
+    ])('reports a refusal with %s', async (_shape, body, reason) => {
+      mockOk({ id: 7, full_path: 'test/team' });
+      mockNotFound();
+      mockEnhancedFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        statusText: 'Forbidden',
+        text: jest.fn().mockResolvedValue(body),
+      } as unknown as Response);
+
+      await expect(create({ name: 'svc', namespace: 'test/team' })).rejects.toThrow(
+        `GitLab API error: 403 Forbidden${reason}`,
+      );
+    });
+
+    // A refusal whose body cannot be read still reports the status.
+    it.each([
+      ['an empty body', () => Promise.resolve('')],
+      ['an unreadable body', () => Promise.reject(new Error('aborted'))],
+    ])('reports a refusal with %s by its status alone', async (_shape, text) => {
+      mockOk({ id: 7, full_path: 'test/team' });
+      mockNotFound();
+      mockEnhancedFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        statusText: 'Bad Gateway',
+        text,
+      } as unknown as Response);
+
+      await expect(create({ name: 'svc', namespace: 'test/team' })).rejects.toThrow(
+        /^GitLab API error: 502 Bad Gateway$/,
+      );
     });
   });
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { flexibleBoolean, requiredId } from '../utils';
+import { flexibleBoolean, numericId, requiredId } from '../utils';
 
 // ============================================================================
 // CONSOLIDATED WRITE SCHEMAS - Discriminated union schema pattern
@@ -56,18 +56,12 @@ const CreateProjectSchema = z.object({
     .describe(
       "Built-in project template to create the project from, such as 'rails', 'express' or 'hugo'. Not combined with template_project_id.",
     ),
-  template_project_id: z.coerce
-    .number()
-    .int()
-    .positive()
+  template_project_id: numericId
     .optional()
     .describe(
       'Premium+: ID of the custom project template (an instance-level template, or a group-level one with template_group_id) to create the project from.',
     ),
-  template_group_id: z.coerce
-    .number()
-    .int()
-    .positive()
+  template_group_id: numericId
     .optional()
     .describe(
       'Premium+: ID of the group holding the group-level custom template projects. Needs template_project_id; the new project must be inside the parent of that group.',

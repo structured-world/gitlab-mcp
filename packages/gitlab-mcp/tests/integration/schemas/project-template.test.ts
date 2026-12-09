@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { IntegrationTestHelper } from '../helpers/registry-helper';
+import { tierSatisfies } from '../../setup/tierGate';
 
 const Created = z.object({
   id: z.number(),
@@ -31,15 +32,16 @@ async function waitForImport(helper: IntegrationTestHelper, id: number): Promise
 describe('manage_project create from templates - GitLab integration', () => {
   let helper: IntegrationTestHelper;
   const namespace = 'test';
-  const created: number[] = [];
+  const destinations: string[] = [];
   const run = randomUUID().slice(0, 8);
 
-  const create = async (args: Record<string, unknown>) => {
-    const project = Created.parse(
+  // The destination is recorded before the create: a create that fails after GitLab made the
+  // project (an import that never started) must still be cleaned up.
+  const create = async (args: { path: string } & Record<string, unknown>) => {
+    destinations.push(`${namespace}/${args.path}`);
+    return Created.parse(
       await helper.executeTool('manage_project', { action: 'create', namespace, ...args }),
     );
-    created.push(project.id);
-    return project;
   };
 
   beforeAll(async () => {
@@ -47,13 +49,16 @@ describe('manage_project create from templates - GitLab integration', () => {
     await helper.initialize();
   }, 60000);
 
-  // Every deletion is attempted; every failure is reported once all have run.
+  // Every recorded destination is deleted; one GitLab never created is already gone. Every
+  // other failure is reported once all deletions have run.
   afterAll(async () => {
     const failures: unknown[] = [];
-    for (const id of created) {
+    for (const projectPath of destinations) {
       await helper
-        .executeTool('manage_project', { action: 'delete', project_id: String(id) })
-        .catch((error: unknown) => failures.push(error));
+        .executeTool('manage_project', { action: 'delete', project_id: projectPath })
+        .catch((error: unknown) => {
+          if (!String(error).includes('404')) failures.push(error);
+        });
     }
     if (failures.length > 0) throw new AggregateError(failures, 'Cleanup failed');
   }, 120000);
@@ -80,7 +85,11 @@ describe('manage_project create from templates - GitLab integration', () => {
   // A built-in template is imported in the background: the create reports it in progress
   // (or already done), and GitLab then finishes the import.
   it('creates a project from a built-in template and reports its import', async () => {
-    const project = await create({ name: `Express ${run}`, template_name: 'express' });
+    const project = await create({
+      name: `Express ${run}`,
+      path: `express-${run}`,
+      template_name: 'express',
+    });
 
     expect(['importing', 'ready']).toContain(project.provisioning.state);
     expect(await waitForImport(helper, project.id)).toBe('finished');
@@ -98,8 +107,9 @@ describe('manage_project create from templates - GitLab integration', () => {
     ).rejects.toThrow('is unknown or invalid');
   });
 
-  // A custom template the caller cannot use is refused by GitLab, not created blank.
-  it('reports an unusable custom template with GitLab reason', async () => {
+  // A custom template the caller cannot use is refused, never created blank: by GitLab with its
+  // reason on Premium and Ultimate, and before any request on Free, where GitLab would ignore it.
+  it('refuses an unusable custom template', async () => {
     await expect(
       helper.executeTool('manage_project', {
         action: 'create',
@@ -107,6 +117,10 @@ describe('manage_project create from templates - GitLab integration', () => {
         name: `Custom ${run}`,
         template_project_id: 2147483647,
       }),
-    ).rejects.toThrow('is unknown or invalid');
+    ).rejects.toThrow(
+      tierSatisfies('premium')
+        ? 'is unknown or invalid'
+        : 'Custom project templates need GitLab Premium or Ultimate',
+    );
   });
 });

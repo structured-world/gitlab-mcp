@@ -71,22 +71,21 @@ test('a direct dependency keeps its version when an earlier package needs anothe
   expect(requireRuntime('./src/plugin/main.js')).toEqual(['nested', 'direct']);
 });
 
-test('a dependency cycle with a conflicting version at every step is packaged finitely', () => {
-  // Each package of the cycle needs another version of the next one, kept in its own
-  // node_modules. Every package must resolve exactly the version it resolves in the source,
-  // and the traversal must end: reserving every level first would nest the cycle forever.
-  const source: Record<string, { path: string; dependencies: Record<string, string> }> = {
-    'x@1': { path: 'node_modules/x', dependencies: { a: '1', b: 'x', c: 'x' } },
-    'a@1': { path: 'node_modules/a', dependencies: { b: '1', c: 'a' } },
-    'b@1': { path: 'node_modules/b', dependencies: { a: 'b', c: '1' } },
-    'c@1': { path: 'node_modules/c', dependencies: { a: '1', b: 'c' } },
-    'b@x': { path: 'node_modules/x/node_modules/b', dependencies: {} },
-    'c@x': { path: 'node_modules/x/node_modules/c', dependencies: {} },
-    'c@a': { path: 'node_modules/a/node_modules/c', dependencies: {} },
-    'a@b': { path: 'node_modules/b/node_modules/a', dependencies: {} },
-    'b@c': { path: 'node_modules/c/node_modules/b', dependencies: {} },
-  };
-  write('package.json', JSON.stringify({ version: '1.2.3', dependencies: { x: '*' } }));
+type SourceTree = Record<string, { path: string; dependencies: Record<string, string> }>;
+
+/**
+ * Installs `source` (keyed `name@version`, dependencies as name -> version), packages it for a
+ * runtime depending on `direct`, and checks every packaged copy resolves each dependency to the
+ * version it resolves in the source.
+ */
+function expectSourceResolution(source: SourceTree, direct: string[]): void {
+  write(
+    'package.json',
+    JSON.stringify({
+      version: '1.2.3',
+      dependencies: Object.fromEntries(direct.map((name) => [name, '*'])),
+    }),
+  );
   write('dist/src/plugin/main.js', 'module.exports = {};');
   for (const [id, { path, dependencies }] of Object.entries(source)) {
     const [name, version] = id.split('@');
@@ -107,6 +106,39 @@ test('a dependency cycle with a conflicting version at every step is packaged fi
       expect(`${path} -> ${dep}@${resolved.version}`).toBe(`${path} -> ${dep}@${expected}`);
     }
   }
+}
+
+test('a version hoisted from below is not shadowed by its ancestor placing another one later', () => {
+  // b@2 sits below a because the root holds b@1; a then needs c@2 while b@2 needs c@1. A c@1
+  // hoisted above a would be shadowed for b@2 once a places its own c@2.
+  expectSourceResolution(
+    {
+      'a@1': { path: 'node_modules/a', dependencies: { b: '2', c: '2' } },
+      'b@1': { path: 'node_modules/b', dependencies: {} },
+      'b@2': { path: 'node_modules/a/node_modules/b', dependencies: { c: '1' } },
+      'c@2': { path: 'node_modules/a/node_modules/c', dependencies: {} },
+      'c@1': { path: 'node_modules/a/node_modules/b/node_modules/c', dependencies: {} },
+    },
+    ['a', 'b'],
+  );
+});
+
+test('a dependency cycle with a conflicting version at every step is packaged finitely', () => {
+  // Each package of the cycle needs another version of the next one, kept in its own
+  // node_modules. Every package must resolve exactly the version it resolves in the source,
+  // and the traversal must end: reserving every level first would nest the cycle forever.
+  const source: SourceTree = {
+    'x@1': { path: 'node_modules/x', dependencies: { a: '1', b: 'x', c: 'x' } },
+    'a@1': { path: 'node_modules/a', dependencies: { b: '1', c: 'a' } },
+    'b@1': { path: 'node_modules/b', dependencies: { a: 'b', c: '1' } },
+    'c@1': { path: 'node_modules/c', dependencies: { a: '1', b: 'c' } },
+    'b@x': { path: 'node_modules/x/node_modules/b', dependencies: {} },
+    'c@x': { path: 'node_modules/x/node_modules/c', dependencies: {} },
+    'c@a': { path: 'node_modules/a/node_modules/c', dependencies: {} },
+    'a@b': { path: 'node_modules/b/node_modules/a', dependencies: {} },
+    'b@c': { path: 'node_modules/c/node_modules/b', dependencies: {} },
+  };
+  expectSourceResolution(source, ['x']);
 });
 
 test('a missing compiled connector prevents packaging', () => {

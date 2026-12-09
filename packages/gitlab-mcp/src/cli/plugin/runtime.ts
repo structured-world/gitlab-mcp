@@ -45,15 +45,27 @@ export function collectRuntime(root: string, files: Map<string, Buffer>): void {
       else throw new Error(`Runtime package contains an unsupported symbolic link: ${entry.name}`);
     }
   };
-  // The runtime's own dependencies are all placed before any of them is descended into, so a
-  // transitive version cannot take a shared slot one of them needs: the runtime has no nested
-  // directory to fall back to. Every other package is descended into as soon as it is placed;
-  // reserving each level first can nest a cycle of conflicting versions without end.
+  // Packages being traversed, each with the dependencies it has not placed yet. A package is
+  // descended into as soon as it is placed (reserving each level first can nest a cycle of
+  // conflicting versions without end), so an ancestor's pending dependency is a placement still
+  // to come in its own node_modules, nearer than anything above it.
+  const traversal: Array<{ target: string; pending: Map<string, string> }> = [];
+  // Whether a package at `target` can rely on `dependency` in the node_modules of `level`: no
+  // ancestor on its path at or below that level will later place another version of `name`.
+  const lasting = (target: string, level: string, name: string, dependency: string): boolean =>
+    traversal.every(({ target: ancestor, pending }) => {
+      const onPath = ancestor === target || target.startsWith(`${ancestor}/`);
+      const nearer = ancestor === level || ancestor.startsWith(`${level}/`);
+      const later = pending.get(name);
+      return !onPath || !nearer || later === undefined || later === dependency;
+    });
   const dependencies = (source: string, parent: string): void => {
     const requireFrom = createRequire(join(source, 'package.json'));
-    const placed: Array<[string, string]> = [];
-    for (const name of Object.keys(metadata(source).dependencies ?? {}).sort(compareCodeUnits)) {
-      const dependency = dependencyDirectory(requireFrom, name);
+    const names = Object.keys(metadata(source).dependencies ?? {}).sort(compareCodeUnits);
+    const pending = new Map(names.map((name) => [name, dependencyDirectory(requireFrom, name)]));
+    traversal.push({ target: parent, pending });
+    for (const [name, dependency] of pending) {
+      pending.delete(name);
       let ancestor = parent;
       let installed: string | undefined;
       for (;;) {
@@ -61,15 +73,17 @@ export function collectRuntime(root: string, files: Map<string, Buffer>): void {
         if (installed || ancestor === 'runtime') break;
         ancestor = posix.dirname(ancestor);
       }
-      if (installed === dependency) continue;
+      if (installed === dependency && lasting(parent, ancestor, name, dependency)) continue;
       const shared = posix.join('runtime/node_modules', name);
-      const target = occupied.has(shared) ? posix.join(parent, 'node_modules', name) : shared;
+      const target =
+        !occupied.has(shared) && lasting(parent, 'runtime', name, dependency)
+          ? shared
+          : posix.join(parent, 'node_modules', name);
       occupied.set(target, dependency);
       copy(dependency, target);
-      if (parent === 'runtime') placed.push([dependency, target]);
-      else dependencies(dependency, target);
+      dependencies(dependency, target);
     }
-    for (const [dependency, target] of placed) dependencies(dependency, target);
+    traversal.pop();
   };
   const compiled = join(root, 'dist', 'src');
   if (!existsSync(join(compiled, 'plugin', 'main.js')))

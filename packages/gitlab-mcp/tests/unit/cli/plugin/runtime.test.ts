@@ -56,6 +56,21 @@ test('the standalone runtime resolves conflicting dependencies and cyclic packag
   expect([...files.keys()].some((path) => /README|\.map$|\.ts$|\/tests\//.test(path))).toBe(false);
 });
 
+test('a direct dependency keeps its version when an earlier package needs another one', () => {
+  // The runtime's own dependencies have no nested slot: a transitive version that an earlier
+  // package placed first must not take theirs, nor be overwritten by it.
+  write('package.json', JSON.stringify({ version: '1.2.3', dependencies: { a: '*', z: '*' } }));
+  write('dist/src/plugin/main.js', "module.exports = [require('a/value'), require('z/value')];");
+  dependency('node_modules/a', 'a', { z: '*' }, "module.exports = require('z/value');");
+  dependency('node_modules/a/node_modules/z', 'z', {}, "module.exports = 'nested';");
+  dependency('node_modules/z', 'z', {}, "module.exports = 'direct';");
+  const files = new Map<string, Buffer>();
+  collectRuntime(root, files);
+  for (const [path, bytes] of files) write(`exported/${path}`, bytes.toString());
+  const requireRuntime = createRequire(join(root, 'exported/runtime/package.json'));
+  expect(requireRuntime('./src/plugin/main.js')).toEqual(['nested', 'direct']);
+});
+
 test('a missing compiled connector prevents packaging', () => {
   // Publishing an archive without its entry point must fail before producing a runtime.
   expect(() => collectRuntime(root, new Map())).toThrow('Build the core package');

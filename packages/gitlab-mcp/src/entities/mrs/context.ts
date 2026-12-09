@@ -308,6 +308,17 @@ async function readReview(ref: MergeRequestRef, mr: Base): Promise<ReviewFacet> 
   return { reviewers, approvals, discussions };
 }
 
+/** Marks a commit page that disagrees with the merge request it was read alongside. */
+function markCommits(commits: CommitsFacet | Unavailable, mr: Base): CommitsFacet | Unavailable {
+  if (!('items' in commits)) return commits;
+  const head = commits.page === 1 ? commits.items[0]?.id : undefined;
+  return {
+    ...commits,
+    ...(head !== undefined && mr.sha && head !== mr.sha ? { head_moved: true } : {}),
+    ...(mr.prepared_at === null ? { diff_preparing: true } : {}),
+  };
+}
+
 /**
  * The merge request with the facets the caller asked for. Each facet is a separate read, not
  * one snapshot: a facet that fails is marked and the others are still returned. Facets that
@@ -338,18 +349,7 @@ export async function readMergeRequestWithContext(
   ]);
 
   const facets: Record<string, unknown> = {};
-  if (commits !== undefined) {
-    if ('items' in commits) {
-      const head = commits.page === 1 ? commits.items[0]?.id : undefined;
-      facets.commits = {
-        ...commits,
-        ...(head !== undefined && mr.sha && head !== mr.sha ? { head_moved: true } : {}),
-        ...(mr.prepared_at === null ? { diff_preparing: true } : {}),
-      };
-    } else {
-      facets.commits = commits;
-    }
-  }
+  if (commits !== undefined) facets.commits = markCommits(commits, mr);
   if (pipelines !== undefined) facets.pipelines = pipelines;
   if (review !== undefined) facets.review = review;
   return { ...raw, facets };

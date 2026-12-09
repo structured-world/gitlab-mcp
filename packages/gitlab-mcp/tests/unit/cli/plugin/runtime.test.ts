@@ -219,6 +219,19 @@ test('a dependency linked from outside node_modules is rejected', () => {
   expect(() => collectRuntime(root, new Map())).toThrow('linked is not installed in node_modules');
 });
 
+test('a dependency linked to another directory inside node_modules is rejected', () => {
+  // A store layout keeps the package under another path: copied there, nothing answers its name.
+  write('dist/src/plugin/main.js', 'module.exports = {};');
+  write('package.json', JSON.stringify({ version: '1.2.3', dependencies: { linked: '*' } }));
+  dependency('node_modules/.store/linked', 'linked', {}, 'module.exports = {};');
+  symlinkSync(
+    join(root, 'node_modules/.store/linked'),
+    join(root, 'node_modules/linked'),
+    'junction',
+  );
+  expect(() => collectRuntime(root, new Map())).toThrow('linked is linked to another directory');
+});
+
 test('a missing compiled connector prevents packaging', () => {
   // Publishing an archive without its entry point must fail before producing a runtime.
   expect(() => collectRuntime(root, new Map())).toThrow('Build the core package');

@@ -16,18 +16,19 @@ export function collectRuntime(root: string, files: Map<string, Buffer>): void {
   const dependencyDirectory = (
     requireFrom: ReturnType<typeof createRequire>,
     name: string,
-  ): string => {
+  ): { real: string; named: string } => {
     // Package exports need not provide a root entry point (the MCP SDK does not).
     const lookup = requireFrom.resolve.paths(name) ?? [];
-    const packageJson = lookup.map((dir) => join(dir, name, 'package.json')).find(existsSync);
-    if (!packageJson) throw new Error(`Cannot find runtime dependency ${name}`);
-    let dependency = dirname(packageJson);
+    const found = lookup.find((dir) => existsSync(join(dir, name, 'package.json')));
+    if (!found) throw new Error(`Cannot find runtime dependency ${name}`);
+    let dependency = join(found, name);
     while (!existsSync(join(dependency, 'package.json')) || metadata(dependency).name !== name) {
       const next = dirname(dependency);
       if (next === dependency) throw new Error(`Cannot find runtime dependency ${name}`);
       dependency = next;
     }
-    return realpathSync(dependency);
+    // `named` is where the import name points once the node_modules directory itself is resolved.
+    return { real: realpathSync(dependency), named: join(realpathSync(found), name) };
   };
   const copy = (source: string, target: string): void => {
     for (const entry of readdirSync(source, { withFileTypes: true })) {
@@ -55,12 +56,18 @@ export function collectRuntime(root: string, files: Map<string, Buffer>): void {
   const collect = (source: string): void => {
     const requireFrom = createRequire(join(source, 'package.json'));
     for (const name of Object.keys(metadata(source).dependencies ?? {}).sort(compareCodeUnits)) {
-      const dependency = dependencyDirectory(requireFrom, name);
+      const { real: dependency, named } = dependencyDirectory(requireFrom, name);
       if (installed.has(dependency)) continue;
       const level = levels.findIndex((dir) => dependency.startsWith(`${dir}${sep}`));
       if (level < 0)
         throw new Error(
           `Runtime dependency ${name} is not installed in node_modules: ${dependency}`,
+        );
+      // A store layout links the name to a package kept elsewhere, its dependencies beside it;
+      // copied at its real path, nothing in the runtime would answer the name.
+      if (dependency !== named)
+        throw new Error(
+          `Runtime dependency ${name} is linked to another directory: ${named} -> ${dependency}`,
         );
       installed.set(dependency, level);
       collect(dependency);

@@ -25,6 +25,17 @@ export class GraphQLResponseError extends Error {
   }
 }
 
+/** The GraphQL endpoint answered with an HTTP failure; `status` tells denial from outage. */
+export class GraphQLHttpError extends Error {
+  constructor(
+    readonly status: number,
+    statusText: string,
+  ) {
+    super(`GraphQL request failed: ${status} ${statusText}`);
+    this.name = 'GraphQLHttpError';
+  }
+}
+
 export class GraphQLClient {
   private _endpoint: string;
   private defaultHeaders: Record<string, string>;
@@ -92,7 +103,7 @@ export class GraphQLClient {
     });
 
     if (!response.ok) {
-      throw new Error(`GraphQL request failed: ${response.status} ${response.statusText}`);
+      throw new GraphQLHttpError(response.status, response.statusText);
     }
 
     const result = (

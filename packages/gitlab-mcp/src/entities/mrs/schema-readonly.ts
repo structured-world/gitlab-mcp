@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { flexibleBoolean, requiredId, paginationFields, numericId } from '../utils';
+import {
+  flexibleBoolean,
+  requiredId,
+  paginationFields,
+  numericId,
+  GITLAB_DEFAULT_PER_PAGE,
+  GITLAB_MAX_PER_PAGE,
+} from '../utils';
 import { diffLineFilterFields } from '../line-patterns';
 
 // ============================================================================
@@ -152,6 +159,27 @@ const ListMergeRequestsSchema = z
   .passthrough();
 
 // --- Action: get ---
+/** Facets `get` can add to the merge request on request. */
+export const MERGE_REQUEST_FACETS = ['commits', 'pipelines', 'review'] as const;
+
+const facetPageField = (facet: string) =>
+  z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(`Page of ${facet} to return (default: 1); needs '${facet}' in include`);
+const facetPageSizeField = (facet: string) =>
+  z
+    .number()
+    .int()
+    .min(1)
+    .max(GITLAB_MAX_PER_PAGE)
+    .optional()
+    .describe(
+      `Number of ${facet} per page (default: ${GITLAB_DEFAULT_PER_PAGE}, max: ${GITLAB_MAX_PER_PAGE}); needs '${facet}' in include`,
+    );
+
 // Note: .passthrough() preserves unknown fields for superRefine validation
 const GetMergeRequestByIidSchema = z
   .object({
@@ -163,6 +191,17 @@ const GetMergeRequestByIidSchema = z
     branch_name: z.string().optional().describe('Find MR by its source branch name'),
     include_diverged_commits_count: includeDivergedCommitsCountField,
     include_rebase_in_progress: includeRebaseInProgressField,
+    include: z
+      .array(z.enum(MERGE_REQUEST_FACETS))
+      .min(1)
+      .optional()
+      .describe(
+        "Facets returned under 'facets' besides the MR: commits (a page of the MR's own commits), pipelines (a page of the MR's pipelines, each with its project), review (reviewers with their review state, approvals, resolvable and resolved discussion counts). Default: the MR only.",
+      ),
+    commits_page: facetPageField('commits'),
+    commits_per_page: facetPageSizeField('commits'),
+    pipelines_page: facetPageField('pipelines'),
+    pipelines_per_page: facetPageSizeField('pipelines'),
   })
   .passthrough();
 
@@ -331,6 +370,14 @@ const getOnlyFields = ['merge_request_iid', 'branch_name'];
 const versionOnlyFields = ['version_id'];
 const diffsOnlyFields = ['exclude_patterns', 'exclude_lockfiles', 'exclude_generated'];
 const conflictsOnlyFields = ['file_path', 'context_lines'];
+/** Paging fields of each facet; each one needs its facet in include. */
+const facetPagingFields: Record<string, (typeof MERGE_REQUEST_FACETS)[number]> = {
+  commits_page: 'commits',
+  commits_per_page: 'commits',
+  pipelines_page: 'pipelines',
+  pipelines_per_page: 'pipelines',
+};
+const facetFields = ['include', ...Object.keys(facetPagingFields)];
 const diffLineFields = Object.keys(diffLineFilterFields);
 // Fields from get/diffs actions that are invalid for versions/version actions
 // - branch_name: get-only
@@ -437,6 +484,29 @@ export const BrowseMergeRequestsSchema = BrowseMergeRequestsBaseSchema.refine(
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: `'${field}' is only valid for 'diffs' action`,
+          path: [field],
+        });
+      }
+    }
+  }
+
+  if (data.action !== 'get') {
+    for (const field of facetFields) {
+      if (field in input && input[field] !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `'${field}' is only valid for 'get' action`,
+          path: [field],
+        });
+      }
+    }
+  } else {
+    // A page of a facet that was not asked for would be silently ignored.
+    for (const [field, facet] of Object.entries(facetPagingFields)) {
+      if (input[field] !== undefined && !data.include?.includes(facet)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `'${field}' needs '${facet}' in include`,
           path: [field],
         });
       }

@@ -18,6 +18,7 @@ import { ToolRegistry, EnhancedToolDefinition } from '../../types';
 import { assertActionAllowed } from '../utils';
 import { diffLineFilter, parseDiffFiles, searchDiffLines } from '../diff-lines';
 import { CONFLICTS_MIN_VERSION, readMergeRequestConflicts } from './conflicts';
+import { readMergeRequestWithContext } from './context';
 import { flattenPositionToFormFields } from './position-fields';
 import { submitReview } from './review';
 import { createDraftNote, DRAFT_POSITION_MIN_VERSION, updateDraftNote } from './draft-notes';
@@ -158,7 +159,7 @@ export const mrsToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinit
       name: 'browse_merge_requests',
       projectableActions: ['list', 'closing_issues', 'diffs', 'compare', 'versions'],
       description:
-        "Find and inspect merge requests. Actions: list (filter by state/author/reviewer/labels/branch), get (MR details by IID or source branch), closing_issues (one page of native issues that close on merge), diffs (file-level changes with inline suggestions), conflicts (GitLab's conflict status and the conflicting files' marker regions of an MR that cannot merge; read-only), compare (diff between any two refs); diffs and compare take line_patterns to return only matching changed lines with positions for comments, versions (list diff versions from pushes), version (get specific version with diffs). Related: manage_merge_request to create/update/merge.",
+        "Find and inspect merge requests. Actions: list (filter by state/author/reviewer/labels/branch), get (MR details by IID or source branch; include adds MR-scoped commit and pipeline pages and a review summary of reviewer states, approvals and discussion counts, each marked when it could not be read), closing_issues (one page of native issues that close on merge), diffs (file-level changes with inline suggestions), conflicts (GitLab's conflict status and the conflicting files' marker regions of an MR that cannot merge; read-only), compare (diff between any two refs); diffs and compare take line_patterns to return only matching changed lines with positions for comments, versions (list diff versions from pushes), version (get specific version with diffs). Related: manage_merge_request to create/update/merge.",
       inputSchema: z.toJSONSchema(BrowseMergeRequestsSchema),
       requirements: {
         default: { tier: 'free' },
@@ -203,26 +204,32 @@ export const mrsToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefinit
             if (input.include_rebase_in_progress !== undefined)
               query.include_rebase_in_progress = input.include_rebase_in_progress;
 
-            if (merge_request_iid) {
-              return gitlab.get(
-                `projects/${normalizeProjectId(project_id)}/merge_requests/${encodeApiSegment(merge_request_iid)}`,
-                Object.keys(query).length > 0 ? { query } : undefined,
-              );
-            } else /* istanbul ignore else -- the schema requires merge_request_iid or branch_name */ if (
-              branch_name
-            ) {
-              const result = await gitlab.get<unknown[]>(
-                `projects/${normalizeProjectId(project_id)}/merge_requests`,
-                { query: { source_branch: branch_name, ...query } },
-              );
+            const readBase = async (): Promise<unknown> => {
+              if (merge_request_iid) {
+                return gitlab.get(
+                  `projects/${normalizeProjectId(project_id)}/merge_requests/${encodeApiSegment(merge_request_iid)}`,
+                  Object.keys(query).length > 0 ? { query } : undefined,
+                );
+              } else /* istanbul ignore else -- the schema requires merge_request_iid or branch_name */ if (
+                branch_name
+              ) {
+                const result = await gitlab.get<unknown[]>(
+                  `projects/${normalizeProjectId(project_id)}/merge_requests`,
+                  { query: { source_branch: branch_name, ...query } },
+                );
 
-              if (Array.isArray(result) && result.length > 0) {
-                return result[0];
+                if (Array.isArray(result) && result.length > 0) {
+                  return result[0];
+                }
+                throw new Error('No merge request found for branch');
               }
-              throw new Error('No merge request found for branch');
-            }
-            /* istanbul ignore next -- unreachable: schema validation ensures merge_request_iid or branch_name */
-            throw new Error('Either merge_request_iid or branch_name must be provided');
+              /* istanbul ignore next -- unreachable: schema validation ensures merge_request_iid or branch_name */
+              throw new Error('Either merge_request_iid or branch_name must be provided');
+            };
+
+            // Without facets the result stays GitLab's merge request, read in one call.
+            if (input.include === undefined) return readBase();
+            return readMergeRequestWithContext({ ...input, include: input.include }, readBase);
           }
 
           case 'closing_issues': {

@@ -17,7 +17,13 @@ const Page = <T extends z.ZodTypeAny>(item: T) =>
 const Facets = z.object({
   sha: z.string(),
   facets: z.object({
-    commits: Page(Commit).optional(),
+    // The markers are declared so parsing keeps them for the absence checks.
+    commits: Page(Commit)
+      .extend({
+        head_moved: z.literal(true).optional(),
+        diff_preparing: z.literal(true).optional(),
+      })
+      .optional(),
     pipelines: Page(
       z.object({ id: z.number(), project_id: z.number(), sha: z.string(), web_url: z.string() }),
     ).optional(),
@@ -155,18 +161,25 @@ describe('browse_merge_requests get facets - GitLab integration', () => {
     await waitForPrepared(helper, targetPath, mergeRequest.iid);
   }, 180000);
 
+  // Both cleanup steps are attempted; every failure is reported once both have run.
   afterAll(async () => {
+    const failures: unknown[] = [];
     if (mergeRequest !== undefined) {
-      await helper.executeTool('manage_merge_request', {
-        action: 'update',
-        project_id: targetPath,
-        merge_request_iid: mergeRequest.iid,
-        state_event: 'close',
-      });
+      await helper
+        .executeTool('manage_merge_request', {
+          action: 'update',
+          project_id: targetPath,
+          merge_request_iid: mergeRequest.iid,
+          state_event: 'close',
+        })
+        .catch((error: unknown) => failures.push(error));
     }
     if (fork !== undefined) {
-      await helper.executeTool('manage_project', { action: 'delete', project_id: String(fork.id) });
+      await helper
+        .executeTool('manage_project', { action: 'delete', project_id: String(fork.id) })
+        .catch((error: unknown) => failures.push(error));
     }
+    if (failures.length > 0) throw new AggregateError(failures, 'Cleanup failed');
   }, 60000);
 
   const getMr = (args: Record<string, unknown>) =>

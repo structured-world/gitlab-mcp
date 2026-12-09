@@ -206,6 +206,21 @@ describe('GraphQLClient', () => {
       );
     });
 
+    // Callers tell a denial (403/404) from an outage by the HTTP status, not by parsing text.
+    it('carries the HTTP status of a failed response', async () => {
+      mockEnhancedFetch.mockResolvedValue({
+        ok: false,
+        status: 403,
+        statusText: 'Forbidden',
+      } as any);
+
+      await expect(client.request(testQuery, { id: 'test' })).rejects.toMatchObject({
+        name: 'GraphQLHttpError',
+        status: 403,
+        message: 'GraphQL request failed: 403 Forbidden',
+      });
+    });
+
     it('should throw error when GraphQL errors are present', async () => {
       const mockResponse = {
         ok: true,

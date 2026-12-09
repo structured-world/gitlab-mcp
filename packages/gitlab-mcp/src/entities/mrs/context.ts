@@ -7,6 +7,7 @@ import { normalizeProjectId } from '../../utils/projectIdentifier';
 import { encodeApiSegment } from '../../utils/api-path';
 import { graphqlConfirms } from '../instance-version';
 import { MERGE_REQUEST_DISCUSSION_COUNTS } from '../../graphql/mergeRequestDiscussionCounts';
+import { GraphQLHttpError } from '../../graphql/client';
 import { GITLAB_DEFAULT_PER_PAGE } from '../utils';
 import type { MERGE_REQUEST_FACETS } from './schema-readonly';
 
@@ -135,7 +136,7 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
 /** GitLab hides what the caller may not read behind 403 or 404. */
 function unavailable(error: unknown): Unavailable {
   const message = error instanceof Error ? error.message : String(error);
-  if (error instanceof GitLabApiError) {
+  if (error instanceof GitLabApiError || error instanceof GraphQLHttpError) {
     const denied = error.status === 403 || error.status === 404;
     return { unavailable: denied ? 'denied' : 'failed', http_status: error.status, message };
   }

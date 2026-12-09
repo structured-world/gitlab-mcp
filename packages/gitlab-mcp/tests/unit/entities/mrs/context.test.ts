@@ -5,6 +5,7 @@ import { graphqlConfirms } from '../../../../src/entities/instance-version';
 import { runInCallScope } from '../../../../src/configuration/call-scope';
 import { ScopeEnforcer } from '../../../../src/profiles/scope-enforcer';
 import { MERGE_REQUEST_DISCUSSION_COUNTS } from '../../../../src/graphql/mergeRequestDiscussionCounts';
+import { GraphQLHttpError } from '../../../../src/graphql/client';
 import { installFetchMock, mockEnhancedFetch } from '../../helpers/fetch-mock';
 
 const mockClient = { request: jest.fn() };
@@ -406,6 +407,21 @@ describe('browse_merge_requests get with facets', () => {
     expect(result.facets.review.discussions).toEqual({
       unavailable: 'failed',
       message: 'GitLab did not return discussion counts',
+    });
+  });
+
+  // A discussion-count query GitLab refuses with 403 is a denial, like a refused REST read,
+  // and keeps its HTTP status.
+  it('marks discussion counts refused over GraphQL as denied with the status', async () => {
+    serve(fullRoutes());
+    mockClient.request.mockRejectedValue(new GraphQLHttpError(403, 'Forbidden'));
+
+    const result = await get({ include: ['review'] });
+
+    expect(result.facets.review.discussions).toEqual({
+      unavailable: 'denied',
+      http_status: 403,
+      message: 'GraphQL request failed: 403 Forbidden',
     });
   });
 

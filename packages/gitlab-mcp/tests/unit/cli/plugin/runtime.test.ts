@@ -141,6 +141,84 @@ test('a dependency cycle with a conflicting version at every step is packaged fi
   expectSourceResolution(source, ['x']);
 });
 
+test('a dependency is not hoisted above a nearer installed conflicting version', () => {
+  // c@1 sits below d@2 and needs d@1: a d@1 in the shared slot would stay shadowed by the d@2
+  // above c@1, so c@1 would load d@2.
+  expectSourceResolution(
+    {
+      'b@1': { path: 'node_modules/b', dependencies: { d: '2' } },
+      'd@1': { path: 'node_modules/d', dependencies: {} },
+      'c@1': { path: 'node_modules/c', dependencies: { d: '1' } },
+      'd@2': { path: 'node_modules/b/node_modules/d', dependencies: { a: '1', c: '1' } },
+      'a@1': { path: 'node_modules/b/node_modules/a', dependencies: { c: '2' } },
+      'c@2': { path: 'node_modules/b/node_modules/a/node_modules/c', dependencies: {} },
+    },
+    ['b', 'd'],
+  );
+});
+
+test('a cycle whose members are shadowed by later placements is packaged finitely', () => {
+  // Every fresh copy of c@1 nests its own d@2, which shadows the shared d@1 that b@2 needs;
+  // placing packages anew wherever their source version is shadowed repeats the cycle forever.
+  expectSourceResolution(
+    {
+      'a@1': { path: 'node_modules/a', dependencies: { b: '1', c: '2' } },
+      'b@1': { path: 'node_modules/b', dependencies: { a: '2' } },
+      'c@1': { path: 'node_modules/c', dependencies: { a: '1', d: '2' } },
+      'd@1': { path: 'node_modules/d', dependencies: { b: '1' } },
+      'a@2': { path: 'node_modules/b/node_modules/a', dependencies: { c: '1' } },
+      'c@2': { path: 'node_modules/a/node_modules/c', dependencies: { b: '2' } },
+      'b@2': { path: 'node_modules/a/node_modules/c/node_modules/b', dependencies: { d: '1' } },
+      'd@2': { path: 'node_modules/c/node_modules/d', dependencies: {} },
+    },
+    ['a', 'c'],
+  );
+});
+
+test('a version nested under the package keeps resolving beside the hoisted one', () => {
+  // A workspace (or an npm installation) keeps the package's own x@2 in its node_modules while
+  // the shared x@1 that a needs is hoisted above it: both names land at the same relative path.
+  write(
+    'packages/core/package.json',
+    JSON.stringify({ version: '1.2.3', dependencies: { a: '*', x: '*' } }),
+  );
+  write(
+    'packages/core/dist/src/plugin/main.js',
+    "module.exports = [require('a/value'), require('x/value')];",
+  );
+  dependency('packages/core/node_modules/x', 'x', {}, "module.exports = 'own';");
+  dependency('node_modules/a', 'a', { x: '*' }, "module.exports = require('x/value');");
+  dependency('node_modules/x', 'x', {}, "module.exports = 'hoisted';");
+  const files = new Map<string, Buffer>();
+  collectRuntime(join(root, 'packages/core'), files);
+  for (const [path, bytes] of files) write(`exported/${path}`, bytes.toString());
+  const requireRuntime = createRequire(join(root, 'exported/runtime/package.json'));
+  expect(requireRuntime('./src/plugin/main.js')).toEqual(['hoisted', 'own']);
+});
+
+test('dependencies spread over more node_modules levels than the runtime has are rejected', () => {
+  // Only the package's own level and one shared level fit the runtime's lookup path.
+  write(
+    'a/b/package.json',
+    JSON.stringify({ version: '1.2.3', dependencies: { x: '*', y: '*', z: '*' } }),
+  );
+  write('a/b/dist/src/plugin/main.js', 'module.exports = {};');
+  dependency('a/b/node_modules/x', 'x', {}, 'module.exports = {};');
+  dependency('a/node_modules/y', 'y', {}, 'module.exports = {};');
+  dependency('node_modules/z', 'z', {}, 'module.exports = {};');
+  expect(() => collectRuntime(join(root, 'a/b'), new Map())).toThrow('span 3 node_modules levels');
+});
+
+test('a dependency linked from outside node_modules is rejected', () => {
+  // Its installed position, which the runtime reproduces, is not below any node_modules level.
+  write('dist/src/plugin/main.js', 'module.exports = {};');
+  write('package.json', JSON.stringify({ version: '1.2.3', dependencies: { linked: '*' } }));
+  dependency('packages/linked', 'linked', {}, 'module.exports = {};');
+  mkdirSync(join(root, 'node_modules'));
+  symlinkSync(join(root, 'packages/linked'), join(root, 'node_modules/linked'), 'junction');
+  expect(() => collectRuntime(root, new Map())).toThrow('linked is not installed in node_modules');
+});
+
 test('a missing compiled connector prevents packaging', () => {
   // Publishing an archive without its entry point must fail before producing a runtime.
   expect(() => collectRuntime(root, new Map())).toThrow('Build the core package');

@@ -304,9 +304,9 @@ Create, update, or manage GitLab projects. Actions: create (new project with set
 | `path` | string | No | Project path in URLs. Defaults to the name lowercased with other characters replaced by hyphens. |
 | `request_access_enabled` | boolean | No | Allow access requests. |
 | `snippets_enabled` | boolean | No | Enable code snippets. |
-| `template_group_id` | integer | No | Premium+: ID of the group holding the group-level custom template projects. Needs template_project_id; the new project must be inside the parent of that group. |
+| `template_group_id` | string | No | Premium+: ID of the group holding the group-level custom template projects. Needs template_project_id; the new project must be inside the parent of that group. |
 | `template_name` | string | No | Built-in project template to create the project from, such as 'rails', 'express' or 'hugo'. Not combined with template_project_id. |
-| `template_project_id` | integer | No | Premium+: ID of the custom project template (an instance-level template, or a group-level one with template_group_id) to create the project from. |
+| `template_project_id` | string | No | Premium+: ID of the custom project template (an instance-level template, or a group-level one with template_group_id) to create the project from. |
 | `visibility` | string | No | Project visibility level. |
 | `wiki_enabled` | boolean | No | Enable project wiki. |
 

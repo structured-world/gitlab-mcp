@@ -232,6 +232,25 @@ test('a dependency linked to another directory inside node_modules is rejected',
   expect(() => collectRuntime(root, new Map())).toThrow('linked is linked to another directory');
 });
 
+test('a link to a dependency collected earlier is rejected as well', () => {
+  // alpha is collected first at its real path; beta then reaches the same directory through a
+  // link, which its packaged copy (without nested node_modules) cannot reproduce.
+  write('dist/src/plugin/main.js', 'module.exports = {};');
+  write(
+    'package.json',
+    JSON.stringify({ version: '1.2.3', dependencies: { alpha: '*', beta: '*' } }),
+  );
+  dependency('node_modules/alpha', 'alpha', {}, 'module.exports = {};');
+  dependency('node_modules/beta', 'beta', { alpha: '*' }, 'module.exports = {};');
+  mkdirSync(join(root, 'node_modules/beta/node_modules'));
+  symlinkSync(
+    join(root, 'node_modules/alpha'),
+    join(root, 'node_modules/beta/node_modules/alpha'),
+    'junction',
+  );
+  expect(() => collectRuntime(root, new Map())).toThrow('alpha is linked to another directory');
+});
+
 test('a missing compiled connector prevents packaging', () => {
   // Publishing an archive without its entry point must fail before producing a runtime.
   expect(() => collectRuntime(root, new Map())).toThrow('Build the core package');

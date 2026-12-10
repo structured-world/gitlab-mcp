@@ -57,7 +57,8 @@ export function collectRuntime(root: string, files: Map<string, Buffer>): void {
     const requireFrom = createRequire(join(source, 'package.json'));
     for (const name of Object.keys(metadata(source).dependencies ?? {}).sort(compareCodeUnits)) {
       const { real: dependency, named } = dependencyDirectory(requireFrom, name);
-      if (installed.has(dependency)) continue;
+      // Both checks run on every visit: the way a package is reached must be reproducible even
+      // when the package itself was already collected through another path.
       const level = levels.findIndex((dir) => dependency.startsWith(`${dir}${sep}`));
       if (level < 0)
         throw new Error(
@@ -69,6 +70,7 @@ export function collectRuntime(root: string, files: Map<string, Buffer>): void {
         throw new Error(
           `Runtime dependency ${name} is linked to another directory: ${named} -> ${dependency}`,
         );
+      if (installed.has(dependency)) continue;
       installed.set(dependency, level);
       collect(dependency);
     }

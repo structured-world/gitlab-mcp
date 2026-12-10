@@ -111,7 +111,12 @@ jobs:
           PR_BRANCH: ${{ steps.relpr.outputs.branch }}
         run: |
           VERSION="$(gh api "repos/${{ github.repository }}/contents/packages/gitlab-mcp/package.json?ref=${PR_BRANCH}" --jq '.content' | base64 -d | jq -r .version)"
-          gh pr edit "$PR_NUMBER" --title "chore: release ${VERSION}"
+          TITLE="chore: release ${VERSION}"
+          # Each edit is a rename event and a pull_request "edited" trigger; skip it
+          # when release-please left the title as it should be.
+          if [ "$(gh pr view "$PR_NUMBER" --json title --jq .title)" != "$TITLE" ]; then
+            gh pr edit "$PR_NUMBER" --title "$TITLE"
+          fi
 
   # Job 2: Post-release — update artifacts, publish everywhere
   post-release:

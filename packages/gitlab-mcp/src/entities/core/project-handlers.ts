@@ -227,61 +227,199 @@ export async function browseNamespaces(args: unknown): Promise<unknown> {
   };
 }
 
-async function resolveNamespace(
-  namespace: string | undefined,
-): Promise<{ id: string; full_path: string } | null> {
-  if (!namespace) return null;
+const GitLabId = z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]);
+const CurrentUserSchema = z.object({ username: z.string().min(1) });
+const NamespaceSchema = z.object({ id: GitLabId, full_path: z.string().min(1) });
+const ExistingProjectSchema = z.object({ id: GitLabId });
+const RefusalSchema = z.object({ message: z.unknown(), error: z.unknown() }).partial();
+/** Only the fields the create reads are checked; every other project field is returned as is. */
+const CreatedProjectSchema = z.looseObject({
+  id: GitLabId,
+  path_with_namespace: z.string().optional(),
+  import_status: z.string().optional(),
+  import_error: z.string().nullable().optional(),
+});
+
+function gitlabResponse<T>(schema: z.ZodType<T>, data: unknown, what: string): T {
+  const parsed = schema.safeParse(data);
+  if (!parsed.success)
+    throw new Error(`Unexpected GitLab response for ${what}: ${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
+
+/** Decodes and validates a GitLab answer; a body that is not JSON is reported like a wrong one. */
+async function readGitlabResponse<T>(
+  schema: z.ZodType<T>,
+  response: Response,
+  what: string,
+): Promise<T> {
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw new Error(`Unexpected GitLab response for ${what}: ${String(error)}`, { cause: error });
+  }
+  return gitlabResponse(schema, data, what);
+}
+
+/** Where a new project goes: a named namespace, or the caller's own, named after the username. */
+interface Destination {
+  id?: string;
+  fullPath: string;
+  label: string;
+}
+
+async function resolveDestination(namespace: string | undefined): Promise<Destination> {
+  if (!namespace) {
+    const user = gitlabResponse(
+      CurrentUserSchema,
+      await entityJson(`${getGitLabBaseUrl()}/api/v4/user`),
+      'the current user',
+    );
+    return { fullPath: user.username, label: user.username };
+  }
   const response = await enhancedFetch(
     `${getGitLabBaseUrl()}/api/v4/namespaces/${encodeURIComponent(namespace)}`,
   );
   if (!response.ok) throw new Error(`Namespace '${namespace}' not found or not accessible`);
-  return (await response.json()) as { id: string; full_path: string };
+  const resolved = await readGitlabResponse(NamespaceSchema, response, `namespace '${namespace}'`);
+  return {
+    id: String(resolved.id),
+    fullPath: resolved.full_path,
+    label: `${namespace} -> ${resolved.id}`,
+  };
+}
+
+/** The template a create names: built-in by name, or custom by project ID. */
+type TemplateChoice = { builtIn: string } | { customProjectId: string; groupId?: string };
+
+/**
+ * Refuses option combinations GitLab would reject or silently reinterpret, before anything is
+ * sent. GitLab drops use_custom_template where custom templates are unlicensed and then reads
+ * the request as a built-in template or a blank project, so a custom template on Free is
+ * refused here (ee/app/services/ee/projects/create_from_template_service.rb).
+ */
+function templateChoice(input: ProjectCreate): TemplateChoice | undefined {
+  if (input.template_name !== undefined && input.template_project_id !== undefined)
+    throw new Error(
+      'template_name and template_project_id cannot be combined; choose one template',
+    );
+  if (input.template_group_id !== undefined && input.template_project_id === undefined)
+    throw new Error('template_group_id needs template_project_id, the custom template to use');
+  let choice: TemplateChoice;
+  if (input.template_project_id !== undefined)
+    choice = { customProjectId: input.template_project_id, groupId: input.template_group_id };
+  else if (input.template_name !== undefined) choice = { builtIn: input.template_name };
+  else return undefined;
+  if (input.initialize_with_readme)
+    throw new Error(
+      'initialize_with_readme cannot be combined with a template; the template provides the repository',
+    );
+  if ('customProjectId' in choice && currentInstance()?.tier === 'free')
+    throw new Error('Custom project templates need GitLab Premium or Ultimate');
+  return choice;
 }
 
 function projectCreateBody(
   input: ProjectCreate,
-  namespaceId: string | undefined,
-  generatedPath: string,
+  destination: Destination,
+  path: string,
+  template: TemplateChoice | undefined,
 ): URLSearchParams {
   const body = new URLSearchParams();
   body.set('name', input.name);
-  body.set('path', generatedPath);
-  if (namespaceId) body.set('namespace_id', namespaceId);
+  body.set('path', path);
+  if (destination.id) body.set('namespace_id', destination.id);
   // initialize_with_readme is truthy-only and uses the literal "true", not String(value).
   if (input.description) body.set('description', input.description);
   if (input.visibility) body.set('visibility', input.visibility);
   if (input.initialize_with_readme) body.set('initialize_with_readme', 'true');
+  if (template && 'builtIn' in template) body.set('template_name', template.builtIn);
+  if (template && 'customProjectId' in template) {
+    body.set('use_custom_template', 'true');
+    body.set('template_project_id', template.customProjectId);
+    if (template.groupId !== undefined)
+      body.set('group_with_project_templates_id', template.groupId);
+  }
   appendParameters(body, input, PROJECT_CREATE_FIELDS);
   return body;
 }
 
+/** GitLab's own reason for refusing a request, such as an unknown or disabled template. */
+async function refusal(response: Response): Promise<Error> {
+  const text = await response.text().catch(() => '');
+  let reason = text;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Not JSON: the raw body is the reason.
+  }
+  const parsed = RefusalSchema.safeParse(body);
+  const detail = parsed.success ? (parsed.data.message ?? parsed.data.error) : undefined;
+  if (detail !== undefined) reason = typeof detail === 'string' ? detail : JSON.stringify(detail);
+  const status = `GitLab API error: ${response.status} ${response.statusText}`;
+  return new Error(reason ? `${status}: ${reason}` : status);
+}
+
+/**
+ * The state of the repository content. A template is imported in the background
+ * (ProjectImportState: none, scheduled, started, finished, failed, canceled), so its project
+ * exists before its content does.
+ */
+function provisioning(
+  project: z.infer<typeof CreatedProjectSchema>,
+  templated: boolean,
+): Record<string, unknown> {
+  if (!templated) return { state: 'ready' };
+  const status = project.import_status;
+  if (status === 'finished') return { state: 'ready', import_status: status };
+  if (status === 'failed' || status === 'canceled')
+    return { state: 'failed', import_status: status, import_error: project.import_error ?? null };
+  return { state: 'importing', import_status: status };
+}
+
 async function createProject(input: ProjectCreate): Promise<unknown> {
-  const resolved = await resolveNamespace(input.namespace);
-  const namespaceId = resolved ? String(resolved.id) : undefined;
-  const projectPath = `${resolved ? resolved.full_path : 'current-user'}/${input.name}`;
+  const template = templateChoice(input);
+  const destination = await resolveDestination(input.namespace);
+  const path =
+    input.path ??
+    input.name
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+  const fullPath = `${destination.fullPath}/${path}`;
   const existing = await enhancedFetch(
-    `${getGitLabBaseUrl()}/api/v4/projects/${encodeURIComponent(projectPath)}`,
+    `${getGitLabBaseUrl()}/api/v4/projects/${encodeURIComponent(fullPath)}`,
   );
   if (existing.ok) {
-    const project = (await existing.json()) as { id: string };
-    throw new Error(`Project '${projectPath}' already exists (ID: ${project.id}).`);
+    const project = await readGitlabResponse(ExistingProjectSchema, existing, fullPath);
+    throw new Error(`Project '${fullPath}' already exists (ID: ${project.id}).`);
   }
-  const generatedPath = input.name
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-  const body = projectCreateBody(input, namespaceId, generatedPath);
-  const project = (await entityJson(
+  // POST is never retried (enhancedFetch retries only idempotent methods): a create whose
+  // answer was lost must be checked at fullPath, not sent again.
+  const response = await enhancedFetch(
     `${getGitLabBaseUrl()}/api/v4/projects`,
-    formRequest('POST', body),
-  )) as Record<string, unknown>;
+    formRequest('POST', projectCreateBody(input, destination, path, template)),
+  );
+  if (!response.ok) throw await refusal(response);
+  // The project exists from here on, so a response that cannot be read names where it went.
+  const project = await readGitlabResponse(
+    CreatedProjectSchema,
+    response,
+    `the project created at '${fullPath}'`,
+  );
+  // A project from a template always has an import; none means GitLab created a blank one.
+  if (template && (project.import_status === undefined || project.import_status === 'none')) {
+    throw new Error(
+      `Project '${project.path_with_namespace ?? fullPath}' (ID: ${project.id}) was created without the requested template: GitLab did not import it. Delete the project or fill it another way.`,
+    );
+  }
   return {
     ...project,
-    validation: {
-      namespace_resolved: input.namespace ? `${input.namespace} -> ${namespaceId}` : 'current-user',
-      generated_path: generatedPath,
-    },
+    validation: { namespace_resolved: destination.label, path },
+    provisioning: provisioning(project, template !== undefined),
   };
 }
 

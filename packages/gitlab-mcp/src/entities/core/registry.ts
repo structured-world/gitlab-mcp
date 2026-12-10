@@ -531,11 +531,13 @@ export const coreToolRegistry: ToolRegistry = new Map<string, EnhancedToolDefini
     {
       name: 'manage_project',
       description:
-        'Create, update, or manage GitLab projects. Actions: create (new project with settings), fork (copy existing project), update (modify settings, including GitLab Duo settings such as automatic Duo code review; any Duo setting GitLab could not apply is listed in not_applied with what it requires), delete (remove permanently), restore (recover a soft-deleted project before purge), archive/unarchive (toggle read-only), transfer (move to different namespace). Related: browse_projects for discovery, including include_deleted to find restorable projects.',
+        'Create, update, or manage GitLab projects. Actions: create (new project with settings, blank or from a built-in or custom project template, reporting whether the template import is still running), fork (copy existing project), update (modify settings, including GitLab Duo settings such as automatic Duo code review; any Duo setting GitLab could not apply is listed in not_applied with what it requires), delete (remove permanently), restore (recover a soft-deleted project before purge), archive/unarchive (toggle read-only), transfer (move to different namespace). Related: browse_projects for discovery, including include_deleted to find restorable projects.',
       inputSchema: z.toJSONSchema(ManageProjectSchema),
       requirements: {
         default: { tier: 'free' },
         parameters: {
+          template_project_id: { tier: 'premium' },
+          template_group_id: { tier: 'premium' },
           issues_template: { tier: 'premium' },
           merge_requests_template: { tier: 'premium' },
           merge_pipelines_enabled: { tier: 'premium' },

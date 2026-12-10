@@ -668,7 +668,8 @@ describe('Core Registry', () => {
 
     describe('manage_project Handler', () => {
       it('should create repository with action: create', async () => {
-        // Mock namespace check (doesn't exist)
+        // The caller's own namespace, then the free project path
+        mockEnhancedFetch.mockResolvedValueOnce(okJson({ username: 'alice' }));
         mockEnhancedFetch.mockResolvedValueOnce({
           ok: false,
           status: 404,
@@ -693,7 +694,7 @@ describe('Core Registry', () => {
           visibility: 'private',
         });
 
-        expect(mockEnhancedFetch).toHaveBeenCalledTimes(2);
+        expect(mockEnhancedFetch).toHaveBeenCalledTimes(3);
         expect(result).toMatchObject({
           id: 1000,
           name: 'new-repo',
@@ -2356,7 +2357,8 @@ describe('Core Registry', () => {
 
       it('should create repository with all optional feature flags', async () => {
         // Test: Create with all feature flags enabled
-        // Mock namespace check (doesn't exist for current user)
+        // The caller's own namespace, then the free project path
+        mockEnhancedFetch.mockResolvedValueOnce(okJson({ username: 'alice' }));
         mockEnhancedFetch.mockResolvedValueOnce({
           ok: false,
           status: 404,
@@ -2387,8 +2389,8 @@ describe('Core Registry', () => {
           only_allow_merge_if_all_discussions_are_resolved: true,
         });
 
-        // Second call is the project creation
-        const calledBody = (mockEnhancedFetch.mock.calls[1][1] as { body: string }).body;
+        // Third call is the project creation
+        const calledBody = (mockEnhancedFetch.mock.calls[2][1] as { body: string }).body;
         expect(calledBody).toContain('issues_enabled=true');
         expect(calledBody).toContain('merge_requests_enabled=true');
         expect(calledBody).toContain('jobs_enabled=true');

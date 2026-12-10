@@ -9,10 +9,10 @@
 # ============================================================================
 # DEPENDENCIES STAGE - Install all dependencies (workspace-aware)
 # ============================================================================
-FROM node:22-alpine AS dependencies
+FROM node:24-alpine AS dependencies
 
-# Enable Corepack and prepare Yarn
-RUN corepack enable && corepack prepare yarn@4.13.0 --activate
+# Enable Corepack; Yarn comes from packageManager and the checked-in yarnPath release
+RUN corepack enable
 
 # Set working directory
 WORKDIR /app
@@ -21,7 +21,6 @@ WORKDIR /app
 # each package's package.json, so the install layer is reused unless deps change.
 COPY package.json yarn.lock .yarnrc.yml ./
 COPY .yarn/releases/ .yarn/releases/
-COPY .yarn/patches/ .yarn/patches/
 COPY packages/gitlab-mcp/package.json ./packages/gitlab-mcp/package.json
 COPY packages/gitlab-mcp-db/package.json ./packages/gitlab-mcp-db/package.json
 
@@ -33,10 +32,10 @@ RUN --mount=type=cache,target=/root/.yarn/berry/cache \
 # ============================================================================
 # BUILD STAGE - Build the core package only
 # ============================================================================
-FROM node:22-alpine AS builder
+FROM node:24-alpine AS builder
 
-# Enable Corepack and prepare Yarn (same version)
-RUN corepack enable && corepack prepare yarn@4.13.0 --activate
+# Enable Corepack (same Yarn release as the dependencies stage)
+RUN corepack enable
 
 # Set working directory
 WORKDIR /app
@@ -56,10 +55,10 @@ RUN yarn workspace @structured-world/gitlab-mcp build
 # ============================================================================
 # PRODUCTION DEPENDENCIES STAGE - Install only production dependencies
 # ============================================================================
-FROM node:22-alpine AS production-deps
+FROM node:24-alpine AS production-deps
 
-# Enable Corepack and prepare Yarn (same version)
-RUN corepack enable && corepack prepare yarn@4.13.0 --activate
+# Enable Corepack (same Yarn release as the dependencies stage)
+RUN corepack enable
 
 # Set working directory
 WORKDIR /app
@@ -80,7 +79,7 @@ RUN --mount=type=cache,target=/root/.yarn/berry/cache \
 # ============================================================================
 # RUNTIME STAGE
 # ============================================================================
-FROM node:22-alpine AS runtime
+FROM node:24-alpine AS runtime
 
 # Install runtime dependencies
 RUN apk add --no-cache \

@@ -17,10 +17,10 @@ ARG CORE_IMAGE=ghcr.io/structured-world/gitlab-mcp:latest
 # ============================================================================
 # DB BUILD STAGE - Build the db package and resolve its production deps
 # ============================================================================
-FROM node:22-alpine AS db-builder
+FROM node:24-alpine AS db-builder
 
-# Enable Corepack and prepare Yarn
-RUN corepack enable && corepack prepare yarn@4.13.0 --activate
+# Enable Corepack; Yarn comes from packageManager and the checked-in yarnPath release
+RUN corepack enable
 
 # Set working directory
 WORKDIR /app
@@ -28,7 +28,6 @@ WORKDIR /app
 # Copy workspace manifests for a cache-friendly install
 COPY package.json yarn.lock .yarnrc.yml nx.json ./
 COPY .yarn/releases/ .yarn/releases/
-COPY .yarn/patches/ .yarn/patches/
 COPY packages/gitlab-mcp/package.json ./packages/gitlab-mcp/package.json
 COPY packages/gitlab-mcp-db/package.json ./packages/gitlab-mcp-db/package.json
 

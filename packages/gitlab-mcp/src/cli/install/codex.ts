@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { sync as spawnSync } from 'cross-spawn';
+import { spawnSync } from 'cross-spawn';
 import { parse as parseToml } from 'smol-toml';
 import { BackupResult, InstallResult } from './types';
 import { isRemoteServerConfig, McpServerConfig } from '../init/types';

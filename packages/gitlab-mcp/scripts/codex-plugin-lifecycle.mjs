@@ -20,7 +20,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import crossSpawn from 'cross-spawn';
+import { spawnSync } from 'cross-spawn';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 
 const PLUGIN_NAME = 'gitlab-mcp';
@@ -66,7 +66,7 @@ const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHo
 
 function run(...args) {
   // cross-spawn runs npm's codex.cmd shim on Windows without a shell.
-  const result = crossSpawn.sync(codex, args, { env, encoding: 'utf8', timeout: 120_000 });
+  const result = spawnSync(codex, args, { env, encoding: 'utf8', timeout: 120_000 });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`codex ${args.join(' ')} exited with ${result.status}: ${result.stderr}`);

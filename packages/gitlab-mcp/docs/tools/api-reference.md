@@ -1,7 +1,7 @@
 # GitLab MCP Tools Reference
 
 > Auto-generated from source code. Do not edit manually.
-> Generated: 2026-12-08 | Tools: 67 | Version: 13.8.0
+> Generated: 2026-12-09 | Tools: 67 | Version: 13.8.0
 
 ## Table of Contents
 
@@ -264,13 +264,13 @@ Track GitLab activity and events. Actions: user (your activity across all projec
 
 ### manage_project [tier: Free]
 
-Create, update, or manage GitLab projects. Actions: create (new project with settings), fork (copy existing project), update (modify settings, including GitLab Duo settings such as automatic Duo code review; any Duo setting GitLab could not apply is listed in not_applied with what it requires), delete (remove permanently), restore (recover a soft-deleted project before purge), archive/unarchive (toggle read-only), transfer (move to different namespace). Related: browse_projects for discovery, including include_deleted to find restorable projects.
+Create, update, or manage GitLab projects. Actions: create (new project with settings, blank or from a built-in or custom project template, reporting whether the template import is still running), fork (copy existing project), update (modify settings, including GitLab Duo settings such as automatic Duo code review; any Duo setting GitLab could not apply is listed in not_applied with what it requires), delete (remove permanently), restore (recover a soft-deleted project before purge), archive/unarchive (toggle read-only), transfer (move to different namespace). Related: browse_projects for discovery, including include_deleted to find restorable projects.
 
 #### Actions
 
 | Action | Tier | Description |
 |--------|------|-------------|
-| `create` | Free | Create a new project |
+| `create` | Free | Create a new project, blank or from a built-in or custom project template. A project from a template is filled in the background: the result reports provisioning.state importing, ready or failed, and browse_projects get shows import_status until the import finishes. |
 | `fork` | Free | Fork an existing project |
 | `update` | Free | Update project settings |
 | `delete` | Free | Delete a project permanently |
@@ -293,7 +293,7 @@ Create, update, or manage GitLab projects. Actions: create (new project with set
 |-----------|------|----------|-------------|
 | `name` | string | Yes | Project name. |
 | `description` | string | No | Project description. |
-| `initialize_with_readme` | boolean | No | Create initial README.md file. |
+| `initialize_with_readme` | boolean | No | Create initial README.md file. Not combined with a template. |
 | `issues_enabled` | boolean | No | Enable issue tracking. |
 | `jobs_enabled` | boolean | No | Enable CI/CD jobs. |
 | `lfs_enabled` | boolean | No | Enable Git LFS. |
@@ -301,8 +301,12 @@ Create, update, or manage GitLab projects. Actions: create (new project with set
 | `namespace` | string | No | Target namespace path. Omit for current user namespace. |
 | `only_allow_merge_if_all_discussions_are_resolved` | boolean | No | Require resolved discussions for merge. |
 | `only_allow_merge_if_pipeline_succeeds` | boolean | No | Require passing pipelines for merge. |
+| `path` | string | No | Project path in URLs. Defaults to the name lowercased with other characters replaced by hyphens. |
 | `request_access_enabled` | boolean | No | Allow access requests. |
 | `snippets_enabled` | boolean | No | Enable code snippets. |
+| `template_group_id` | string | No | Premium+: ID of the group holding the group-level custom template projects. Needs template_project_id; the new project must be inside the parent of that group. |
+| `template_name` | string | No | Built-in project template to create the project from, such as 'rails', 'express' or 'hugo'. Not combined with template_project_id. |
+| `template_project_id` | string | No | Premium+: ID of the custom project template (an instance-level template, or a group-level one with template_group_id) to create the project from. |
 | `visibility` | string | No | Project visibility level. |
 | `wiki_enabled` | boolean | No | Enable project wiki. |
 

@@ -8,7 +8,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { homedir, tmpdir } from 'os';
 import { join } from 'path';
-import { sync as spawnSync } from 'cross-spawn';
+import { spawnSync } from 'cross-spawn';
 import * as backup from '../../../../src/cli/install/backup';
 import {
   CodexServer,
@@ -19,7 +19,7 @@ import {
   tomlString,
 } from '../../../../src/cli/install/codex';
 
-jest.mock('cross-spawn', () => ({ sync: jest.fn() }));
+jest.mock('cross-spawn', () => ({ spawnSync: jest.fn() }));
 const mockSpawn = spawnSync as jest.MockedFunction<typeof spawnSync>;
 
 const STDIO = {

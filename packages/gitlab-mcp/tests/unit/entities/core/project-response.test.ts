@@ -60,13 +60,15 @@ describe('Project and group response credentials', () => {
 
   // Creation adds validation metadata after the API response; both the entity and that metadata must survive.
   it('filters a newly created project without losing validation metadata', async () => {
+    mockOk({ username: 'alice' });
     mockEnhancedFetch.mockResolvedValueOnce({ ok: false } as Response);
     mockOk(secretEntity());
     expect(
       await coreToolRegistry.get('manage_project')!.handler({ action: 'create', name: 'Example' }),
     ).toEqual({
       ...safeEntity,
-      validation: { namespace_resolved: 'current-user', generated_path: 'example' },
+      validation: { namespace_resolved: 'alice', path: 'example' },
+      provisioning: { state: 'ready' },
     });
   });
 

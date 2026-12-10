@@ -1,4 +1,4 @@
-import crossSpawn from 'cross-spawn';
+import { spawn, spawnSync } from 'cross-spawn';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
 
@@ -27,11 +27,11 @@ export function resolveExecutable(name, environment = process.env, platform = pr
 
 /** cross-spawn escapes cmd.exe metacharacters for npm's Windows CLI shims. */
 export function launch(command, args, options) {
-  return crossSpawn(command, args, options);
+  return spawn(command, args, options);
 }
 
 export function launchSync(command, args, options) {
-  const result = crossSpawn.sync(command, args, options);
+  const result = spawnSync(command, args, options);
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} exited with ${result.status}`);
   return result.stdout;

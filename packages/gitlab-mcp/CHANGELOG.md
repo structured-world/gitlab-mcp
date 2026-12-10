@@ -4,6 +4,36 @@
 
 * exempt stdio session from idle timeout cleanup ([#363](https://github.com/structured-world/gitlab-mcp/issues/363)) ([ca563bd](https://github.com/structured-world/gitlab-mcp/commit/ca563bda9aa969d5d7680d3d89c2c72f32344838)), closes [#361](https://github.com/structured-world/gitlab-mcp/issues/361)
 
+## [14.0.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.8.0...gitlab-mcp-v14.0.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **security:** USE_VULNERABILITIES is replaced by USE_SECURITY and the preset feature key vulnerabilities by security; the old names are refused.
+* **context:** the HTTP+SSE endpoints GET /sse and POST /messages are removed; clients connect over Streamable HTTP at /mcp.
+* the HTTP+SSE endpoints GET /sse and POST /messages are removed; clients connect over Streamable HTTP at /mcp.
+
+### Features
+
+* **ci:** inventory pipeline artifacts and downstream targets ([#837](https://github.com/structured-world/gitlab-mcp/issues/837)) ([b65b855](https://github.com/structured-world/gitlab-mcp/commit/b65b855dc6d6ee695449090f5b9eac483127b017))
+* **context:** serve MCP 2026-07-28 over HTTP with account-level context ([#820](https://github.com/structured-world/gitlab-mcp/issues/820)) ([f227608](https://github.com/structured-world/gitlab-mcp/commit/f2276081ebbd96c1cb2c8c655337b9514ca8cba4))
+* **core:** read user contribution events and commit comments ([#827](https://github.com/structured-world/gitlab-mcp/issues/827)) ([4dbe9e8](https://github.com/structured-world/gitlab-mcp/commit/4dbe9e8991579625c825f94da6a7e7450af8acb3))
+* **files:** commit exact-fragment edits of several files at once ([#825](https://github.com/structured-world/gitlab-mcp/issues/825)) ([804bb59](https://github.com/structured-world/gitlab-mcp/commit/804bb59e1b250dde4bd735437a9c60615a66a6cb))
+* **mrs:** add opt-in MR context facets to get ([#838](https://github.com/structured-world/gitlab-mcp/issues/838)) ([dd1813b](https://github.com/structured-world/gitlab-mcp/commit/dd1813bb5ab91fbd8af0874163a498dec68e157d))
+* **projects:** create projects from explicit GitLab templates ([#839](https://github.com/structured-world/gitlab-mcp/issues/839)) ([fe11f1d](https://github.com/structured-world/gitlab-mcp/commit/fe11f1df475d4b61d12295d26665cbe1575b9c62))
+* **search:** add semantic code search and work_items scope ([#824](https://github.com/structured-world/gitlab-mcp/issues/824)) ([0d17d5a](https://github.com/structured-world/gitlab-mcp/commit/0d17d5a7fefe562214d818cdbbf414f51d9d7755))
+* **security:** attach a GitLab scan profile to one project ([#828](https://github.com/structured-world/gitlab-mcp/issues/828)) ([4f24a0b](https://github.com/structured-world/gitlab-mcp/commit/4f24a0b04581f455ecf893d6f68ce37a366098bd))
+* **security:** override severity, create linked issues ([#831](https://github.com/structured-world/gitlab-mcp/issues/831)) ([7a6d28f](https://github.com/structured-world/gitlab-mcp/commit/7a6d28f835900f8c79180a7f1a558074d32de4b0))
+* serve MCP through the v2 SDK and drop the HTTP+SSE transport ([#823](https://github.com/structured-world/gitlab-mcp/issues/823)) ([471f86a](https://github.com/structured-world/gitlab-mcp/commit/471f86a62836a2e150f58a4e79d3ca280e2621cd))
+* **workitems:** comment on, reply to and resolve work item threads ([#826](https://github.com/structured-world/gitlab-mcp/issues/826)) ([02e6337](https://github.com/structured-world/gitlab-mcp/commit/02e6337694ac18985f940f1b4e8a33a52159a0d7))
+* **workitems:** edit description fragments, list related MRs ([#829](https://github.com/structured-world/gitlab-mcp/issues/829)) ([7d3a8d5](https://github.com/structured-world/gitlab-mcp/commit/7d3a8d5f645bb9bae004529118b50b17cc5b0d15))
+
+
+### Bug Fixes
+
+* **deps:** update minor-and-patch dependencies with jmespath 1.6.0 ([#816](https://github.com/structured-world/gitlab-mcp/issues/816)) ([b922753](https://github.com/structured-world/gitlab-mcp/commit/b922753c8e996515dc9cd402039d067ff2cd96fc))
+* **docs:** escape angle brackets in the tool reference ([#833](https://github.com/structured-world/gitlab-mcp/issues/833)) ([ff1e327](https://github.com/structured-world/gitlab-mcp/commit/ff1e32796734918ad74c741629e9dfba91251252))
+
 ## [13.8.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.7.0...gitlab-mcp-v13.8.0) (2026-11-30)
 
 

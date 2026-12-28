@@ -26,6 +26,6 @@
     "lint": "nx run-many -t lint"
   },
   "devDependencies": {
-    "nx": "^24.1.1"
+    "nx": "^24.2.1"
   }
 }

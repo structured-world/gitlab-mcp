@@ -37,7 +37,7 @@
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "jest": "^30.5.2",
-    "ts-jest": "^29.4.15",
+    "ts-jest": "^29.4.16",
     "typescript": "^6.0.3"
   },
   "publishConfig": {

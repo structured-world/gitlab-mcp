@@ -169,7 +169,7 @@ describe('WidgetAvailability', () => {
 
         for (const widget of allWidgets) {
           if (typeof widget === 'string') {
-            expect(WidgetAvailability.isWidgetAvailable(widget as any)).toBe(true);
+            expect(WidgetAvailability.isWidgetAvailable(widget)).toBe(true);
           }
         }
       });

@@ -2,23 +2,19 @@
   "name": "gitlab-mcp-monorepo",
   "version": "14.0.0",
   "private": true,
-  "description": "Monorepo root for @structured-world/gitlab-mcp and its optional packages",
+  "description": "Monorepo root for @structured-world/gitlab-mcp",
   "packageManager": "yarn@4.19.0",
   "workspaces": [
     "packages/*"
   ],
   "resolutions": {
-    "lodash": "^4.18.1",
     "@hono/node-server": "^2.1.11",
+    "@isaacs/nonrecursive-glob-match": "^1.1.15",
     "minimatch": "^11.0.12",
     "glob": "^15.0.3",
     "babel-plugin-istanbul/test-exclude": "^8.0.0",
-    "prisma/mysql2": "^3.26.4",
-    "@prisma/config/effect": "^3.22.6",
     "diff": "^9.0.0",
-    "esbuild": ">=0.28.2",
-    "tmp": ">=0.2.7",
-    "form-data": "^4.0.7"
+    "tmp": ">=0.2.7"
   },
   "scripts": {
     "build": "nx run-many -t build",
@@ -26,6 +22,6 @@
     "lint": "nx run-many -t lint"
   },
   "devDependencies": {
-    "nx": "^24.1.1"
+    "nx": "^24.2.1"
   }
 }

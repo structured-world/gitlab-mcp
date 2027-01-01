@@ -140,9 +140,10 @@ The panel accepts 1000 to 45000 ms, reserving time for the host's request deadli
 The plugin does not increase it automatically after a failed connection.
 
 If the local process exits or the remote server ends the session, the next request opens
-the saved connection again; restarting the app is not needed. A request that was running
-at that moment is not repeated, and a write among them may have been applied: check it in
-GitLab before sending it again.
+the saved connection again; restarting the app is not needed. A read that was running at
+that moment is repeated once. A request that may change something is never repeated: the
+answer says that it may already have been applied, so check in GitLab before sending it
+again.
 
 The verified identity appears after connecting. Account presets, scope, read-only
 mode and tool groups remain at the selected backend; see [Account settings](/configuration/settings).

@@ -41,8 +41,6 @@ export { sessionStore, SessionStore } from './session-store';
 // Storage Backends
 export {
   createStorageBackend,
-  getStorageType,
-  validateStorageConfig,
   MemoryStorageBackend,
   FileStorageBackend,
   STORAGE_DATA_VERSION,

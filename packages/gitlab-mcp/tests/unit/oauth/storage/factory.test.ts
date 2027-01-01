@@ -10,11 +10,8 @@ jest.mock('../../../../src/logger', () => ({
   logError: jest.fn(),
 }));
 
-import {
-  createStorageBackend,
-  getStorageType,
-  validateStorageConfig,
-} from '../../../../src/oauth/storage/factory';
+import { createStorageBackend } from '../../../../src/oauth/storage/factory';
+import { logInfo } from '../../../../src/logger';
 
 const savedEnv = { ...process.env };
 
@@ -40,13 +37,19 @@ describe('createStorageBackend', () => {
     },
   );
 
-  it('uses the file backend when configured', () => {
-    Object.assign(process.env, {
-      OAUTH_STORAGE_TYPE: 'file',
-      OAUTH_STORAGE_FILE_PATH: '/tmp/sessions.json',
-    });
+  // The path is optional: without it the documented default applies.
+  it.each([
+    ['/data/sessions.json', '/data/sessions.json'],
+    [undefined, './data/oauth-sessions.json'],
+  ])('keeps sessions in a file for OAUTH_STORAGE_FILE_PATH=%s', (configured, filePath) => {
+    process.env.OAUTH_STORAGE_TYPE = 'file';
+    if (configured !== undefined) process.env.OAUTH_STORAGE_FILE_PATH = configured;
 
     expect(createStorageBackend().type).toBe('file');
+    expect(logInfo).toHaveBeenLastCalledWith(
+      'Using file-based session storage',
+      expect.objectContaining({ filePath }),
+    );
   });
 
   it('prefers the explicit configuration over the environment', () => {
@@ -61,32 +64,5 @@ describe('createStorageBackend', () => {
     process.env.OAUTH_STORAGE_TYPE = 'postgresql';
 
     expect(() => createStorageBackend()).toThrow(UNSUPPORTED);
-  });
-});
-
-describe('validateStorageConfig', () => {
-  it('reports an unsupported storage type', () => {
-    process.env.OAUTH_STORAGE_TYPE = 'postgresql';
-
-    expect(validateStorageConfig()).toEqual([UNSUPPORTED]);
-  });
-
-  it("rejects a file path that climbs with '..'", () => {
-    Object.assign(process.env, {
-      OAUTH_STORAGE_TYPE: 'file',
-      OAUTH_STORAGE_FILE_PATH: '../sessions.json',
-    });
-
-    expect(validateStorageConfig()).toEqual(["File storage path must not contain '..'"]);
-  });
-
-  it('accepts a complete configuration', () => {
-    Object.assign(process.env, {
-      OAUTH_STORAGE_TYPE: 'file',
-      OAUTH_STORAGE_FILE_PATH: '/data/sessions.json',
-    });
-
-    expect(validateStorageConfig()).toEqual([]);
-    expect(getStorageType()).toBe('file');
   });
 });

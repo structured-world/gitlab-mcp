@@ -21,7 +21,8 @@ import { logInfo } from '../../logger';
  * - OAUTH_STORAGE_FILE_PATH: Path for file storage (default: ./data/oauth-sessions.json)
  */
 export function createStorageBackend(config?: StorageConfig): SessionStorageBackend {
-  return getStorageType(config) === 'file' ? createFileBackend(config) : createMemoryBackend();
+  const type = config?.type ?? getEnvStorageType();
+  return type === 'file' ? createFileBackend(config) : createMemoryBackend();
 }
 
 /**
@@ -55,29 +56,4 @@ function createFileBackend(config?: StorageConfig): FileStorageBackend {
     filePath,
     saveInterval,
   });
-}
-
-/**
- * Get storage type from environment or config
- */
-export function getStorageType(config?: StorageConfig): StorageConfig['type'] {
-  return config?.type ?? getEnvStorageType();
-}
-
-/**
- * Validate storage configuration
- */
-export function validateStorageConfig(config?: StorageConfig): string[] {
-  let type: StorageConfig['type'];
-  try {
-    type = getStorageType(config);
-  } catch (error: unknown) {
-    return [error instanceof Error ? error.message : String(error)];
-  }
-
-  // File path is optional - defaults to ./data/oauth-sessions.json
-  const filePath = config?.file?.path ?? process.env.OAUTH_STORAGE_FILE_PATH;
-  return type === 'file' && filePath?.includes('..')
-    ? ["File storage path must not contain '..'"]
-    : [];
 }

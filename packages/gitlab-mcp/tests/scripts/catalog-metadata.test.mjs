@@ -22,7 +22,7 @@ test('shipped metadata matches the current unfiltered catalog', () => {
   );
   const readOnly = new Set(readOnlyToolNames);
   for (const tool of pkg.mcp.tools) assert.equal(tool.readOnly, readOnly.has(tool.name));
-  for (const location of ['README.md', '../../README.md', '../gitlab-mcp-db/README.md']) {
+  for (const location of ['README.md', '../../README.md']) {
     const readme = readFileSync(new URL(location, source), 'utf8');
     assert(
       readme.includes(
@@ -90,11 +90,7 @@ function fixture(t, count) {
     readFileSync(new URL('mcpb/manifest.json.template', source)),
   );
   put('packages/gitlab-mcp/plugin/assets/logo.png', 'fixture');
-  put('packages/gitlab-mcp-db/dist/index.js', '');
-  put('packages/gitlab-mcp-db/generated/index.js', '');
-  put('packages/gitlab-mcp-db/package.json', '{"name":"fixture-db"}');
-  put('node_modules/@prisma/client/index.js', '');
-  // Package installation and database builds are outside this metadata contract test.
+  // Package installation is outside this metadata contract test.
   put(
     'bin/npm',
     `#!${process.execPath}\nconst fs = require('node:fs');
@@ -108,7 +104,7 @@ fs.mkdirSync('node_modules', {recursive:true});\n`,
     root,
     project,
     catalog,
-    run(script, extra = {}) {
+    run(script) {
       return spawnSync('bash', [`scripts/${script}`, '1.2.3'], {
         cwd: project,
         encoding: 'utf8',
@@ -117,16 +113,15 @@ fs.mkdirSync('node_modules', {recursive:true});\n`,
           ...process.env,
           TMPDIR: join(root, 'tmp'),
           PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`,
-          ...extra,
         },
       });
     },
   };
 }
 
-// Different catalog sizes must update every release consumer, including both physical bundles.
+// Different catalog sizes must update every release consumer, including the physical bundle.
 for (const count of [2, 5])
-  test(`release and both MCPB variants agree for ${count} fixture tools`, (t) => {
+  test(`release metadata and the MCPB bundle agree for ${count} fixture tools`, (t) => {
     const f = fixture(t, count);
     const prepared = f.run('prepare-release.sh');
     assert.equal(prepared.status, 0, prepared.stderr);
@@ -140,11 +135,7 @@ for (const count of [2, 5])
       JSON.parse(readFileSync(join(f.project, 'server.json'), 'utf8')).description,
       pkg.mcp.description,
     );
-    for (const location of [
-      'README.md',
-      'packages/gitlab-mcp/README.md',
-      'packages/gitlab-mcp-db/README.md',
-    ]) {
+    for (const location of ['README.md', 'packages/gitlab-mcp/README.md']) {
       const readme = readFileSync(join(f.root, location), 'utf8');
       assert(readme.includes(`${count} tools across ${count} registry groups`));
       assert(
@@ -152,17 +143,15 @@ for (const count of [2, 5])
       );
       assert(!/__\w+__/.test(readme));
     }
-    for (const db of [false, true]) {
-      const built = f.run('build-mcpb.sh', { MCPB_WITH_DB: String(db) });
-      assert.equal(built.status, 0, built.stderr);
-      const archive = join(f.project, `gitlab-mcp${db ? '-db' : ''}-1.2.3.mcpb`);
-      const manifest = spawnSync('unzip', ['-p', archive, 'manifest.json'], { encoding: 'utf8' });
-      assert.equal(manifest.status, 0, manifest.stderr);
-      assert.equal(JSON.parse(manifest.stdout).description, pkg.mcp.description);
-      const bundled = spawnSync('unzip', ['-p', archive, 'package.json'], { encoding: 'utf8' });
-      assert.equal(bundled.status, 0, bundled.stderr);
-      assert.equal(JSON.parse(bundled.stdout).mcp.description, pkg.mcp.description);
-    }
+    const built = f.run('build-mcpb.sh');
+    assert.equal(built.status, 0, built.stderr);
+    const archive = join(f.project, 'gitlab-mcp-1.2.3.mcpb');
+    const manifest = spawnSync('unzip', ['-p', archive, 'manifest.json'], { encoding: 'utf8' });
+    assert.equal(manifest.status, 0, manifest.stderr);
+    assert.equal(JSON.parse(manifest.stdout).description, pkg.mcp.description);
+    const bundled = spawnSync('unzip', ['-p', archive, 'package.json'], { encoding: 'utf8' });
+    assert.equal(bundled.status, 0, bundled.stderr);
+    assert.equal(JSON.parse(bundled.stdout).mcp.description, pkg.mcp.description);
   });
 
 // Catalog failure must stop both entry points before changing metadata or installing dependencies.

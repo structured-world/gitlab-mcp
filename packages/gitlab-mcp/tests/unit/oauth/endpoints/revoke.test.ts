@@ -1,6 +1,6 @@
 /**
- * Token revocation (RFC 7009): disconnecting an account ends the MCP session on every
- * replica and the linked GitLab grant.
+ * Token revocation (RFC 7009): disconnecting an account ends the MCP session and the
+ * linked GitLab grant.
  */
 
 import { Request, Response } from 'express';
@@ -23,7 +23,6 @@ jest.mock('../../../../src/oauth/session-store', () => ({
     getSessionByToken: jest.fn(),
     getSession: jest.fn(),
     deleteSession: jest.fn(),
-    linksAccounts: jest.fn(),
     getLinkedSessions: jest.fn(),
     releaseGitLabRefresh: jest.fn(),
   },
@@ -91,7 +90,6 @@ describe('revokeHandler', () => {
     mockStore.getSession.mockResolvedValue(session);
     mockStore.releaseGitLabRefresh.mockResolvedValue(undefined);
     mockLease.mockResolvedValue(Date.now() + 15_000);
-    mockStore.linksAccounts.mockReturnValue(true);
     mockStore.getLinkedSessions.mockResolvedValue([]);
     mockAppFor.mockResolvedValue(app);
     mockRevokeGitLab.mockResolvedValue(undefined);

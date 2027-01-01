@@ -322,7 +322,6 @@ export default defineConfig({
             { text: "Overview", link: "/deployment/" },
             { text: "Local stdio", link: "/deployment/local-stdio" },
             { text: "Docker Standalone", link: "/deployment/docker-standalone" },
-            { text: "Docker + PostgreSQL", link: "/deployment/docker-postgres" },
             { text: "Docker Compose", link: "/deployment/docker-compose" },
           ],
         },

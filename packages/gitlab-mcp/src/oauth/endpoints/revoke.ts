@@ -2,7 +2,7 @@
  * OAuth Token Revocation Endpoint (RFC 7009)
  *
  * Disconnects an account: revoking either the MCP access token or the refresh token ends
- * the whole session on every replica, and the linked GitLab grant is revoked as well.
+ * the whole session, and the linked GitLab grant is revoked as well.
  */
 
 import { Request, Response } from 'express';

@@ -143,7 +143,7 @@ async function handleAuthorizationCode(
   }
 
   // Consume before any check so a code is presented at most once, whatever the outcome
-  // (RFC 6749 section 4.1.2); of concurrent exchanges on any replica only one gets it.
+  // (RFC 6749 section 4.1.2); of concurrent exchanges only one gets it.
   const authCode = await sessionStore.consumeAuthCode(code);
   if (!authCode) {
     sendError(req, res, 400, 'invalid_grant', 'Invalid or expired authorization code');
@@ -315,8 +315,8 @@ async function handleRefreshToken(
   const accessToken = mintAccessToken(config, updatedSession, audience, tokenScopes);
   const newRefreshToken = generateRefreshToken();
 
-  // The refresh token is spent exactly once, by the caller whose compare-and-set wins on
-  // any replica (OAuth 2.1 section 4.3.1 rotation). The session keeps its scopes: a
+  // The refresh token is spent exactly once, by the caller whose compare-and-set wins
+  // (OAuth 2.1 section 4.3.1 rotation). The session keeps its scopes: a
   // narrowed request narrows only this access token, and the new refresh token carries the
   // original grant (RFC 6749 section 6: its scope MUST be identical to the presented one,
   // and an omitted scope means the scope originally granted).

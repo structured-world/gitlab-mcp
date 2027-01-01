@@ -286,7 +286,7 @@ export class SessionManager {
 
   /**
    * Tell a session of this process that the out-of-band interaction of its URL elicitation
-   * completed; best effort, and nothing when another replica holds the session.
+   * completed; best effort, and nothing when the session has ended.
    */
   async notifyElicitationComplete(sessionId: string, elicitationId: string): Promise<void> {
     const session = this.sessions.get(sessionId);

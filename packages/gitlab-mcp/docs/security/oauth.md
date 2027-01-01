@@ -96,6 +96,11 @@ docker run -d \
 
 Use a reverse proxy (nginx, Caddy, Traefik) to add HTTPS. See [TLS/HTTPS Configuration](/advanced/tls).
 
+Sessions in this example are kept in memory, so users sign in again after a restart. To
+keep them, set `OAUTH_STORAGE_TYPE=file` and store the file on a volume, as the
+[Docker Compose deployment](/deployment/docker-compose) does. Run one instance of an
+OAuth server: sessions are not shared between instances.
+
 ## Claude Web Setup
 
 1. Go to [claude.ai](https://claude.ai) and sign in
@@ -201,8 +206,7 @@ only the actual proxy addresses or network, rather than arbitrary forwarded head
 | `RATE_LIMIT_SESSION_WINDOW_MS`    | `60000` | Authenticated quota window in milliseconds       |
 | `RATE_LIMIT_SESSION_MAX_REQUESTS` | `300`   | Requests per OAuth session per window            |
 
-Counters belong to each server process and reset on restart; they are not a shared
-quota across replicas. Exceeded quotas return `429` with `Retry-After`. These limits
+Counters are kept in the server process and reset on restart. Exceeded quotas return `429` with `Retry-After`. These limits
 are separate from GitLab's API limits and the client-registration limit below.
 Disabling `RATE_LIMIT_IP_ENABLED` does not disable OAuth or change GitLab permissions.
 
@@ -230,7 +234,7 @@ The chosen instance and its application are used for the whole account: authoriz
 
 ### Disconnecting and recovery
 
-- **Disconnect:** a client revokes its access or refresh token at `/revoke` (RFC 7009, `client_id` required). The session ends on every replica and the linked GitLab token is revoked as well.
+- **Disconnect:** a client revokes its access or refresh token at `/revoke` (RFC 7009, `client_id` required). The session ends and the linked GitLab token is revoked as well.
 - **Denied consent:** the client receives `error=access_denied` (with `state` and `iss`) and can start again.
 - **Expired or revoked GitLab authorization:** requests get `401 invalid_token` and tool results carry a reconnect challenge.
 - **Missing GitLab scope:** a GitLab `403 insufficient_scope` produces a tool result challenge with `error="insufficient_scope"`.

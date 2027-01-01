@@ -440,36 +440,6 @@ describe('accounts with OAuth', () => {
     );
   });
 
-  // A database package older than the server keeps no linked accounts: the list holds the
-  // connection's own account only.
-  it('lists only the signed-in account when the storage cannot keep linked accounts', async () => {
-    const backend = (sessionStore as unknown as { backend: Record<string, unknown> }).backend;
-    backend.getLinkedSessions = undefined;
-    try {
-      const accounts = await asSignedIn(() => listChatAccounts());
-
-      expect(accounts.map((a) => a.id)).toEqual([primaryId]);
-    } finally {
-      delete backend.getLinkedSessions;
-    }
-  });
-
-  // A database package older than the server has no linked accounts; unlinking says so
-  // instead of failing on the missing storage method.
-  it('refuses to unlink when the session storage cannot keep linked accounts', async () => {
-    const backend = (sessionStore as unknown as { backend: Record<string, unknown> }).backend;
-    backend.getLinkedSessions = undefined;
-    try {
-      await expect(asSignedIn(() => unlinkChatAccount(personalId))).rejects.toThrow(
-        new AccountUnavailableError(
-          'The session storage of this server cannot keep linked accounts; update the database package.',
-        ),
-      );
-    } finally {
-      delete backend.getLinkedSessions;
-    }
-  });
-
   it('reports a connection that is not signed in', async () => {
     await expect(listChatAccounts()).rejects.toThrow('not signed in');
   });

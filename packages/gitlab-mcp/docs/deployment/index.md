@@ -1,10 +1,10 @@
 ---
 title: Deployment Overview
-description: "Choose the right GitLab MCP Server deployment for your needs. Compare local stdio, Docker standalone, Docker with PostgreSQL, and Docker Compose options for single-user to team setups."
+description: "Choose the right GitLab MCP Server deployment for your needs. Compare local stdio, Docker standalone and Docker Compose options for single-user to team setups."
 head:
   - - meta
     - name: keywords
-      content: gitlab mcp deployment, docker deployment, stdio transport, docker compose, postgresql, oauth, mcp server setup
+      content: gitlab mcp deployment, docker deployment, stdio transport, docker compose, oauth, mcp server setup
 ---
 
 # GitLab MCP Deployment Options
@@ -17,8 +17,7 @@ Choose a deployment model based on your team size, infrastructure, and requireme
 |--------|-------|-------------|-------|----------|
 | [Local stdio](/deployment/local-stdio) | Single | None | No | Personal IDE use |
 | [Docker standalone](/deployment/docker-standalone) | Single/Team | None | Optional | Development, testing |
-| [Docker + PostgreSQL](/deployment/docker-postgres) | Team | Yes | Yes | Production with OAuth |
-| [Docker Compose](/deployment/docker-compose) | Team | Yes | Yes | All-in-one production |
+| [Docker Compose](/deployment/docker-compose) | Team | Yes | Yes | Production with OAuth |
 
 ## Quick Decision Guide
 
@@ -29,9 +28,6 @@ Choose a deployment model based on your team size, infrastructure, and requireme
 :arrow_right: [Docker standalone](/deployment/docker-standalone)
 
 **Team access with OAuth and persistent sessions?**
-:arrow_right: [Docker + PostgreSQL](/deployment/docker-postgres)
-
-**Production with everything bundled?**
 :arrow_right: [Docker Compose](/deployment/docker-compose)
 
 ## Transport Modes
@@ -53,7 +49,7 @@ The transport mode is determined by the `PORT` environment variable:
 Use the setup wizard for guided deployment configuration:
 
 ```bash
-# Interactive (choose deployment type)
+# Interactive
 npx @structured-world/gitlab-mcp setup --mode=server
 
 # Or via docker subcommand

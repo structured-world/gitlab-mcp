@@ -1,8 +1,8 @@
 /**
  * Real HTTP OAuth server for tests: the production OAuth routes and middleware mounted on
  * express, listening on a random port. Every replica loads its own module graph (its own
- * singletons and caches) and shares only the storage backend, like processes behind a
- * load balancer sharing PostgreSQL.
+ * singletons and caches) and shares only the storage backend, like a restarted server: what
+ * a later request needs must be in the storage, not in the process.
  */
 
 import * as http from 'node:http';

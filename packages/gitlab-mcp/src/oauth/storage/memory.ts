@@ -211,7 +211,7 @@ export class MemoryStorageBackend implements SessionStorageBackend {
   }
 
   async createSession(session: OAuthSession): Promise<void> {
-    // Creating never replaces a session, as with the primary key of the database backend.
+    // Creating never replaces a session.
     this.insertSession(session);
     logDebug('Session created', { sessionId: session.id, userId: session.gitlabUserId });
   }

@@ -4,20 +4,8 @@ set -euo pipefail
 VERSION="${1:-$(node -p "require('./package.json').version")}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-REPO_ROOT="$(cd "$PROJECT_DIR/../.." && pwd)"
-DB_DIR="$REPO_ROOT/packages/gitlab-mcp-db"
 
-# Two publishable variants, same server, different footprint:
-#   core (default) -> gitlab-mcp-<v>.mcpb        (lightweight, no Prisma)
-#   full           -> gitlab-mcp-db-<v>.mcpb     (bundles the optional db backend)
-# Select the full variant with MCPB_WITH_DB=true.
-WITH_DB="${MCPB_WITH_DB:-false}"
-
-if [[ "$WITH_DB" == "true" ]]; then
-  echo "Building MCPB bundle v${VERSION} (full, with gitlab-mcp-db)..."
-else
-  echo "Building MCPB bundle v${VERSION} (core, lightweight)..."
-fi
+echo "Building MCPB bundle v${VERSION}..."
 
 # 1. Copy built dist/ to bundle
 if [[ ! -d "$PROJECT_DIR/dist" ]]; then
@@ -35,8 +23,6 @@ cp "$PROJECT_DIR/package.json" "$BUNDLE_DIR/"
 cd "$BUNDLE_DIR"
 printf '%s\n' "$CATALOG" | node "$PROJECT_DIR/scripts/update-mcp-manifest.js"
 # Use npm for production install (simpler for bundling, no yarn PnP).
-# Core carries no Prisma — the PostgreSQL backend ships separately as
-# @structured-world/gitlab-mcp-db, so this lightweight bundle stays Prisma-free.
 # Fail the build if dependencies can't be resolved — a partial install would
 # produce a broken bundle. set -e (top of script) aborts on a non-zero exit.
 npm install --omit=dev --ignore-scripts
@@ -77,31 +63,8 @@ find "$BUNDLE_DIR/node_modules" -name "doc" -type d ! -path "*/yaml/*" -exec rm 
 rm -f "$BUNDLE_DIR/dist/tsconfig.build.tsbuildinfo"
 find "$BUNDLE_DIR/dist" -name "*.js.map" -type f -exec rm -f {} + 2>/dev/null || true
 
-# 6b. Full variant: add the optional db backend so core can lazily load it.
-# Installed as a real node module (with its self-contained generated Prisma
-# client) plus @prisma/client runtime, mirroring the layered Docker image.
-OUTPUT_NAME="gitlab-mcp-${VERSION}.mcpb"
-if [[ "$WITH_DB" == "true" ]]; then
-  ( cd "$REPO_ROOT" && yarn workspace @structured-world/gitlab-mcp-db build > /dev/null )
-  DB_MODULE="$BUNDLE_DIR/node_modules/@structured-world/gitlab-mcp-db"
-  mkdir -p "$DB_MODULE"
-  cp -r "$DB_DIR/dist" "$DB_MODULE/dist"
-  cp -r "$DB_DIR/generated" "$DB_MODULE/generated"
-  cp "$DB_DIR/package.json" "$DB_MODULE/package.json"
-  # @prisma/client runtime is required for the full bundle — fail if absent
-  # rather than silently shipping a db package that can't load Prisma.
-  if [[ ! -d "$REPO_ROOT/node_modules/@prisma" ]]; then
-    echo "Error: @prisma/client not found at $REPO_ROOT/node_modules/@prisma; cannot build the full bundle" >&2
-    exit 1
-  fi
-  cp -r "$REPO_ROOT/node_modules/@prisma" "$BUNDLE_DIR/node_modules/@prisma"
-  # Strip source maps / declarations the db package does not need at runtime
-  find "$DB_MODULE" \( -name "*.js.map" -o -name "*.d.ts" \) -type f -exec rm -f {} + 2>/dev/null || true
-  OUTPUT_NAME="gitlab-mcp-db-${VERSION}.mcpb"
-fi
-
 # 7. Create .mcpb (ZIP archive)
-OUTPUT="$PROJECT_DIR/$OUTPUT_NAME"
+OUTPUT="$PROJECT_DIR/gitlab-mcp-${VERSION}.mcpb"
 cd "$BUNDLE_DIR"
 zip -r "$OUTPUT" . -x "*.DS_Store" > /dev/null
 

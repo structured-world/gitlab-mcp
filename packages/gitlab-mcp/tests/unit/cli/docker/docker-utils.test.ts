@@ -34,8 +34,6 @@ import {
   DEFAULT_DOCKER_CONFIG,
 } from '../../../../src/cli/docker/types';
 
-// The db image of the default core image (same tag).
-const DEFAULT_DB_IMAGE = 'ghcr.io/structured-world/gitlab-mcp-db:latest';
 import * as fs from 'fs';
 import * as childProcess from 'child_process';
 import YAML from 'yaml';
@@ -559,181 +557,19 @@ describe('docker-utils', () => {
       );
     });
 
-    // Standalone OAuth keeps sessions in a file on the data volume: the server reads
-    // OAUTH_STORAGE_TYPE/OAUTH_STORAGE_FILE_PATH, a DATABASE_URL alone selects nothing
-    // and left sessions in memory, lost on every restart.
-    it('should store standalone OAuth sessions in a file on the data volume', () => {
-      const config: DockerConfig = {
-        ...DEFAULT_DOCKER_CONFIG,
-        deploymentType: 'standalone',
-        oauthEnabled: true,
-      };
-
-      const parsed = YAML.parse(generateDockerCompose(config));
+    // OAuth keeps sessions in a file on the data volume: in memory they would be lost on
+    // every restart.
+    it('should store OAuth sessions in a file on the data volume', () => {
+      const parsed = YAML.parse(
+        generateDockerCompose({ ...DEFAULT_DOCKER_CONFIG, oauthEnabled: true }),
+      );
       const service = parsed.services['gitlab-mcp'];
 
+      expect(Object.keys(parsed.services)).toEqual(['gitlab-mcp']);
       expect(service.image).toBe(DEFAULT_DOCKER_CONFIG.image);
       expect(service.environment).toContain('OAUTH_STORAGE_TYPE=file');
       expect(service.environment).toContain('OAUTH_STORAGE_FILE_PATH=/data/oauth-sessions.json');
       expect(service.volumes).toContain('gitlab-mcp-data:/data');
-      expect(service.environment.some((entry: string) => entry.startsWith('DATABASE_URL='))).toBe(
-        false,
-      );
-      expect(parsed.services.migrate).toBeUndefined();
-    });
-
-    // External PostgreSQL needs the db image (core has no PostgreSQL backend), the
-    // storage selection, migrations before start, and the URL kept in .env because it
-    // carries the database password.
-    it('should run external-db deployments on the db image with migrations', () => {
-      const config: DockerConfig = {
-        ...DEFAULT_DOCKER_CONFIG,
-        deploymentType: 'external-db',
-        oauthEnabled: true,
-        databaseUrl: 'postgresql://user:pass@host:5432/db',
-      };
-
-      const result = generateDockerCompose(config);
-      const parsed = YAML.parse(result);
-      const service = parsed.services['gitlab-mcp'];
-
-      expect(service.image).toBe(DEFAULT_DB_IMAGE);
-      expect(service.environment).toContain('OAUTH_STORAGE_TYPE=postgresql');
-      expect(service.environment).toContain(
-        'OAUTH_STORAGE_POSTGRESQL_URL=${OAUTH_STORAGE_POSTGRESQL_URL}',
-      );
-      expect(result).not.toContain('user:pass');
-      expect(service.depends_on).toEqual({
-        migrate: { condition: 'service_completed_successfully' },
-      });
-
-      expect(parsed.services.migrate).toEqual({
-        image: DEFAULT_DB_IMAGE,
-        restart: 'no',
-        working_dir: '/app/node_modules/@structured-world/gitlab-mcp-db',
-        entrypoint: ['node', 'dist/src/migrate.js'],
-        environment: ['OAUTH_STORAGE_POSTGRESQL_URL=${OAUTH_STORAGE_POSTGRESQL_URL}'],
-      });
-      expect(parsed.services.postgres).toBeUndefined();
-    });
-
-    // A pinned release stays pinned: the db image of the same tag runs the server and the
-    // migrations, never another version.
-    it.each([
-      [
-        'ghcr.io/structured-world/gitlab-mcp:10.2.0',
-        'ghcr.io/structured-world/gitlab-mcp-db:10.2.0',
-      ],
-      ['ghcr.io/structured-world/gitlab-mcp', 'ghcr.io/structured-world/gitlab-mcp-db'],
-      [
-        'registry.example.com/team/gitlab-mcp-db:custom',
-        'registry.example.com/team/gitlab-mcp-db:custom',
-      ],
-    ])('runs a database deployment of %s on %s', (image, dbImage) => {
-      const parsed = YAML.parse(
-        generateDockerCompose({
-          ...DEFAULT_DOCKER_CONFIG,
-          image,
-          deploymentType: 'compose-bundle',
-          oauthEnabled: true,
-        }),
-      );
-
-      expect(parsed.services['gitlab-mcp'].image).toBe(dbImage);
-      expect(parsed.services.migrate.image).toBe(dbImage);
-    });
-
-    // A digest names one image; the db image of that build has another digest.
-    it('refuses a database deployment of a digest-pinned core image', () => {
-      expect(() =>
-        generateDockerCompose({
-          ...DEFAULT_DOCKER_CONFIG,
-          image: 'ghcr.io/structured-world/gitlab-mcp@sha256:' + 'a'.repeat(64),
-          deploymentType: 'compose-bundle',
-          oauthEnabled: true,
-        }),
-      ).toThrow('Pin the gitlab-mcp-db image by tag or digest for a PostgreSQL deployment');
-    });
-
-    // Without a URL the compose file would reference an empty variable and migrations
-    // would fail at start; refuse before any file is written.
-    it('refuses an external-db OAuth deployment without a database URL', () => {
-      expect(() =>
-        generateDockerCompose({
-          ...DEFAULT_DOCKER_CONFIG,
-          deploymentType: 'external-db',
-          oauthEnabled: true,
-        }),
-      ).toThrow('An external-db deployment with OAuth needs the PostgreSQL connection URL');
-    });
-
-    it('should add postgres service for compose-bundle deployment', () => {
-      const config: DockerConfig = {
-        port: 3333,
-        deploymentType: 'compose-bundle',
-        oauthEnabled: true,
-        instances: [],
-        containerName: 'gitlab-mcp',
-        image: 'ghcr.io/structured-world/gitlab-mcp:latest',
-      };
-
-      const result = generateDockerCompose(config);
-      const parsed = YAML.parse(result);
-
-      // Postgres service added
-      expect(parsed.services.postgres).toBeDefined();
-      expect(parsed.services.postgres.image).toBe('postgres:16-alpine');
-      expect(parsed.services.postgres.container_name).toBe('gitlab-mcp-db');
-      expect(parsed.services.postgres.environment).toContain('POSTGRES_DB=gitlab_mcp');
-      // Migrations wait for a database that accepts connections
-      expect(parsed.services.postgres.healthcheck.test).toEqual([
-        'CMD-SHELL',
-        'pg_isready -U gitlab_mcp',
-      ]);
-
-      // The server runs on the db image, selects PostgreSQL storage, and points it at
-      // the bundled database
-      const bundledUrl = 'postgresql://gitlab_mcp:${POSTGRES_PASSWORD}@postgres:5432/gitlab_mcp';
-      expect(parsed.services['gitlab-mcp'].image).toBe(DEFAULT_DB_IMAGE);
-      expect(parsed.services['gitlab-mcp'].environment).toContain('OAUTH_STORAGE_TYPE=postgresql');
-      expect(parsed.services['gitlab-mcp'].environment).toContain(
-        `OAUTH_STORAGE_POSTGRESQL_URL=${bundledUrl}`,
-      );
-
-      // Order: postgres started -> migrations applied (they wait for the database to
-      // accept connections themselves) -> server. No health condition: podman-compose
-      // 1.6.0 on Podman 4.9.3 hangs on service_healthy.
-      expect(parsed.services.migrate.environment).toEqual([
-        `OAUTH_STORAGE_POSTGRESQL_URL=${bundledUrl}`,
-      ]);
-      expect(parsed.services.migrate.depends_on).toEqual(['postgres']);
-      expect(parsed.services['gitlab-mcp'].depends_on).toEqual({
-        migrate: { condition: 'service_completed_successfully' },
-      });
-
-      // postgres-data volume added
-      expect(parsed.volumes['postgres-data']).toBeDefined();
-    });
-
-    it('should not add postgres for compose-bundle without OAuth', () => {
-      const config: DockerConfig = {
-        port: 3333,
-        deploymentType: 'compose-bundle',
-        oauthEnabled: false,
-        instances: [],
-        containerName: 'gitlab-mcp',
-        image: 'ghcr.io/structured-world/gitlab-mcp:latest',
-      };
-
-      const result = generateDockerCompose(config);
-      const parsed = YAML.parse(result);
-
-      // Postgres service should NOT be added without OAuth
-      expect(parsed.services.postgres).toBeUndefined();
-      expect(parsed.services.migrate).toBeUndefined();
-      expect(parsed.services['gitlab-mcp'].image).toBe(DEFAULT_DOCKER_CONFIG.image);
-      expect(parsed.services['gitlab-mcp'].depends_on).toBeUndefined();
-      expect(parsed.volumes['postgres-data']).toBeUndefined();
     });
 
     it('should include volume for data', () => {
@@ -1250,30 +1086,6 @@ describe('docker-utils', () => {
       expect(envCall).toBeUndefined();
     });
 
-    it('should include POSTGRES_PASSWORD for compose-bundle with OAuth', () => {
-      mockFs.existsSync.mockReturnValue(true);
-      mockFs.writeFileSync.mockImplementation(() => undefined);
-
-      saveEnvFile({
-        ...DEFAULT_DOCKER_CONFIG,
-        deploymentType: 'compose-bundle',
-        oauthEnabled: true,
-        oauthSessionSecret: 'a]b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6',
-      });
-
-      const envCall = mockFs.writeFileSync.mock.calls.find((call) =>
-        (call[0] as string).endsWith('.env'),
-      );
-      expect(envCall).toBeDefined();
-      const content = envCall![1] as string;
-      expect(content).toContain('POSTGRES_PASSWORD=');
-      expect(content).toContain('OAUTH_SESSION_SECRET=');
-      // Password should be a strong random value, not the weak default
-      const match = content.match(/POSTGRES_PASSWORD=(.+)/);
-      expect(match).toBeDefined();
-      expect(match![1].length).toBeGreaterThanOrEqual(20);
-    });
-
     it('should write the public URL chosen during setup as OAUTH_ISSUER', () => {
       mockFs.existsSync.mockReturnValue(true);
       mockFs.writeFileSync.mockImplementation(() => undefined);
@@ -1291,68 +1103,6 @@ describe('docker-utils', () => {
       expect(envCall![1]).not.toContain('localhost');
     });
 
-    // The external database URL carries its password, so it lives in the 0600 .env
-    // file and the compose file only references it.
-    it('should write the external PostgreSQL URL for external-db with OAuth', () => {
-      mockFs.existsSync.mockReturnValue(true);
-      mockFs.writeFileSync.mockImplementation(() => undefined);
-
-      saveEnvFile({
-        ...DEFAULT_DOCKER_CONFIG,
-        deploymentType: 'external-db',
-        oauthEnabled: true,
-        databaseUrl: 'postgresql://user:pass@host:5432/db',
-      });
-
-      const envCall = mockFs.writeFileSync.mock.calls.find((call) =>
-        (call[0] as string).endsWith('.env'),
-      );
-      expect(envCall).toBeDefined();
-      expect(envCall![1]).toContain(
-        "OAUTH_STORAGE_POSTGRESQL_URL='postgresql://user:pass@host:5432/db'\n",
-      );
-      expect(envCall![1]).not.toContain('POSTGRES_PASSWORD=');
-      expect(envCall![2]).toEqual({ encoding: 'utf8', mode: 0o600 });
-    });
-
-    // Compose interpolates unquoted .env values: a "$" in the password would be replaced.
-    // Single-quoted values are literal.
-    it('writes the external database URL as a literal value', () => {
-      mockFs.existsSync.mockReturnValue(true);
-      mockFs.writeFileSync.mockImplementation(() => undefined);
-
-      saveEnvFile({
-        ...DEFAULT_DOCKER_CONFIG,
-        deploymentType: 'external-db',
-        oauthEnabled: true,
-        databaseUrl: 'postgresql://user:pa$word@host:5432/db',
-      });
-
-      const envCall = mockFs.writeFileSync.mock.calls.find((call) =>
-        (call[0] as string).endsWith('.env'),
-      );
-      expect(envCall![1]).toContain(
-        "OAUTH_STORAGE_POSTGRESQL_URL='postgresql://user:pa$word@host:5432/db'\n",
-      );
-    });
-
-    it('should not include POSTGRES_PASSWORD for compose-bundle without OAuth', () => {
-      mockFs.existsSync.mockReturnValue(true);
-      mockFs.writeFileSync.mockImplementation(() => undefined);
-
-      saveEnvFile({
-        ...DEFAULT_DOCKER_CONFIG,
-        deploymentType: 'compose-bundle',
-        oauthEnabled: false,
-      });
-
-      const envCall = mockFs.writeFileSync.mock.calls.find((call) =>
-        (call[0] as string).endsWith('.env'),
-      );
-      // No secrets to write, so no .env file created
-      expect(envCall).toBeUndefined();
-    });
-
     it('should create config directory if not exists', () => {
       mockFs.existsSync.mockReturnValue(false);
       mockFs.mkdirSync.mockImplementation(() => undefined);
@@ -1367,10 +1117,9 @@ describe('docker-utils', () => {
     });
 
     // Rerunning setup on an existing deployment: the instance secrets and OAuth application
-    // credentials the user keeps in .env survive, and the generated secrets keep their value
-    // (a new session secret would end every session, a new database password would no
-    // longer match the database initialized with the old one).
-    it('keeps user entries and generated secrets of an existing .env', () => {
+    // credentials the user keeps in .env survive, and the generated session secret keeps its
+    // value (a new one would end every session).
+    it('keeps user entries and the generated secret of an existing .env', () => {
       mockFs.existsSync.mockReturnValue(true);
       mockFs.chmodSync.mockImplementation(() => undefined);
       mockFs.writeFileSync.mockImplementation(() => undefined);
@@ -1380,7 +1129,6 @@ describe('docker-utils', () => {
           '# secrets named by instances.yml',
           'WORK_GITLAB_SECRET=s3cret',
           'OAUTH_CLIENT_ID=app-id',
-          'POSTGRES_PASSWORD=initialized-password',
           'OAUTH_ISSUER=http://localhost:3333',
           '',
         ].join('\n'),
@@ -1388,7 +1136,6 @@ describe('docker-utils', () => {
 
       saveEnvFile({
         ...DEFAULT_DOCKER_CONFIG,
-        deploymentType: 'compose-bundle',
         oauthEnabled: true,
         oauthSessionSecret: 'new-secret',
         oauthIssuer: 'https://mcp.example.com',
@@ -1403,7 +1150,6 @@ describe('docker-utils', () => {
           '# secrets named by instances.yml',
           'WORK_GITLAB_SECRET=s3cret',
           'OAUTH_CLIENT_ID=app-id',
-          'POSTGRES_PASSWORD=initialized-password',
           'OAUTH_ISSUER=https://mcp.example.com',
           '',
         ].join('\n'),

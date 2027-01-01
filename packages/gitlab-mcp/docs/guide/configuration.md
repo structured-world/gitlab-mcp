@@ -218,24 +218,20 @@ See [OAuth Authentication](/security/oauth) for setup guide.
 
 ## Session Storage
 
-OAuth sessions can be kept in memory, in a file, or in PostgreSQL.
+OAuth sessions can be kept in memory or in a file.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `OAUTH_STORAGE_TYPE` | `memory`, `file`, or `postgresql` | `memory` |
+| `OAUTH_STORAGE_TYPE` | `memory` or `file` | `memory` |
 | `OAUTH_STORAGE_FILE_PATH` | Path for `file` storage | `./data/oauth-sessions.json` |
-| `OAUTH_STORAGE_POSTGRESQL_URL` | PostgreSQL connection string (or `DATABASE_URL`) | — |
 
-- **`memory`** (default) — fastest, zero footprint; sessions are lost on restart
-  and not shared between replicas.
-- **`file`** — single-instance persistence across restarts.
-- **`postgresql`** — persistent, multi-instance. Requires the optional
-  `@structured-world/gitlab-mcp-db` package (or the `gitlab-mcp-db` Docker image),
-  which carries the Prisma-based backend. The default `gitlab-mcp` package/image
-  does not include PostgreSQL — selecting `postgresql` without the db package
-  fails with a clear error telling you to install it.
+- **`memory`** (default): sessions are lost on restart, and users sign in again.
+- **`file`**: sessions survive a restart. Use it for production.
 
-See [Docker + PostgreSQL](/deployment/docker-postgres) for a full deployment.
+Sessions belong to one server process, so an OAuth server runs as a single instance:
+do not put several instances behind a load balancer or point two of them at one file.
+
+See [Docker Compose](/deployment/docker-compose) for a full deployment.
 
 ## Schema Configuration
 

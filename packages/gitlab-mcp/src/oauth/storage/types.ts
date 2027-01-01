@@ -1,8 +1,7 @@
 /**
  * Session Storage Types
  *
- * Interfaces for pluggable session storage backends.
- * Supports in-memory, file-based, and database storage.
+ * Interface of the in-memory and file-based session storage backends.
  */
 
 import {
@@ -56,14 +55,14 @@ export interface LinkedAccountCommit {
  * Session storage backend interface
  *
  * All storage backends must implement this interface for session persistence.
- * Operations are async to support network-based storage (PostgreSQL, Redis).
+ * Operations are async because file storage completes a write before it reports success.
  *
  * Methods returning a boolean report a missing record as `false`. A failed read or
  * write rejects instead, so callers never mistake a storage outage for an absent record.
  */
 export interface SessionStorageBackend {
   /** Backend type identifier */
-  readonly type: 'memory' | 'file' | 'postgresql' | 'redis';
+  readonly type: 'memory' | 'file';
 
   // Session operations
   /** Store a new session; rejects when a session with its id exists. */
@@ -81,16 +80,16 @@ export interface SessionStorageBackend {
    * Atomically validate the primary lease, unspent/unexpired flow, any cached grant and (for a
    * replacement) account lease/token, store the account and consume the flow. False means
    * a precondition changed and nothing was written. Storage errors reject with no partial
-   * commit. Older external backends without this operation cannot safely link accounts.
+   * commit.
    */
-  commitLinkedAccount?(commit: LinkedAccountCommit): Promise<boolean>;
+  commitLinkedAccount(commit: LinkedAccountCommit): Promise<boolean>;
   /**
    * Cache a grant only on its live, unclaimed link flow, without replacing a different
    * cached grant. Return true when that flow holds these tokens. Otherwise retain them
    * under an idempotent, callback-invisible cleanup key and return false. Retries must
    * neither recreate the original state nor overwrite cleanup leases/rotated tokens.
    */
-  cacheLinkedFlowTokens?(flow: AuthCodeFlowState, tokens: GitLabTokenResponse): Promise<boolean>;
+  cacheLinkedFlowTokens(flow: AuthCodeFlowState, tokens: GitLabTokenResponse): Promise<boolean>;
 
   // Device flow operations
   storeDeviceFlow(state: string, flow: DeviceFlowState): Promise<void>;
@@ -113,7 +112,7 @@ export interface SessionStorageBackend {
   getSessionByMcpSessionId(mcpSessionId: string): Promise<OAuthSession | undefined>;
   removeMcpSessionAssociation(mcpSessionId: string): Promise<boolean>;
 
-  // Registered OAuth clients (RFC 7591), shared by every replica
+  // Registered OAuth clients (RFC 7591)
   storeClient(client: RegisteredOAuthClient): Promise<void>;
   getClient(clientId: string): Promise<RegisteredOAuthClient | undefined>;
   /** Record that the client completed an authorization: its registration no longer expires. */
@@ -121,8 +120,8 @@ export interface SessionStorageBackend {
   /** How many clients `registeredFrom` registered at or after `since` (epoch ms), used or not. */
   countClientsRegisteredSince(registeredFrom: string, since: number): Promise<number>;
 
-  // Single-use consumption: of concurrent callers on any replica, exactly one receives
-  // the record and the record is gone afterwards.
+  // Single-use consumption: of concurrent callers, exactly one receives the record and the
+  // record is gone afterwards.
   consumeAuthCode(code: string): Promise<AuthorizationCode | undefined>;
   consumeAuthCodeFlow(internalState: string): Promise<AuthCodeFlowState | undefined>;
   consumeDeviceFlow(state: string): Promise<DeviceFlowState | undefined>;
@@ -130,7 +129,7 @@ export interface SessionStorageBackend {
   /**
    * Reserve the next GitLab poll of a device flow: when the flow exists and its
    * `nextPollAt` is unset or not after `now`, set it to `nextPollAt` and return the flow;
-   * otherwise undefined. Of concurrent pollers on any replica, one wins each interval.
+   * otherwise undefined. Of concurrent pollers, one wins each interval.
    */
   claimDevicePoll(
     state: string,
@@ -142,7 +141,7 @@ export interface SessionStorageBackend {
    * Lease the session's GitLab refresh token for a refresh: succeeds only while the session
    * still holds `expectedRefreshToken` and no other unexpired lease exists, and then holds
    * the lease until `leaseUntil`. GitLab refresh tokens work once, so of concurrent
-   * refreshes on any replica only the lease holder may spend the token.
+   * refreshes only the lease holder may spend the token.
    */
   claimGitLabRefresh(
     sessionId: string,
@@ -168,7 +167,7 @@ export interface SessionStorageBackend {
     updates: Partial<OAuthSession>,
   ): Promise<boolean>;
 
-  // Account settings, shared by every replica
+  // Account settings
   getAccountSettings(accountKey: string): Promise<AccountSettingsRecord | undefined>;
   /**
    * Store an account's settings only while its stored version is still `expectedVersion`
@@ -189,21 +188,19 @@ export interface SessionStorageBackend {
    * Call `handler` for each expired auth code flow that holds GitLab tokens, taken out of
    * its callback's reach: the callback exchanged the code but never finished, so the flow
    * holds the only copy of that grant. The flow is removed once the handler resolves and
-   * kept for the next cleanup when it rejects. Absent in database packages older than this
-   * server.
+   * kept for the next cleanup when it rejects.
    *
    * Register grant cleanup with a positive integer bound covering ownership checks, GitLab
    * requests and token persistence. Shared backends lease each flow for this duration,
    * fence token writes/deletion to that lease, and hide claimed flows from callbacks.
    */
-  onAbandonedFlowGrant?(handler: AbandonedFlowGrantHandler, leaseMs: number): void;
+  onAbandonedFlowGrant(handler: AbandonedFlowGrantHandler, leaseMs: number): void;
   /**
    * Hand each session cleanup expires (not an account linked to a session still stored) to
    * `handler`, which removes it with its linked accounts and ends their GitLab grants;
-   * cleanup deletes whatever the handler left. Absent in database packages older than this
-   * server.
+   * cleanup deletes whatever the handler left.
    */
-  onExpiredSession?(handler: ExpiredSessionHandler): void;
+  onExpiredSession(handler: ExpiredSessionHandler): void;
   close(): Promise<void>;
 
   // Statistics
@@ -225,8 +222,8 @@ export interface SessionStorageStats {
  * Storage configuration
  */
 export interface StorageConfig {
-  /** Storage type: "memory", "file", "postgresql" */
-  type: 'memory' | 'file' | 'postgresql';
+  /** Storage type */
+  type: SessionStorageBackend['type'];
 
   /** File storage options */
   file?: {
@@ -234,16 +231,6 @@ export interface StorageConfig {
     path: string;
     /** Auto-save interval in milliseconds (default: 30000) */
     saveInterval?: number;
-  };
-
-  /** PostgreSQL storage options */
-  postgresql?: {
-    /** Connection string */
-    connectionString: string;
-    /** Table name prefix (default: "oauth_") */
-    tablePrefix?: string;
-    /** Enable SSL (default: true for production) */
-    ssl?: boolean;
   };
 }
 

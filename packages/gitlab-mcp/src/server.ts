@@ -455,7 +455,7 @@ export async function startServer(): Promise<void> {
 
   logInfo('Authentication mode', { mode: getAuthModeDescription() });
 
-  // Initialize session store (required for file-based and PostgreSQL persistence)
+  // Initialize session store (required for file-based persistence)
   if (oauthConfig) {
     await startSessionStore(oauthConfig);
   }
@@ -939,7 +939,7 @@ export async function gracefulShutdown(signal: string): Promise<void> {
   }
 
   try {
-    // Close session store (saves file-based sessions, disconnects PostgreSQL)
+    // Close session store (saves file-based sessions)
     await sessionStore.close();
     logInfo('Session store closed successfully');
   } catch (error) {

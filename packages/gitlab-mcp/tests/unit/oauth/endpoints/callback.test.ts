@@ -23,7 +23,6 @@ jest.mock('../../../../src/oauth/session-store', () => ({
     createSession: jest.fn(),
     deleteSession: jest.fn().mockResolvedValue(true),
     deleteAuthCode: jest.fn().mockResolvedValue(true),
-    linksAccounts: jest.fn(() => true),
     getLinkedSessions: jest.fn(async () => []),
     // Ending a link flow's grant checks the linked accounts under the session's lease.
     getSession: jest.fn(async () => ({ id: 'primary', gitlabRefreshToken: 'primary-refresh' })),
@@ -621,7 +620,7 @@ describe('OAuth Callback Handler', () => {
     });
 
     it('creates the session before the code that references it', async () => {
-      // The PostgreSQL code row has a foreign key on the session.
+      // A code without its session would fail the exchange the client starts at once.
       await callbackHandler(mockRequest as Request, mockResponse as Response);
 
       expect(mockSessionStore.createSession.mock.invocationCallOrder[0]).toBeLessThan(

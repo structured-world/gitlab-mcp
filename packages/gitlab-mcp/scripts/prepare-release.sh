@@ -43,9 +43,8 @@ jq --arg v "$VERSION" --arg description "$DESCRIPTION" \
 # repo root. npm does not: it joins a relative path onto the repository URL, which
 # yields a GitHub page address instead of the file, so the READMEs published to npm
 # get absolute bases (blob URLs for links, raw URLs for images).
-#   packages/gitlab-mcp/README.md    (npm core page)    -> absolute
+#   packages/gitlab-mcp/README.md    (npm page)          -> absolute
 #   <repo root>/README.md            (GitHub repo page)  -> .
-#   packages/gitlab-mcp-db/README.md (npm db page)       -> absolute
 if [[ ! -f "README.md.in" ]]; then
   echo "ERROR: README.md.in not found" >&2
   exit 1
@@ -67,7 +66,6 @@ render_readme() {
 }
 render_readme README.md "$NPM_LINK_BASE" "$NPM_ASSET_BASE"
 render_readme ../../README.md . .
-render_readme ../gitlab-mcp-db/README.md "$NPM_LINK_BASE" "$NPM_ASSET_BASE"
 
 # Update MCP manifest tools list in package.json
 # Reuse the same catalog and metrics that rendered the README and Registry entry.

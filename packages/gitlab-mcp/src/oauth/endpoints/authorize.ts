@@ -311,8 +311,8 @@ async function handleAuthorizationCodeFlow(
   // Generate internal state for GitLab callback
   const internalState = generateRandomString(32);
 
-  // Store auth code flow state (expires in 10 minutes). The callback may land on another
-  // replica, so the browser goes to GitLab only once the flow is stored.
+  // Store auth code flow state (expires in 10 minutes). The callback needs it, also after a
+  // restart, so the browser goes to GitLab only once the flow is stored.
   try {
     await sessionStore.storeAuthCodeFlow(internalState, {
       requestedGitlabScopes: params.app.scopes.split(/[,\s]+/).filter(Boolean),
@@ -498,14 +498,13 @@ export async function pollHandler(req: Request, res: Response): Promise<void> {
   }
 
   // RFC 8628 3.5: never poll GitLab sooner than the flow's interval, however often the
-  // page or another replica asks. The reservation is atomic and lasts until this poll's
-  // GitLab requests can no longer be running, so no other replica presents the same
-  // single-use device code meanwhile; the poll's outcome then sets the next poll one
-  // interval later.
+  // page asks. The reservation is atomic and lasts until this poll's GitLab requests can no
+  // longer be running, so no other request presents the same single-use device code
+  // meanwhile; the poll's outcome then sets the next poll one interval later.
   const now = Date.now();
   const reservedUntil = now + Math.max(flow.interval * 1000, GITLAB_REQUEST_MAX_MS);
   // The reservation returns the stored flow: GitLab tokens or a slowed interval another
-  // replica stored since the read above are used and kept.
+  // request stored since the read above are used and kept.
   const claimed = await sessionStore.claimDevicePoll(flow_state, now, reservedUntil);
   if (!claimed) {
     res.json({ status: 'pending', interval: flow.interval });

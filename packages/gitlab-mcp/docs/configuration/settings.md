@@ -112,7 +112,7 @@ shares ten connection requests across the whole scope; an incomplete scan is rep
 `partial`. Targetless vulnerability listings compose the targets' connections, filter
 each finding by its project, deduplicate, and sort before returning the requested page.
 They share the same ten-request/1000-row bound. Their `scope:` cursor is bound to the
-scope and filters, works across server replicas, and must be restarted after either
+scope and filters, stays valid across a server restart, and must be restarted after either
 changes. If the bound prevents a complete scan, the sorted result is marked `partial`;
 narrow the scope for a complete listing. No snapshot is retained between calls.
 For deploy keys, explicit `public: false` follows the ordinary scoped listing, just
@@ -238,7 +238,6 @@ recommendations, and `find_scope_targets` finds projects and groups to scope to.
 
 | Deployment                                                                         | Account settings are kept in                                                                                                                                                |
 | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OAuth with PostgreSQL session storage                                              | The session storage database                                                                                                                                                |
 | OAuth with file session storage                                                    | The session storage file                                                                                                                                                    |
 | OAuth with sessions in memory (the default), or a local server with a static token | `~/.config/gitlab-mcp/settings/` of the user running the server, shared by every server process of that user; settings survive a restart even though memory sessions do not |
 

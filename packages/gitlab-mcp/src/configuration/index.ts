@@ -3,7 +3,6 @@
  * the preset loader and per-session tool-list notifications.
  */
 
-import { logWarn } from '../logger';
 import { isOAuthEnabled } from '../oauth/config';
 import { sessionStore } from '../oauth/session-store';
 import { ProfileLoader } from '../profiles/loader';
@@ -22,10 +21,9 @@ export { resolveCaller, runWithCaller, currentCaller, type Caller } from './call
 let settingsStore: Promise<SettingsStore> | undefined;
 
 /**
- * Settings live with the sessions when that storage can keep them (file or PostgreSQL).
- * Otherwise (a local server, sessions held in memory as
- * the OAuth default, or a database package older than the server) they live in the
- * local settings directory, so saved settings survive a restart and calls keep working.
+ * Settings live with the sessions when those are kept in a file. Otherwise (a local server,
+ * or sessions held in memory as the OAuth default) they live in the local settings
+ * directory, so saved settings survive a restart.
  */
 function storeOfDeployment(): Promise<SettingsStore> {
   settingsStore ??= (async (): Promise<SettingsStore> => {
@@ -38,12 +36,6 @@ function storeOfDeployment(): Promise<SettingsStore> {
         put: (accountKey, settings, expectedVersion) =>
           sessionStore.putAccountSettings(accountKey, settings, expectedVersion),
       };
-    }
-    if (sessionsStored && sessionStore.getBackendType() !== 'memory') {
-      logWarn(
-        'The session storage cannot keep account settings; upgrade @structured-world/gitlab-mcp-db to the version of this server. Settings are kept in the local settings directory meanwhile.',
-        { backend: sessionStore.getBackendType() },
-      );
     }
     return new LocalSettingsFile(localSettingsDir());
   })().catch((error: unknown) => {

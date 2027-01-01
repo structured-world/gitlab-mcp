@@ -5,9 +5,9 @@
 
 import * as p from '@clack/prompts';
 import { randomBytes } from 'crypto';
-import { DiscoveryResult, SetupResult, DockerDeploymentType } from '../types';
+import { DiscoveryResult, SetupResult } from '../types';
 import { initDockerConfig, startContainer } from '../../docker/docker-utils';
-import { completionDependencyError, getContainerRuntime } from '../../docker/container-runtime';
+import { getContainerRuntime } from '../../docker/container-runtime';
 import { DEFAULT_DOCKER_CONFIG } from '../../docker/types';
 import { promptOAuthIssuer } from '../../docker/oauth-issuer-prompt';
 import { runToolSelectionFlow, applyManualCategories } from './tool-selection';
@@ -40,33 +40,7 @@ export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<Se
     return { success: false, mode: 'server', error: 'Compose tool not installed' };
   }
 
-  // Step 1: Deployment type
-  const deploymentType = await p.select<DockerDeploymentType>({
-    message: 'Deployment type:',
-    options: [
-      {
-        value: 'standalone' as DockerDeploymentType,
-        label: 'Docker standalone',
-        hint: 'Stateless, for dev/testing',
-      },
-      {
-        value: 'external-db' as DockerDeploymentType,
-        label: 'Docker + external PostgreSQL',
-        hint: 'Production with existing database',
-      },
-      {
-        value: 'compose-bundle' as DockerDeploymentType,
-        label: 'Docker Compose bundle',
-        hint: 'All-in-one with postgres included',
-      },
-    ],
-  });
-
-  if (p.isCancel(deploymentType)) {
-    return { success: false, mode: 'server', error: 'Cancelled' };
-  }
-
-  // Step 2: Port configuration
+  // Step 1: Port configuration
   const port = await p.text({
     message: 'HTTP port for MCP server:',
     placeholder: '3333',
@@ -84,10 +58,10 @@ export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<Se
     return { success: false, mode: 'server', error: 'Cancelled' };
   }
 
-  // Step 3: OAuth configuration
+  // Step 2: OAuth configuration
   const enableOAuth = await p.confirm({
     message: 'Enable OAuth for multi-user support?',
-    initialValue: deploymentType !== 'standalone',
+    initialValue: false,
   });
 
   if (p.isCancel(enableOAuth)) {
@@ -95,39 +69,11 @@ export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<Se
   }
 
   let oauthSessionSecret: string | undefined;
-  let databaseUrl: string | undefined;
   let oauthIssuer: string | undefined;
-
-  if (enableOAuth && deploymentType !== 'standalone') {
-    // PostgreSQL deployments start the server only after a one-shot migration.
-    const unsupported = completionDependencyError(runtime);
-    if (unsupported) {
-      p.log.error(unsupported);
-      return { success: false, mode: 'server', error: unsupported };
-    }
-  }
 
   if (enableOAuth) {
     oauthSessionSecret = randomBytes(32).toString('hex');
     p.log.info('Session secret generated and stored in .env file (not in compose).');
-
-    if (deploymentType === 'external-db') {
-      const dbUrl = await p.text({
-        message: 'PostgreSQL DATABASE_URL:',
-        placeholder: 'postgresql://user:pass@host:5432/gitlab_mcp',
-        validate: (v) => {
-          if (!v?.startsWith('postgresql://')) {
-            return 'Must be a valid PostgreSQL URL';
-          }
-          return undefined;
-        },
-      });
-
-      if (p.isCancel(dbUrl)) {
-        return { success: false, mode: 'server', error: 'Cancelled' };
-      }
-      databaseUrl = dbUrl;
-    }
 
     const issuer = await promptOAuthIssuer(Number.parseInt(port, 10));
     if (p.isCancel(issuer)) {
@@ -136,14 +82,14 @@ export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<Se
     oauthIssuer = issuer;
   }
 
-  // Step 4: Tool configuration
+  // Step 3: Tool configuration
   const toolConfig = await runToolSelectionFlow();
 
   if (!toolConfig) {
     return { success: false, mode: 'server', error: 'Cancelled' };
   }
 
-  // Step 5: Create Docker configuration with tool selection and deployment type applied
+  // Step 4: Create Docker configuration with tool selection applied
   const toolEnv: Record<string, string> = {};
   if (toolConfig.mode === 'preset' && toolConfig.preset) {
     toolEnv.GITLAB_PROFILE = toolConfig.preset;
@@ -156,11 +102,9 @@ export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<Se
   const config = {
     ...DEFAULT_DOCKER_CONFIG,
     port: parseInt(port, 10),
-    deploymentType,
     oauthEnabled: enableOAuth,
     oauthSessionSecret,
     oauthIssuer,
-    databaseUrl,
     environment: Object.keys(toolEnv).length > 0 ? toolEnv : undefined,
   };
 
@@ -171,7 +115,7 @@ export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<Se
     initDockerConfig(config);
     spinner.stop('Docker configuration created!');
 
-    // Step 6: Start container
+    // Step 5: Start container
     const startNow = await p.confirm({
       message: 'Start the container now?',
       initialValue: true,
@@ -194,7 +138,6 @@ export async function runServerSetupFlow(discovery: DiscoveryResult): Promise<Se
       mode: 'server',
       dockerConfig: {
         port: parseInt(port, 10),
-        deploymentType,
         instances: [],
       },
     };

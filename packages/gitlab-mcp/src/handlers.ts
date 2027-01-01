@@ -1597,7 +1597,7 @@ export async function setupHandlers(server: Server): Promise<void> {
   // used refuses it. Managing the accounts runs as the request's own account, whose token
   // it needs no more than that, so a broken linked account can always be unlinked.
   // The timeout starts when the call arrives: resolving the account (a token refresh, a
-  // wait for another replica's refresh lease) counts against it like the handler does.
+  // wait for another operation's lease) counts against it like the handler does.
   server.setRequestHandler('tools/call', (request, ctx) => {
     const deadline = startCallDeadline();
     const signal = AbortSignal.any([ctx.mcpReq.signal, deadline.signal]);

@@ -22,7 +22,7 @@ Before running the container, ensure you have a [GitLab Personal Access Token](/
 See the [Authentication Guide](/guide/authentication#scopes) for scope details and what breaks without `api`.
 
 ::: tip
-For detailed deployment options (standalone, PostgreSQL, Compose), see [Deployment](/deployment/). For guided Docker setup, run:
+For detailed deployment options (standalone, Compose with OAuth), see [Deployment](/deployment/). For guided Docker setup, run:
 ```bash
 npx @structured-world/gitlab-mcp docker init
 ```

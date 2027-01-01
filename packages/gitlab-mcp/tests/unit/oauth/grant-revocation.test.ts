@@ -1,6 +1,6 @@
 /**
  * Ending the GitLab grants of sessions and flows that are removed: the store's cleanups,
- * a removal on a store without linked accounts, and abandoned flows.
+ * a removal of a session, and abandoned flows.
  */
 
 import {
@@ -27,7 +27,6 @@ jest.mock('../../../src/oauth/session-store', () => ({
     onAbandonedFlowGrant: jest.fn(),
     onExpiredSession: jest.fn(),
     cleanup: jest.fn(),
-    linksAccounts: jest.fn(),
     getLinkedSessions: jest.fn(),
     getSession: jest.fn(),
     deleteSession: jest.fn(),
@@ -90,7 +89,6 @@ const linkFlow = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockRefresh.mockReset();
-  mockStore.linksAccounts.mockReturnValue(true);
   mockStore.getLinkedSessions.mockResolvedValue([]);
   mockStore.getSession.mockResolvedValue(session);
   mockStore.deleteSession.mockResolvedValue(true);
@@ -107,8 +105,8 @@ describe('startSessionStore', () => {
   it.each([true, false])(
     'rejects an expired cleanup lease before upstream work (expired token: %s)',
     async (expired) => {
-      // A replica can pause on a storage read past its lease. It must not refresh or
-      // revoke after another replica can claim that flow, even when its snapshot is live.
+      // A cleanup can pause on a storage read past its lease. It must not refresh or
+      // revoke after another one can claim that flow, even when its snapshot is live.
       await startSessionStore(config);
       const onFlow = mockStore.onAbandonedFlowGrant.mock.calls[0][0];
       const flow = {
@@ -281,14 +279,9 @@ describe('startSessionStore', () => {
 });
 
 describe('endSession', () => {
-  // A database package older than the server keeps no linked accounts: only the session's
-  // own grant ends.
-  it('ends only the session grant on a store without linked accounts', async () => {
-    mockStore.linksAccounts.mockReturnValue(false);
-
+  it('ends only the session grant when no account is linked', async () => {
     await endSession(session, config);
 
-    expect(mockStore.getLinkedSessions).not.toHaveBeenCalled();
     expect(mockRevoke).toHaveBeenCalledTimes(1);
     expect(mockRevoke).toHaveBeenCalledWith('gl-access', config, app);
   });

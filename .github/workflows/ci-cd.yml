@@ -82,12 +82,6 @@ jobs:
         run: yarn test:project-responses:compiled
         working-directory: packages/gitlab-mcp
 
-      - name: Build optional db package
-        run: yarn workspace @structured-world/gitlab-mcp-db build
-
-      - name: Run optional db package tests
-        run: yarn workspace @structured-world/gitlab-mcp-db test
-
       - name: Validate TOOLS.md generation
         run: yarn list-tools --export --toc > /dev/null
         working-directory: packages/gitlab-mcp
@@ -272,90 +266,40 @@ jobs:
     permissions:
       contents: read
 
-    # Local registry so the db image can be built `FROM` the just-built
-    # core image. The buildx `docker-container` builder is isolated from
-    # the host docker daemon, so a `--load`ed core image is NOT visible to
-    # the db build (it would try to pull `structured-world/gitlab-mcp:test`
-    # from docker.io and fail). Pushing core to this in-job registry and
-    # referencing it via `localhost:5000` is the canonical chained-image
-    # pattern; the builder reaches it via `driver-opts: network=host`.
-    services:
-      registry:
-        image: registry:2
-        ports:
-          - 5000:5000
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
-        with:
-          # Host network so the builder can reach the in-job registry at
-          # localhost:5000 (to push core and pull it for the db FROM).
-          driver-opts: network=host
 
-      # PR test build (single-platform, no docker.io push). Core is pushed
-      # to the in-job registry so the db image can resolve it via FROM; the
-      # release workflow does the multi-platform docker.io push.
-      - name: Build core Docker image (test only)
+      # PR test build (single-platform, nothing is pushed); the release workflow
+      # publishes the multi-platform image.
+      - name: Build Docker image (test only)
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./packages/gitlab-mcp/Dockerfile
           platforms: linux/amd64
-          push: true
-          tags: localhost:5000/${{ env.IMAGE_NAME }}:test
+          # Load the image into the host daemon for the run test below.
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:test
           cache-from: type=gha,scope=core
           cache-to: type=gha,mode=max,scope=core
 
-      - name: Build db Docker image layered on core (test only)
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./packages/gitlab-mcp-db/Dockerfile
-          build-args: |
-            CORE_IMAGE=localhost:5000/${{ env.IMAGE_NAME }}:test
-          platforms: linux/amd64
-          # Load the layered image into the host daemon for the run-test below.
-          load: true
-          tags: ${{ env.IMAGE_NAME }}-db:test
-          cache-from: type=gha,scope=db
-          cache-to: type=gha,mode=max,scope=db
-
-      - name: Test Docker images
+      - name: Test Docker image
         run: |
           # Use --entrypoint node + a self-exiting script: the default entrypoint
           # starts a long-lived server (it ignores --version and never exits, so
-          # `docker run ... --version` would hang). Core lives in the in-job
-          # registry (pulled on run); the db image was loaded to the host daemon.
-          # Core ships without Prisma: PostgreSQL storage comes only with the db image.
-          docker run --rm --entrypoint node localhost:5000/${{ env.IMAGE_NAME }}:test \
-            -e "const fs=require('fs'); if (!fs.existsSync('/app/dist/src/main.js')) process.exit(1); if (['prisma','@prisma'].some((p) => fs.existsSync('/app/node_modules/' + p))) process.exit(1); console.log('core image ok')"
+          # `docker run ... --version` would hang).
+          docker run --rm --entrypoint node ${{ env.IMAGE_NAME }}:test \
+            -e "if (!require('fs').existsSync('/app/dist/src/main.js')) process.exit(1); console.log('image ok')"
           # Generated deployments keep file-based OAuth storage on a fresh named volume at
           # /data: the app user must be able to write there.
-          docker run --rm --entrypoint node -v gitlab-mcp-ci-data:/data localhost:5000/${{ env.IMAGE_NAME }}:test \
+          docker run --rm --entrypoint node -v gitlab-mcp-ci-data:/data ${{ env.IMAGE_NAME }}:test \
             -e "require('fs').writeFileSync('/data/write-check', 'ok'); console.log('data volume writable')"
           docker volume rm gitlab-mcp-ci-data
-          # The layered image must load every module the backend needs: a query
-          # against a closed port has to fail as unreachable, not as a missing module.
-          docker run --rm --entrypoint node \
-            -v "$PWD/packages/gitlab-mcp-db/scripts/runtime-smoke.cjs:/tmp/runtime-smoke.cjs:ro" \
-            ${{ env.IMAGE_NAME }}-db:test /tmp/runtime-smoke.cjs
-          # The bundled Prisma CLI must load its config, schema and engine and reach
-          # the connection step (P1001 against a closed port).
-          migrate_output=$(docker run --rm --entrypoint node \
-            -e OAUTH_STORAGE_POSTGRESQL_URL=postgresql://smoke@127.0.0.1:1/smoke \
-            -w /app/node_modules/@structured-world/gitlab-mcp-db \
-            ${{ env.IMAGE_NAME }}-db:test node_modules/prisma/build/index.js migrate deploy 2>&1 || true)
-          echo "$migrate_output"
-          echo "$migrate_output" | grep -q 'P1001'
-          # The migration command the deployments run must load its modules (pg driver).
-          docker run --rm --entrypoint node \
-            -w /app/node_modules/@structured-world/gitlab-mcp-db \
-            ${{ env.IMAGE_NAME }}-db:test -e "require('./dist/src/migrate.js'); console.log('migrate command ok')"
 
   # Job 3: Summary
   summary:

@@ -3,7 +3,6 @@
  */
 
 import { spawnSync, spawn, ChildProcess } from 'child_process';
-import { randomBytes } from 'crypto';
 import { chmodSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import YAML from 'yaml';
@@ -167,60 +166,10 @@ export function getDockerStatus(containerName: string = 'gitlab-mcp'): DockerSta
   return result;
 }
 
-/** Connection string of the database bundled by the compose-bundle deployment */
-const BUNDLED_POSTGRESQL_URL =
-  'postgresql://gitlab_mcp:${POSTGRES_PASSWORD}@postgres:5432/gitlab_mcp';
-
-/**
- * PostgreSQL URL the deployment stores OAuth sessions in, as written into the compose
- * file; undefined when sessions live in a file on the data volume. An external URL
- * carries its password, so it stays in .env and the compose file references it.
- */
-function sessionDatabaseUrl(config: DockerConfig): string | undefined {
-  if (!config.oauthEnabled) return undefined;
-  if (config.deploymentType === 'compose-bundle') return BUNDLED_POSTGRESQL_URL;
-  if (config.deploymentType === 'external-db') {
-    // The compose file references the URL written to .env; without one Compose would
-    // substitute an empty string and the migrations could not start.
-    if (!config.databaseUrl) {
-      throw new Error('An external-db deployment with OAuth needs the PostgreSQL connection URL');
-    }
-    return '${OAUTH_STORAGE_POSTGRESQL_URL}';
-  }
-  return undefined;
-}
-
-const CORE_IMAGE_REPOSITORY = 'ghcr.io/structured-world/gitlab-mcp';
-
-/**
- * Image of a deployment that keeps sessions in PostgreSQL. Only the db image carries that
- * backend, so the released core image is replaced by the db image of the same tag; any
- * other image is taken as a db build already.
- */
-function databaseImage(image: string): string {
-  if (image !== CORE_IMAGE_REPOSITORY && !image.startsWith(`${CORE_IMAGE_REPOSITORY}:`)) {
-    if (!image.startsWith(`${CORE_IMAGE_REPOSITORY}@`)) return image;
-    // A digest names one build of the core image; its db image has another digest.
-    throw new Error('Pin the gitlab-mcp-db image by tag or digest for a PostgreSQL deployment');
-  }
-  return image.replace(CORE_IMAGE_REPOSITORY, `${CORE_IMAGE_REPOSITORY}-db`);
-}
-
-/**
- * A URL as a literal .env value: Compose interpolates unquoted values (a "$" in a password
- * would be replaced) but keeps single-quoted ones as written. A single quote inside the
- * URL is percent-encoded, which PostgreSQL decodes back to the same connection string.
- */
-function envLiteralUrl(url: string): string {
-  return `'${url.replaceAll("'", '%27')}'`;
-}
-
 /**
  * Generate docker-compose.yml content
  */
 export function generateDockerCompose(config: DockerConfig): string {
-  const databaseUrl = sessionDatabaseUrl(config);
-  const image = databaseUrl ? databaseImage(config.image) : config.image;
   const environment = [
     'TRANSPORT=sse',
     'HOST=0.0.0.0',
@@ -232,7 +181,7 @@ export function generateDockerCompose(config: DockerConfig): string {
     version: '3.8',
     services: {
       'gitlab-mcp': {
-        image,
+        image: config.image,
         container_name: config.containerName,
         ports: [`\${PORT:-${config.port}}:3333`],
         environment,
@@ -251,66 +200,13 @@ export function generateDockerCompose(config: DockerConfig): string {
     environment.push(
       'OAUTH_SESSION_SECRET=${OAUTH_SESSION_SECRET}',
       'OAUTH_ISSUER=${OAUTH_ISSUER}',
-    );
-    if (databaseUrl) {
-      environment.push(
-        'OAUTH_STORAGE_TYPE=postgresql',
-        `OAUTH_STORAGE_POSTGRESQL_URL=${databaseUrl}`,
-      );
-    } else {
       // Sessions survive restarts on the data volume
-      environment.push(
-        'OAUTH_STORAGE_TYPE=file',
-        'OAUTH_STORAGE_FILE_PATH=/data/oauth-sessions.json',
-      );
-    }
+      'OAUTH_STORAGE_TYPE=file',
+      'OAUTH_STORAGE_FILE_PATH=/data/oauth-sessions.json',
+    );
     // The instance list (GITLAB_INSTANCES, rewritten whenever instances change) and the
     // instance secrets it names (kept in .env) reach the server at every start.
     compose.services['gitlab-mcp'].env_file = ['.env', INSTANCES_ENV_FILE];
-  }
-
-  if (databaseUrl) {
-    // One-shot schema migration from the db image; the server starts only after it
-    // succeeds. It waits for the database to accept connections itself and baselines a
-    // database created before migrations shipped. The bundled database is only started
-    // first: podman-compose 1.6.0 on Podman 4.9.3 hangs on `service_healthy`
-    // (https://github.com/containers/podman-compose/issues/1541).
-    compose.services.migrate = {
-      image,
-      restart: 'no',
-      working_dir: '/app/node_modules/@structured-world/gitlab-mcp-db',
-      entrypoint: ['node', 'dist/src/migrate.js'],
-      environment: [`OAUTH_STORAGE_POSTGRESQL_URL=${databaseUrl}`],
-      ...(config.deploymentType === 'compose-bundle' && { depends_on: ['postgres'] }),
-    };
-    compose.services['gitlab-mcp'].depends_on = {
-      migrate: { condition: 'service_completed_successfully' },
-    };
-  }
-
-  // Add compose-bundle postgres service (only when OAuth needs a database)
-  if (config.deploymentType === 'compose-bundle' && config.oauthEnabled) {
-    compose.services.postgres = {
-      image: 'postgres:16-alpine',
-      container_name: `${config.containerName}-db`,
-      ports: [],
-      environment: [
-        'POSTGRES_USER=gitlab_mcp',
-        'POSTGRES_PASSWORD=${POSTGRES_PASSWORD}',
-        'POSTGRES_DB=gitlab_mcp',
-      ],
-      volumes: ['postgres-data:/var/lib/postgresql/data'],
-      restart: 'unless-stopped',
-      healthcheck: {
-        test: ['CMD-SHELL', 'pg_isready -U gitlab_mcp'],
-        interval: '5s',
-        timeout: '5s',
-        retries: 5,
-      },
-    };
-    if (compose.volumes) {
-      compose.volumes['postgres-data'] = {};
-    }
   }
 
   // Add tool configuration environment variables
@@ -647,16 +543,6 @@ export function saveEnvFile(config: DockerConfig): void {
     managed.set('OAUTH_ISSUER', config.oauthIssuer ?? `http://localhost:${config.port}`);
   }
 
-  if (config.deploymentType === 'compose-bundle' && config.oauthEnabled) {
-    // Generate a strong random postgres password for the bundled database
-    managed.set('POSTGRES_PASSWORD', randomBytes(24).toString('base64url'));
-  }
-
-  if (config.deploymentType === 'external-db' && config.oauthEnabled && config.databaseUrl) {
-    // The compose file references it; the URL carries the database password
-    managed.set('OAUTH_STORAGE_POSTGRESQL_URL', envLiteralUrl(config.databaseUrl));
-  }
-
   if (managed.size > 0) {
     const envPath = join(configDir, '.env');
     let existing = '';
@@ -670,11 +556,8 @@ export function saveEnvFile(config: DockerConfig): void {
   }
 }
 
-/**
- * Generated secrets keep the value already written: a new session secret would end every
- * session, a new database password would not match the database initialized with the old.
- */
-const GENERATED_ENV_KEYS = new Set(['OAUTH_SESSION_SECRET', 'POSTGRES_PASSWORD']);
+/** Generated once and kept as written: a new session secret would end every session. */
+const GENERATED_ENV_KEY = 'OAUTH_SESSION_SECRET';
 
 /** Variable a `.env` line assigns, if any. */
 function envLineKey(line: string): string | undefined {
@@ -695,7 +578,7 @@ export function mergeEnvFile(existing: string, managed: ReadonlyMap<string, stri
     // A repeated assignment of a managed key would override the value written here.
     if (written.has(key)) return [];
     written.add(key);
-    return [GENERATED_ENV_KEYS.has(key) ? line : `${key}=${value}`];
+    return [key === GENERATED_ENV_KEY ? line : `${key}=${value}`];
   });
   for (const [key, value] of managed) {
     if (!written.has(key)) merged.push(`${key}=${value}`);

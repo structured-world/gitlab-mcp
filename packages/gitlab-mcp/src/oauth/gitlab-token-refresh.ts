@@ -2,10 +2,9 @@
  * Refresh of a session's GitLab tokens
  *
  * GitLab rotates refresh tokens: a refresh token works once. Concurrent requests of one
- * account (parallel tool calls, several replicas) must therefore not each spend it. In this
- * process concurrent refreshes of a session share one GitLab call; across replicas only the
- * holder of the storage lease spends the token, and the others wait for the tokens it
- * stores.
+ * account (parallel tool calls) must therefore not each spend it: concurrent refreshes of a
+ * session share one GitLab call, made under the session's lease, which also keeps out a
+ * revocation or an account link working on the same grant.
  */
 
 import type { OAuthConfig } from './config';
@@ -21,12 +20,11 @@ import { logDebug, logWarn, truncateId } from '../logger';
 /** Time left after the GitLab call for storing the new tokens (with retries). */
 const STORE_BUDGET_MS = 15_000;
 /**
- * How long a replica holds the refresh token. It outlasts the longest GitLab call the
- * request timeouts allow, so no other replica can claim the token while this one may
- * still be spending it.
+ * How long a refresh holds the refresh token. It outlasts the longest GitLab call the
+ * request timeouts allow, so nobody else can claim the token while it may still be spent.
  */
 const REFRESH_LEASE_MS = GITLAB_REQUEST_MAX_MS + STORE_BUDGET_MS;
-/** How often a replica waiting for another replica's refresh re-reads the session. */
+/** How often a caller waiting for the session's lease re-reads the session. */
 const LEASE_POLL_MS = 200;
 /** First delay before retrying a failed write of refreshed tokens; doubles each time. */
 const STORE_RETRY_MS = 200;
@@ -68,8 +66,8 @@ function releaseLease(sessionId: string, leaseUntil: number): Promise<void> {
 /**
  * Store tokens GitLab just issued; false when the session no longer exists. GitLab has
  * already spent the old refresh token, so losing them disconnects the account: a failed
- * write is retried while this replica still holds the lease (no other replica can spend
- * the old token meanwhile), with backoff.
+ * write is retried with backoff while the lease is held (nobody else can spend the old
+ * token meanwhile).
  */
 async function storeRefreshedTokens(
   sessionId: string,
@@ -170,7 +168,7 @@ async function refreshSession(
   return claimOrWait(session, spentToken, config, deadline);
 }
 
-/** Claim the refresh lease, or wait for the replica holding it to store new tokens. */
+/** Claim the session's lease, or wait for its holder to finish or store new tokens. */
 async function claimOrWait(
   session: OAuthSession,
   spentToken: string,
@@ -182,12 +180,12 @@ async function claimOrWait(
   if (await sessionStore.claimGitLabRefresh(session.id, spentToken, now, leaseUntil)) {
     return refreshHoldingLease(session, spentToken, config, leaseUntil);
   }
-  // Another replica holds the lease or already refreshed: use the tokens it stores.
+  // Another operation holds the lease or already refreshed: use the tokens it stores.
   const current = await sessionStore.getSession(session.id);
   if (!current) return undefined;
   if (current.gitlabRefreshToken !== spentToken) return current;
   if (Date.now() >= deadline) {
-    throw new Error('GitLab token refresh on another replica did not finish');
+    throw new Error('Another operation holding the GitLab grant did not finish');
   }
   await sleep(LEASE_POLL_MS);
   return claimOrWait(session, spentToken, config, deadline);

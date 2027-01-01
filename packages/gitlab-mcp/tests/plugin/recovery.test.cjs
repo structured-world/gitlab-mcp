@@ -26,19 +26,27 @@ const createGate = (holds) => ({
   release: Promise.withResolvers(),
 });
 
-/** An MCP server with an account, a tool marked read-only and a tool without any marking. */
-function fixtureServer(calls, gate) {
+/**
+ * An MCP server with an account, a tool marked read-only and a tool without any marking. The
+ * read-only tool is on the last catalog page: whether a call reads must not depend on the page.
+ */
+function fixtureServer(calls, gate, pages = 2) {
   const server = new Server({ name: 'fixture', version: '1' }, { capabilities: { tools: {} } });
   server.fallbackRequestHandler = async (request, ctx) => {
-    if (request.method === 'tools/list')
+    if (request.method === 'tools/list') {
+      const page = Number(request.params?.cursor ?? 1);
+      const last = page === pages;
+      const names = page === 1 ? ['get_profile', 'write_fixture'] : [`filler_${page}`];
       return {
-        tools: ['get_profile', 'read_fixture', 'write_fixture'].map((name) => ({
+        tools: (last ? ['read_fixture'] : names).map((name) => ({
           name,
           description: name,
           inputSchema: { type: 'object' },
-          ...(name === 'read_fixture' ? { annotations: { readOnlyHint: true } } : {}),
+          ...(last ? { annotations: { readOnlyHint: true } } : {}),
         })),
+        ...(last ? {} : { nextCursor: String(page + 1) }),
       };
+    }
     const { name } = request.params;
     if (name === 'get_profile') return { content: [], structuredContent: { id: 'fixture' } };
     calls.push(name);
@@ -370,7 +378,7 @@ test('a selection removed after the close is not reopened', async (t) => {
 });
 
 /** An HTTP MCP server that can forget its sessions, as a restart does. */
-async function httpFixture(t, { sessions }) {
+async function httpFixture(t, { sessions, pages }) {
   const calls = [];
   const gate = createGate();
   const open = new Map();
@@ -395,7 +403,7 @@ async function httpFixture(t, { sessions }) {
         enableJsonResponse: true,
         onsessioninitialized: (session) => open.set(session, transport),
       });
-      await fixtureServer(calls, gate).connect(transport);
+      await fixtureServer(calls, gate, pages).connect(transport);
     }
     await transport.handleRequest(req, res, body);
   });
@@ -455,6 +463,15 @@ test('a broken HTTP request is repeated for reads only', async (t) => {
 
   assert.deepEqual(f.calls, ['read_fixture', 'read_fixture']);
   assert.equal(f.connections.active, active);
+});
+
+test('the number of catalog pages limits neither connecting nor repeating a read', async (t) => {
+  // The SDK client stops after 64 pages by default; the setup deadline is the intended bound.
+  const f = await httpFixture(t, { sessions: false, pages: 70 });
+  assert.notEqual((await f.call('read_fixture')).isError, true);
+  f.drops = 1;
+  assert.notEqual((await f.call('read_fixture')).isError, true);
+  assert.deepEqual(f.calls, ['read_fixture', 'read_fixture']);
 });
 
 test('a 404 without a session keeps the backend selected', async (t) => {

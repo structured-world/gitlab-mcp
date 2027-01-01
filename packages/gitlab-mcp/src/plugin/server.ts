@@ -451,6 +451,7 @@ async function readableBackend(
   if (backend?.snapshot.revision !== broken.snapshot.revision) return undefined;
   if (!call) return backend;
   try {
+    // Without a cursor the SDK client follows nextCursor itself and returns the whole catalog.
     const { tools: offered } = await backend.client.listTools(undefined, { signal });
     const tool = offered.find(({ name }) => name === request.params?.name);
     return tool?.annotations?.readOnlyHint === true ? backend : undefined;

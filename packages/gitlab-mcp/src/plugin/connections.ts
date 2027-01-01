@@ -358,7 +358,8 @@ export class Connections {
     if (!connection) throw new Error('No connection is selected.');
     const client = new Client(
       { name: 'gitlab-mcp-plugin', version: '1.0.0' },
-      { capabilities: this.capabilities },
+      // No page limit: the setup deadline already bounds reading the catalog.
+      { capabilities: this.capabilities, listMaxPages: 0 },
     );
     let backend: Backend;
     let transport: Transport;
@@ -409,21 +410,15 @@ export class Connections {
   }
 
   private async qualify(backend: Backend): Promise<void> {
-    // One SDK request budget covers the whole handshake, including arbitrarily paginated discovery.
+    // One SDK request budget covers the whole handshake, including every page of the catalog.
     const signal = AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MSEC);
     backend.stage = 'initialization';
     await backend.client.connect(backend.transport, { signal });
     backend.stage = 'tool discovery';
-    let cursor: string | undefined;
-    for (;;) {
-      const page = await backend.client.listTools({ cursor }, { signal });
-      if (page.tools.some((tool) => tool.name === 'get_profile')) break;
-      // MCP pagination ends only when nextCursor is absent; cursors are opaque strings.
-      // https://modelcontextprotocol.io/specification/2025-11-25/server/utilities/pagination
-      if (page.nextCursor === undefined)
-        throw new Error('This endpoint is not a supported GitLab MCP server.');
-      cursor = page.nextCursor;
-    }
+    // Without a cursor the SDK client follows nextCursor itself and returns the whole catalog.
+    const { tools } = await backend.client.listTools(undefined, { signal });
+    if (!tools.some((tool) => tool.name === 'get_profile'))
+      throw new Error('This endpoint is not a supported GitLab MCP server.');
     backend.stage = 'account verification';
     const profile = await backend.client.request(
       { method: 'tools/call', params: { name: 'get_profile', arguments: {} } },

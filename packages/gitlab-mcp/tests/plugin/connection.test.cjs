@@ -627,11 +627,12 @@ test(
         { method: 'tools/call', params: { name: 'write_once', arguments: {} } },
         ResultSchema,
       );
-      const rejected = assert.rejects(writing, /Connection (changed|closed)/i);
       await began;
       await connections.disconnect(status.revision);
       release();
-      await rejected;
+      const interrupted = await writing;
+      assert.equal(interrupted.isError, true);
+      assert.match(interrupted.content[0].text, /connection changed/);
       assert.equal(writes, 1);
       assert(!(await client.listTools()).tools.some((t) => t.name === 'write_once'));
     } finally {

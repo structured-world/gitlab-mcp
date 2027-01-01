@@ -4,6 +4,17 @@
 
 * exempt stdio session from idle timeout cleanup ([#363](https://github.com/structured-world/gitlab-mcp/issues/363)) ([ca563bd](https://github.com/structured-world/gitlab-mcp/commit/ca563bda9aa969d5d7680d3d89c2c72f32344838)), closes [#361](https://github.com/structured-world/gitlab-mcp/issues/361)
 
+## [15.0.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v14.0.0...gitlab-mcp-v15.0.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oauth:** OAUTH_STORAGE_TYPE=postgresql and the gitlab-mcp-db package and image are removed; use file storage with a single server instance, users sign in again.
+
+### Features
+
+* **oauth:** remove PostgreSQL storage and reopen closed plugin connections ([#855](https://github.com/structured-world/gitlab-mcp/issues/855)) ([0bb580a](https://github.com/structured-world/gitlab-mcp/commit/0bb580aa86bd333ef07530e1f69864b753728ddf))
+
 ## [14.0.0](https://github.com/structured-world/gitlab-mcp/compare/gitlab-mcp-v13.8.0...gitlab-mcp-v14.0.0) (2026-12-10)
 
 

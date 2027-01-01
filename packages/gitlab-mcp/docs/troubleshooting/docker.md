@@ -1,10 +1,10 @@
 ---
 title: Docker Issues
-description: "Troubleshoot GitLab MCP Docker deployments. Fix container startup failures, port conflicts, networking issues, PostgreSQL connections, Docker Compose problems, and health check failures."
+description: "Troubleshoot GitLab MCP Docker deployments. Fix container startup failures, port conflicts, networking issues, session storage, Docker Compose problems, and health check failures."
 head:
   - - meta
     - name: keywords
-      content: GitLab MCP Docker, container issues, networking, PostgreSQL, Docker Compose, health checks, troubleshooting
+      content: GitLab MCP Docker, container issues, networking, Docker Compose, health checks, troubleshooting
 faq:
   - question: "How do I fix 'port is already allocated' error in GitLab MCP Docker?"
     answer: "Another service is using the same port. Find what's using the port with 'lsof -i :3333', then either stop that service or change the GitLab MCP port using 'docker run -e PORT=3002 -p 3334:3002' or update the ports mapping in docker-compose.yml."
@@ -61,7 +61,7 @@ gitlab-mcp docker logs
 
 Common causes:
 - Missing `PORT` environment variable (required for HTTP mode)
-- Invalid `DATABASE_URL` (if using PostgreSQL)
+- Unsupported `OAUTH_STORAGE_TYPE`: only `memory` and `file` are accepted
 - Node.js startup errors
 
 ## Networking Issues
@@ -102,35 +102,19 @@ For access from other machines, ensure:
 2. Firewall allows the host port
 3. Client uses the server's IP/hostname, not `localhost`
 
-## Database Issues
+## Session Storage
 
-### "ECONNREFUSED" to PostgreSQL
+### Users Sign In Again After Every Restart
 
-**Cause**: PostgreSQL not reachable from the container.
+**Cause**: OAuth sessions are kept in memory, or the session file is not on a volume.
 
-**Fix for Docker Compose**:
-- Ensure `depends_on` with health check is configured
-- Use service name (`postgres`) as hostname in `DATABASE_URL`
-- Wait for PostgreSQL to be healthy before gitlab-mcp starts
-
-**Fix for external PostgreSQL**:
-```bash
-# Use host.docker.internal for macOS/Windows host DB
-DATABASE_URL=postgresql://user:pass@host.docker.internal:5432/gitlab_mcp
-
-# For Linux, use --network host or the host IP
-docker run --network host ...
-```
-
-### Migration Errors
-
-**Cause**: Prisma migration failed on startup.
-
-**Fix**:
-```bash
-# Reset database (destructive!)
-docker compose exec postgres psql -U gitlab_mcp -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-docker compose restart gitlab-mcp
+**Fix**: keep the file on a volume:
+```yaml
+environment:
+  - OAUTH_STORAGE_TYPE=file
+  - OAUTH_STORAGE_FILE_PATH=/data/oauth-sessions.json
+volumes:
+  - gitlab-mcp-data:/data
 ```
 
 ## Docker Compose Issues
@@ -152,12 +136,11 @@ docker compose -f ~/.config/gitlab-mcp/docker-compose.yml up -d
 
 ### Volume Permissions
 
-If PostgreSQL fails with permission errors:
+The server runs as user and group `1001`. A new named volume mounted at `/data` is
+writable for it; a host directory mounted there must be made writable:
 
 ```bash
-# Remove and recreate volume
-docker compose down -v
-docker compose up -d
+sudo chown 1001:1001 ./data
 ```
 
 ### .env Not Loaded

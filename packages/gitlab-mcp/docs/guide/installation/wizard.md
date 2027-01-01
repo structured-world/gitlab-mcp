@@ -53,12 +53,11 @@ Based on discovery results, you choose a setup mode:
 #### Server Setup Flow
 
 1. **Docker check** — Verify Docker and Compose are available
-2. **Deployment type** — Standalone, external PostgreSQL, or Compose bundle
-3. **Port configuration** — Choose the HTTP port
-4. **OAuth setup** — Optional multi-user authentication
-5. **Tool configuration** — Select enabled tool groups
-6. **Docker config** — Generate docker-compose.yml and .env
-7. **Start container** — Optionally launch the service immediately
+2. **Port configuration** — Choose the HTTP port
+3. **OAuth setup** — Optional multi-user authentication; sessions are kept on the data volume
+4. **Tool configuration** — Select enabled tool groups
+5. **Docker config** — Generate docker-compose.yml and .env
+6. **Start container** — Optionally launch the service immediately
 
 #### Configure Existing Flow
 

@@ -13,6 +13,7 @@ const require = createRequire(import.meta.url);
 const { buildPlugin } = require('../dist/src/cli/plugin/build.js');
 const contracts = [
   'tests/plugin/connection.test.cjs',
+  'tests/plugin/recovery.test.cjs',
   'tests/plugin/oauth.test.cjs',
   'tests/plugin/lifecycle.test.cjs',
   'tests/plugin/refresh-lock.test.cjs',

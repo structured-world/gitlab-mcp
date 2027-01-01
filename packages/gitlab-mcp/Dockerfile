@@ -1,10 +1,8 @@
-# GitLab MCP Server Dockerfile (core, no Prisma)
+# GitLab MCP Server Dockerfile
 # Multi-stage build for optimal image size and security.
 #
 # Build context is the REPO ROOT (monorepo), e.g.:
 #   docker build -f packages/gitlab-mcp/Dockerfile -t gitlab-mcp .
-# The optional PostgreSQL backend lives in @structured-world/gitlab-mcp-db and
-# is layered on top by packages/gitlab-mcp-db/Dockerfile.
 
 # ============================================================================
 # DEPENDENCIES STAGE - Install all dependencies (workspace-aware)
@@ -18,11 +16,10 @@ RUN corepack enable
 WORKDIR /app
 
 # Copy only the workspace manifests for better caching: the root manifests plus
-# each package's package.json, so the install layer is reused unless deps change.
+# the package's package.json, so the install layer is reused unless deps change.
 COPY package.json yarn.lock .yarnrc.yml ./
 COPY .yarn/releases/ .yarn/releases/
 COPY packages/gitlab-mcp/package.json ./packages/gitlab-mcp/package.json
-COPY packages/gitlab-mcp-db/package.json ./packages/gitlab-mcp-db/package.json
 
 # Install ALL dependencies (including dev) for building
 RUN --mount=type=cache,target=/root/.yarn/berry/cache \
@@ -49,7 +46,7 @@ COPY --from=dependencies /app/.yarn ./.yarn
 COPY package.json yarn.lock .yarnrc.yml nx.json ./
 COPY packages/gitlab-mcp ./packages/gitlab-mcp
 
-# Build the application (core only — no Prisma generation here)
+# Build the application
 RUN yarn workspace @structured-world/gitlab-mcp build
 
 # ============================================================================
@@ -66,7 +63,6 @@ WORKDIR /app
 # Copy workspace manifests and Yarn setup
 COPY package.json yarn.lock .yarnrc.yml ./
 COPY packages/gitlab-mcp/package.json ./packages/gitlab-mcp/package.json
-COPY packages/gitlab-mcp-db/package.json ./packages/gitlab-mcp-db/package.json
 # Copy .yarn directory from dependencies stage to avoid re-downloading
 COPY --from=dependencies /app/.yarn ./.yarn
 

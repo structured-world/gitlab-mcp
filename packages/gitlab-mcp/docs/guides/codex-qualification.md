@@ -135,6 +135,6 @@ preview or treat the CLI lifecycle as desktop acceptance.
 | Codex cloud or ChatGPT web | Qualify independently if advertised | A local stdio plugin is desktop-only |
 
 Run deterministic protocol tests for GitLab 16.0 separately from a current real
-test instance. For replicated remote deployments, verify session storage and
-account isolation on the shared backend; a single local process is not an HA test.
+test instance. For a remote OAuth deployment, verify that sessions survive a server
+restart with file storage and that accounts stay isolated from each other.
 No platform or surface is verified merely because another row passed.

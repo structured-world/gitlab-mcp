@@ -8,6 +8,7 @@ import {
   ResourceTemplateSchema,
   ResultSchema,
 } from '@modelcontextprotocol/core';
+import { SdkHttpError, type RequestOptions } from '@modelcontextprotocol/client';
 // ResourceNotFoundError answers -32602 on every protocol revision (SEP-2164).
 import {
   ProtocolError,
@@ -82,6 +83,47 @@ const tools: Tool[] = [
     outputSchema: OBJECT_OUTPUT,
   },
 ];
+
+// Requests the protocol defines as queries. A tool call is a read only if the tool says so.
+const READ_METHODS = new Set([
+  'tools/list',
+  'resources/list',
+  'resources/templates/list',
+  'resources/read',
+  'prompts/list',
+  'prompts/get',
+  'completion/complete',
+]);
+
+/** A failure of the plugin's own connection, as opposed to an error the backend answered. */
+class ConnectionFailure extends ProtocolError {
+  constructor(
+    code: ProtocolErrorCode,
+    message: string,
+    /** The connection broke under the request, so a read can be asked again. */
+    readonly lost = false,
+  ) {
+    super(code, message);
+  }
+}
+
+function notConnected(connections: Connections): ConnectionFailure {
+  const { message } = connections.status();
+  return new ConnectionFailure(
+    ProtocolErrorCode.InvalidRequest,
+    `GitLab is not connected. ${typeof message === 'string' ? `${message} ` : ''}Open GitLab connection settings to connect or reconnect.`,
+  );
+}
+
+/** Hosts may show only the number of a protocol error, while the text of a tool result is read. */
+async function explained(calling: Promise<Result>): Promise<Result> {
+  try {
+    return await calling;
+  } catch (error) {
+    if (!(error instanceof ConnectionFailure)) throw error;
+    return { content: [{ type: 'text', text: error.message }], isError: true };
+  }
+}
 
 const result = (value: Record<string, unknown>): Result => ({
   content: [{ type: 'text', text: JSON.stringify(value) }],
@@ -282,18 +324,16 @@ export function createPluginServer(connections: Connections): Server {
       typeof params.name === 'string' &&
       params.name.startsWith(PREFIX)
     ) {
-      return localTool(params.name, params.arguments, connections, ctx);
+      return explained(localTool(params.name, params.arguments, connections, ctx));
     }
     const backend = await connections.ready();
     if (request.method === 'tools/list') return toolListing(backend, request, ctx, connections);
     if (request.method === 'prompts/list' && !backend?.client.getServerCapabilities()?.prompts)
       return { prompts: [] };
-    if (!backend)
-      throw new ProtocolError(
-        ProtocolErrorCode.InvalidRequest,
-        'Open GitLab connection settings to connect or reconnect.',
-      );
-    return forward(backend, request, ctx, connections, ResultSchema);
+    const answer = backend
+      ? forward(backend, request, ctx, connections, ResultSchema)
+      : Promise.reject(notConnected(connections));
+    return request.method === 'tools/call' ? explained(answer) : answer;
   };
   return server;
 }
@@ -355,39 +395,101 @@ async function resourceListing(
   };
 }
 
+type ForwardedSchema =
+  typeof ResultSchema | typeof ResourceCatalogSchema | typeof ResourceTemplateCatalogSchema;
+
+/** Ask the backend; a read whose connection broke is asked once more on a working one. */
 async function forward(
   backend: Backend,
   request: Request,
   extra: ServerContext,
   connections: Connections,
-  schema: typeof ResultSchema | typeof ResourceCatalogSchema | typeof ResourceTemplateCatalogSchema,
+  schema: ForwardedSchema,
 ): Promise<Result> {
+  const { signal } = extra.mcpReq;
   const token = request.params?._meta?.progressToken;
+  let reported = -Infinity;
+  const options: RequestOptions = {
+    signal,
+    ...(token !== undefined
+      ? {
+          onprogress: (progress) => {
+            // Progress must increase with each notification, also when a read starts over.
+            // https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/progress
+            if (progress.progress <= reported) return;
+            reported = progress.progress;
+            void extra.mcpReq
+              .notify({
+                method: 'notifications/progress',
+                params: { ...progress, progressToken: token },
+              })
+              .catch(() => {});
+          },
+        }
+      : {}),
+  };
+  try {
+    return await ask(backend, request, options, connections, schema);
+  } catch (error) {
+    if (!(error instanceof ConnectionFailure) || !error.lost || signal.aborted) throw error;
+    const successor = await readableBackend(request, backend, connections, signal);
+    if (!successor) throw error;
+    return ask(successor, request, options, connections, schema);
+  }
+}
+
+/** The backend to repeat a broken request on; undefined unless the request only reads. */
+async function readableBackend(
+  request: Request,
+  broken: Backend,
+  connections: Connections,
+  signal: AbortSignal,
+): Promise<Backend | undefined> {
+  const call = request.method === 'tools/call';
+  if (!call && !READ_METHODS.has(request.method)) return undefined;
+  const backend = await connections.ready();
+  if (backend?.snapshot.revision !== broken.snapshot.revision) return undefined;
+  if (!call) return backend;
+  try {
+    // Without a cursor the SDK client follows nextCursor itself and returns the whole catalog.
+    const { tools: offered } = await backend.client.listTools(undefined, { signal });
+    const tool = offered.find(({ name }) => name === request.params?.name);
+    return tool?.annotations?.readOnlyHint === true ? backend : undefined;
+  } catch {
+    // Without the listing nothing shows that the call only reads; the first failure stands.
+    return undefined;
+  }
+}
+
+async function ask(
+  backend: Backend,
+  request: Request,
+  options: RequestOptions,
+  connections: Connections,
+  schema: ForwardedSchema,
+): Promise<Result> {
   const response = await backend.client
-    .request(request, schema, {
-      signal: extra.mcpReq.signal,
-      ...(token !== undefined
-        ? {
-            onprogress: (progress) => {
-              void extra.mcpReq
-                .notify({
-                  method: 'notifications/progress',
-                  params: { ...progress, progressToken: token },
-                })
-                .catch(() => {});
-            },
-          }
-        : {}),
-    })
-    .catch((error: unknown) => {
+    .request(request, schema, options)
+    .catch(async (error: unknown) => {
       // JSON-RPC errors belong to the backend contract. Transport errors can quote HTTP bodies or credentials.
       if (error instanceof ProtocolError) throw error;
       // A backend closed by a connection change rejects its requests locally; that change is
       // the reason to report.
       assertCurrentBackend(backend, connections);
-      throw new ProtocolError(
+      // HTTP 404 for a request with a session ID ends that session; a new one must be started.
+      // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#session-management
+      if (
+        error instanceof SdkHttpError &&
+        error.status === 404 &&
+        backend.client.transport?.sessionId !== undefined
+      )
+        await backend.client.close();
+      throw new ConnectionFailure(
         ProtocolErrorCode.InternalError,
-        'The connection request failed. Its outcome may be unknown. Check connection settings before retrying; do not repeat writes automatically.',
+        'The GitLab connection failed before an answer arrived. If this request changes anything, it may already have been applied: check in GitLab before repeating it. A request that only reads is safe to repeat.',
+        // fetch reports a network failure as a TypeError and leaves the HTTP transport open.
+        // https://fetch.spec.whatwg.org/#fetch-method
+        backend.client.transport === undefined || error instanceof TypeError,
       );
     });
   assertCurrentBackend(backend, connections);
@@ -395,13 +497,15 @@ async function forward(
 }
 
 function assertCurrentBackend(backend: Backend, connections: Connections): void {
+  // Another request may have reopened the same selection meanwhile; that is not a change.
+  const { revision } = backend.snapshot;
   if (
-    connections.active !== backend ||
-    connections.store.revision() !== backend.snapshot.revision
+    connections.active?.snapshot.revision !== revision ||
+    connections.store.revision() !== revision
   ) {
-    throw new ProtocolError(
+    throw new ConnectionFailure(
       ProtocolErrorCode.InvalidRequest,
-      'Connection changed while this request was running. Its outcome may be unknown. Do not repeat writes automatically.',
+      'The GitLab connection changed while this request was running. If this request changes anything, it may already have been applied: check in GitLab before repeating it.',
     );
   }
 }
@@ -515,8 +619,5 @@ async function localTool(
       connections,
       ResultSchema,
     );
-  throw new ProtocolError(
-    ProtocolErrorCode.InvalidRequest,
-    'Connect GitLab before changing account settings.',
-  );
+  throw notConnected(connections);
 }

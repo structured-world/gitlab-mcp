@@ -85,6 +85,13 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
   };
   const call = (name, args = {}) =>
     frontend.request({ method: 'tools/call', params: { name, arguments: args } }, ResultSchema);
+  // A connection problem is explained in the tool result: hosts may show only an error number.
+  const assertExplained = async (calling, explanation) => {
+    const response = await calling;
+    assert.equal(response.isError, true);
+    assert.match(response.content[0].text, explanation);
+    assert(!response.content[0].text.includes('synthetic-transport-secret'));
+  };
   try {
     await plugin.connect(pluginTransport);
     await frontend.connect(front);
@@ -99,7 +106,10 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
     assert.equal((await frontend.listResources()).resources.length, 1);
     assert.deepEqual((await frontend.listPrompts()).prompts, []);
     await frontend.request({ method: 'logging/setLevel', params: { level: 'info' } }, ResultSchema);
-    await assert.rejects(call('gitlab_plugin_update_settings', { set: {} }), /Connect GitLab/);
+    await assertExplained(
+      call('gitlab_plugin_update_settings', { set: {} }),
+      /Open GitLab connection settings/,
+    );
     await assert.rejects(
       call('gitlab_plugin_connection', { action: 'reconnect', revision: 0 }),
       /Configure a connection/,
@@ -112,7 +122,7 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
       call('gitlab_plugin_connection', { action: 'unknown', revision: 0 }),
       /Unknown connection action/,
     );
-    await assert.rejects(call('unknown_backend_tool'), /Open GitLab connection settings/);
+    await assertExplained(call('unknown_backend_tool'), /Open GitLab connection settings/);
     const snapshot = connections.store.commit(0, {
       mode: 'remote',
       url: 'http://127.0.0.1:1/mcp',
@@ -155,18 +165,20 @@ test('the bridge preserves pagination, settings, resources, prompts and protocol
       backendClient.request = async () => {
         throw new Error('synthetic-transport-secret');
       };
+      await assertExplained(call('fixture'), /may already have been applied/);
+      // Listings have no error result, so they keep the protocol error and its explanation.
       await assert.rejects(
-        call('fixture'),
+        frontend.listResources(),
         (error) =>
           error.code === ProtocolErrorCode.InternalError &&
-          error.message.includes('outcome may be unknown') &&
+          error.message.includes('may already have been applied') &&
           !error.message.includes('synthetic-transport-secret'),
       );
       backendClient.request = async () => {
         connections.active = undefined;
         return { content: [] };
       };
-      await assert.rejects(call('fixture'), /Connection changed while this request was running/);
+      await assertExplained(call('fixture'), /connection changed while this request was running/);
     } finally {
       backendClient.request = request;
       connections.active = selected;

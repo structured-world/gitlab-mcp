@@ -68,9 +68,8 @@ async function grantsToEnd(
   session: OAuthSession,
   config: OAuthConfig,
 ): Promise<{ grants: SessionGrant[]; leaseUntil?: number }> {
-  const links = sessionStore.linksAccounts();
   // Live tokens first: a refresh of the session needs the lease this removal holds next.
-  const before = links ? await sessionStore.getLinkedSessions(session.id) : [];
+  const before = await sessionStore.getLinkedSessions(session.id);
   const known = await Promise.all(
     [session, ...before].map(async (account) => ({
       session: account,
@@ -82,7 +81,7 @@ async function grantsToEnd(
   // Removed meanwhile (a concurrent removal, cleanup): the grants known still end.
   if (!current || leaseUntil === undefined) return { grants: known };
   try {
-    const linked = links ? await sessionStore.getLinkedSessions(session.id) : [];
+    const linked = await sessionStore.getLinkedSessions(session.id);
     // Tokens as stored now: refreshed above, or a grant a link stored since, issued just now.
     const grants = [current, ...linked].map((account) => ({
       session: account,
@@ -143,7 +142,7 @@ function assertCleanupLease(leaseUntil: number | undefined, requiredMs: number):
  */
 async function linkedAccountHolds(flow: AuthCodeFlowState): Promise<boolean> {
   const tokens = flow.gitlabTokens;
-  if (!tokens || flow.link?.stage !== 'connect' || !sessionStore.linksAccounts()) return false;
+  if (!tokens || flow.link?.stage !== 'connect') return false;
   const sessionId = flow.link.sessionId;
   const turn = await claimSessionLease(
     sessionId,

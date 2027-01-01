@@ -148,8 +148,8 @@ export async function registerHandler(req: Request, res: Response): Promise<void
       client_secret = randomUUID() + randomUUID(); // Long random secret
     }
 
-    // Store client registration in the shared storage backend, so every replica and every
-    // restart knows the client; the response is sent only once the registration is stored.
+    // Store the client registration, so a restarted server with file storage still knows the
+    // client; the response is sent only once the registration is stored.
     await sessionStore.storeClient({
       clientId: client_id,
       clientSecret: client_secret,

@@ -5,7 +5,6 @@
 import * as p from '@clack/prompts';
 
 jest.mock('@clack/prompts', () => ({
-  select: jest.fn(),
   confirm: jest.fn(),
   text: jest.fn(),
   spinner: jest.fn(() => ({
@@ -34,12 +33,8 @@ jest.mock('../../../../../src/cli/docker/container-runtime', () => ({
     runtimeCmd: 'docker',
     runtimeAvailable: true,
     composeCmd: ['docker', 'compose'],
-    composeProvider: 'docker-compose',
-    composeVersion: '2.21.0',
     runtimeVersion: '24.0.7',
   }),
-  completionDependencyError: jest.requireActual('../../../../../src/cli/docker/container-runtime')
-    .completionDependencyError,
 }));
 
 jest.mock('../../../../../src/cli/docker/types', () => ({
@@ -56,13 +51,11 @@ jest.mock('../../../../../src/cli/setup/flows/tool-selection', () => ({
 import { runServerSetupFlow } from '../../../../../src/cli/setup/flows/server-setup';
 import { DiscoveryResult } from '../../../../../src/cli/setup/types';
 import { initDockerConfig, startContainer } from '../../../../../src/cli/docker/docker-utils';
-import { getContainerRuntime } from '../../../../../src/cli/docker/container-runtime';
 import {
   runToolSelectionFlow,
   applyManualCategories,
 } from '../../../../../src/cli/setup/flows/tool-selection';
 
-const mockSelect = p.select as jest.MockedFunction<typeof p.select>;
 const mockConfirm = p.confirm as jest.MockedFunction<typeof p.confirm>;
 const mockText = p.text as jest.MockedFunction<typeof p.text>;
 const mockIsCancel = p.isCancel as jest.MockedFunction<typeof p.isCancel>;
@@ -109,20 +102,9 @@ describe('flows/server-setup', () => {
     expect(result.error).toBe('Compose tool not installed');
   });
 
-  it('should return cancelled when deployment type is cancelled', async () => {
-    mockIsCancel.mockReturnValueOnce(true);
-    mockSelect.mockResolvedValueOnce(p.CANCEL_SYMBOL);
-
-    const result = await runServerSetupFlow(dockerReadyDiscovery);
-
-    expect(result.success).toBe(false);
-    expect(result.error).toBe('Cancelled');
-  });
-
   it('should return cancelled when port is cancelled', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce(p.CANCEL_SYMBOL);
-    mockIsCancel.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    mockIsCancel.mockReturnValueOnce(true);
 
     const result = await runServerSetupFlow(dockerReadyDiscovery);
 
@@ -131,11 +113,9 @@ describe('flows/server-setup', () => {
   });
 
   it('should return cancelled when OAuth confirm is cancelled', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce('3333');
     mockConfirm.mockResolvedValueOnce(p.CANCEL_SYMBOL);
     mockIsCancel
-      .mockReturnValueOnce(false) // deployment
       .mockReturnValueOnce(false) // port
       .mockReturnValueOnce(true); // oauth cancel
 
@@ -146,7 +126,6 @@ describe('flows/server-setup', () => {
   });
 
   it('should return cancelled when tool selection returns null', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce('3333');
     mockConfirm.mockResolvedValueOnce(false); // no oauth
     (runToolSelectionFlow as jest.Mock).mockResolvedValueOnce(null);
@@ -157,8 +136,7 @@ describe('flows/server-setup', () => {
     expect(result.error).toBe('Cancelled');
   });
 
-  it('should complete standalone setup without OAuth', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
+  it('should complete setup without OAuth', async () => {
     mockText.mockResolvedValueOnce('3333');
     mockConfirm
       .mockResolvedValueOnce(false) // no oauth
@@ -170,11 +148,9 @@ describe('flows/server-setup', () => {
     expect(startContainer).toHaveBeenCalled();
     expect(result.success).toBe(true);
     expect(result.dockerConfig!.port).toBe(3333);
-    expect(result.dockerConfig!.deploymentType).toBe('standalone');
   });
 
   it('should apply tool config env to Docker config', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce('4000');
     mockConfirm
       .mockResolvedValueOnce(false) // no oauth
@@ -186,42 +162,7 @@ describe('flows/server-setup', () => {
     expect(configArg.environment.GITLAB_PROFILE).toBe('developer');
   });
 
-  it('should handle OAuth with external database', async () => {
-    mockSelect.mockResolvedValueOnce('external-db');
-    mockText
-      .mockResolvedValueOnce('3333') // port
-      .mockResolvedValueOnce('postgresql://user:pass@host:5432/db'); // db url
-    mockConfirm
-      .mockResolvedValueOnce(true) // enable oauth
-      .mockResolvedValueOnce(false); // don't start
-
-    const result = await runServerSetupFlow(dockerReadyDiscovery);
-
-    expect(result.success).toBe(true);
-    const configArg = (initDockerConfig as jest.Mock).mock.calls[0][0];
-    expect(configArg.oauthEnabled).toBe(true);
-    expect(configArg.databaseUrl).toBe('postgresql://user:pass@host:5432/db');
-    expect(configArg.oauthSessionSecret).toBeDefined();
-  });
-
-  it('should return cancelled when database URL is cancelled', async () => {
-    mockSelect.mockResolvedValueOnce('external-db');
-    mockText.mockResolvedValueOnce('3333').mockResolvedValueOnce(p.CANCEL_SYMBOL); // db url cancel
-    mockConfirm.mockResolvedValueOnce(true); // enable oauth
-    mockIsCancel
-      .mockReturnValueOnce(false) // deployment
-      .mockReturnValueOnce(false) // port
-      .mockReturnValueOnce(false) // oauth
-      .mockReturnValueOnce(true); // db url cancel
-
-    const result = await runServerSetupFlow(dockerReadyDiscovery);
-
-    expect(result.success).toBe(false);
-    expect(result.error).toBe('Cancelled');
-  });
-
   it('should handle initDockerConfig error', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce('3333');
     mockConfirm.mockResolvedValueOnce(false);
     (initDockerConfig as jest.Mock).mockImplementationOnce(() => {
@@ -235,7 +176,6 @@ describe('flows/server-setup', () => {
   });
 
   it('should handle container start failure', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce('3333');
     mockConfirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true); // start now
     (startContainer as jest.Mock).mockReturnValueOnce({ success: false, error: 'Port in use' });
@@ -251,7 +191,6 @@ describe('flows/server-setup', () => {
       mode: 'advanced',
       envOverrides: { LOG_LEVEL: 'debug', GITLAB_READ_ONLY_MODE: 'true' },
     });
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce('3333');
     mockConfirm
       .mockResolvedValueOnce(false) // no oauth
@@ -269,7 +208,6 @@ describe('flows/server-setup', () => {
       mode: 'manual',
       enabledCategories: ['merge-requests'],
     });
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce('3333');
     mockConfirm
       .mockResolvedValueOnce(false) // no oauth
@@ -281,7 +219,6 @@ describe('flows/server-setup', () => {
   });
 
   it('should validate port number', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
     // Provide valid port after validation would reject invalid
     mockText.mockResolvedValueOnce('3333');
     mockConfirm.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
@@ -301,7 +238,6 @@ describe('flows/server-setup', () => {
   // The issuer is the URL clients reach and the base of the GitLab callback: a silent
   // localhost value made every remote sign-in fail until the file was edited by hand.
   it('asks for the public URL clients connect to and passes it on', async () => {
-    mockSelect.mockResolvedValueOnce('compose-bundle');
     mockText
       .mockResolvedValueOnce('3333') // port
       .mockResolvedValueOnce('https://mcp.example.com'); // public URL
@@ -328,41 +264,15 @@ describe('flows/server-setup', () => {
       'OAUTH_ISSUER must be an absolute URL',
     );
     const configArg = (initDockerConfig as jest.Mock).mock.calls[0][0];
+    expect(configArg.oauthEnabled).toBe(true);
+    expect(configArg.oauthSessionSecret).toEqual(expect.any(String));
     expect(configArg.oauthIssuer).toBe('https://mcp.example.com');
   });
 
-  // The PostgreSQL deployments start the server after a one-shot migration, which Compose
-  // v1 cannot order: refuse before writing files that would not start.
-  it.each(['compose-bundle', 'external-db'])(
-    'refuses a %s OAuth deployment on Compose v1',
-    async (deploymentType) => {
-      (getContainerRuntime as jest.Mock).mockReturnValueOnce({
-        runtime: 'docker',
-        runtimeCmd: 'docker',
-        runtimeAvailable: true,
-        composeCmd: ['docker-compose'],
-        composeProvider: 'docker-compose',
-        composeVersion: '1.29.2',
-        runtimeVersion: '24.0.7',
-      });
-      mockSelect.mockResolvedValueOnce(deploymentType);
-      mockText.mockResolvedValueOnce('3333');
-      mockConfirm.mockResolvedValueOnce(true); // enable oauth
-
-      const result = await runServerSetupFlow(dockerReadyDiscovery);
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('Docker Compose v2');
-      expect(initDockerConfig).not.toHaveBeenCalled();
-    },
-  );
-
   it('should return cancelled when the public URL is cancelled', async () => {
-    mockSelect.mockResolvedValueOnce('standalone');
     mockText.mockResolvedValueOnce('3333').mockResolvedValueOnce(p.CANCEL_SYMBOL);
     mockConfirm.mockResolvedValueOnce(true); // enable oauth
     mockIsCancel
-      .mockReturnValueOnce(false) // deployment
       .mockReturnValueOnce(false) // port
       .mockReturnValueOnce(false) // oauth
       .mockReturnValueOnce(true); // public URL cancel
@@ -372,25 +282,5 @@ describe('flows/server-setup', () => {
     expect(result.success).toBe(false);
     expect(result.error).toBe('Cancelled');
     expect(initDockerConfig).not.toHaveBeenCalled();
-  });
-
-  it('should validate database URL format', async () => {
-    mockSelect.mockResolvedValueOnce('external-db');
-    mockText
-      .mockResolvedValueOnce('3333')
-      .mockResolvedValueOnce('postgresql://user:pass@host:5432/db');
-    mockConfirm
-      .mockResolvedValueOnce(true) // enable oauth
-      .mockResolvedValueOnce(false); // don't start
-
-    await runServerSetupFlow(dockerReadyDiscovery);
-
-    // Find the database URL text call (second call to text)
-    const dbTextCall = (mockText.mock.calls[1] as unknown[])[0] as {
-      validate: (v: string) => string | undefined;
-    };
-    expect(dbTextCall.validate('mysql://host/db')).toBe('Must be a valid PostgreSQL URL');
-    expect(dbTextCall.validate('')).toBe('Must be a valid PostgreSQL URL');
-    expect(dbTextCall.validate('postgresql://host/db')).toBeUndefined();
   });
 });

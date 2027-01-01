@@ -35,7 +35,7 @@ docker run -d --name gitlab-mcp \
 npx @structured-world/gitlab-mcp docker init
 ```
 
-Select "standalone" when prompted for deployment type.
+Leave OAuth disabled when prompted.
 
 ## Client Configuration
 
@@ -113,6 +113,5 @@ For HTTPS support, see [TLS Configuration](/advanced/tls).
 
 ## See Also
 
-- [Docker + PostgreSQL](/deployment/docker-postgres) — add persistence for OAuth
-- [Docker Compose](/deployment/docker-compose) — bundled production setup
+- [Docker Compose](/deployment/docker-compose) — production setup with OAuth and persistent sessions
 - [Docker CLI commands](/cli/docker)

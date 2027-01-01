@@ -82,14 +82,14 @@ describe('withFreshGitLabToken', () => {
     mockAppFor.mockResolvedValue(app);
     mockStore.updateSession.mockResolvedValue(true);
     mockStore.getSession.mockResolvedValue(refreshed);
-    // This replica holds the refresh lease unless a test says otherwise.
+    // The refresh gets the lease unless a test says otherwise.
     mockStore.claimGitLabRefresh.mockResolvedValue(true);
     mockStore.releaseGitLabRefresh.mockResolvedValue(undefined);
   });
 
-  // Another replica is spending the single-use refresh token: this one must not spend it
-  // too, and uses the tokens that replica stores.
-  it('waits for the replica holding the refresh lease instead of spending the token', async () => {
+  // Another operation is spending the single-use refresh token: this one must not spend it
+  // too, and uses the tokens the holder stores.
+  it('waits for the holder of the lease instead of spending the token', async () => {
     mockStore.claimGitLabRefresh.mockResolvedValue(false);
     mockStore.getSession.mockResolvedValueOnce(expiring).mockResolvedValue(refreshed);
 
@@ -109,7 +109,7 @@ describe('withFreshGitLabToken', () => {
     expect(result?.gitlabAccessToken).toBe('gl-new');
   });
 
-  it('reports a session deleted while waiting for another replica', async () => {
+  it('reports a session deleted while waiting for the lease', async () => {
     mockStore.claimGitLabRefresh.mockResolvedValue(false);
     mockStore.getSession.mockResolvedValue(undefined);
 
@@ -117,9 +117,9 @@ describe('withFreshGitLabToken', () => {
     expect(mockRefresh).not.toHaveBeenCalled();
   });
 
-  // A replica that holds the lease past its term without storing tokens is a temporary
-  // failure: callers answer 503 and the account stays linked.
-  it('gives up with a temporary error when the other replica never finishes', async () => {
+  // A lease held past its term without new tokens is a temporary failure: callers answer
+  // 503 and the account stays linked.
+  it('gives up with a temporary error when the holder never finishes', async () => {
     jest.useFakeTimers();
     try {
       mockStore.claimGitLabRefresh.mockResolvedValue(false);
@@ -127,7 +127,7 @@ describe('withFreshGitLabToken', () => {
 
       const result = withFreshGitLabToken(expiring, config);
       const settled = expect(result).rejects.toThrow(
-        'GitLab token refresh on another replica did not finish',
+        'Another operation holding the GitLab grant did not finish',
       );
       await jest.advanceTimersByTimeAsync(300_000);
       await settled;
@@ -155,7 +155,7 @@ describe('withFreshGitLabToken', () => {
     expect(mockStore.releaseGitLabRefresh).toHaveBeenCalledWith('session-1', leaseUntil);
   });
 
-  // The lease must outlast the GitLab call: another replica may claim an expired lease
+  // The lease must outlast the GitLab call: another operation may claim an expired lease
   // and spend the same single-use token while this call is still in flight.
   it('holds the lease longer than a GitLab call can take', async () => {
     mockRefresh.mockResolvedValue(tokens);
@@ -192,7 +192,7 @@ describe('withFreshGitLabToken', () => {
 
   // GitLab already spent the old refresh token: if the new tokens are not stored, the
   // next refresh presents the spent one and the account is disconnected. The write is
-  // retried while this replica still holds the lease, and the lease is released after it.
+  // retried while the lease is held, and the lease is released after it.
   it('retries storing refreshed tokens before releasing the lease', async () => {
     jest.useFakeTimers();
     try {

@@ -199,7 +199,7 @@ class PipelineDiscovery {
   }
 
   private done(): boolean {
-    return this.full || (this.wanted !== null && this.jobs.length === this.wanted.size);
+    return this.full || this.jobs.length === this.wanted?.size;
   }
 
   /** A resume repeats only read failures; the first call already reported the rest. */

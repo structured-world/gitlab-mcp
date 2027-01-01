@@ -47,8 +47,8 @@ gitlab-mcp init
 Sets up GitLab MCP as a Docker-based HTTP server. The wizard:
 
 1. Verifies Docker and Docker Compose
-2. Selects deployment type (standalone, external-db, compose-bundle)
-3. Configures port and optional OAuth
+2. Configures port and optional OAuth
+3. Selects the enabled tools
 4. Generates docker-compose.yml and .env
 5. Optionally starts the container
 

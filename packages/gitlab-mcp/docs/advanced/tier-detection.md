@@ -88,8 +88,8 @@ at most five distinct targets concurrently and stops starting queued optional
 reads after an unknown observation prevents a complete tier decision. Free-only
 tool calls do not perform subscription lookups.
 
-This cache is an optimization, not session or authorization storage. Each server
-replica can rebuild its own observations. Refreshing facts never changes another
+This cache is an optimization, not session or authorization storage. A server
+process rebuilds its observations after a restart. Refreshing facts never changes another
 request's active tier, and an expired request cannot start a tool after a late
 metadata response.
 

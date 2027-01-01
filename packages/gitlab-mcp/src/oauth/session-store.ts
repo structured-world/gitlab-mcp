@@ -1,18 +1,15 @@
 /**
  * Session Store for OAuth
  *
- * Unified interface for OAuth session storage with pluggable backends.
- * Supports in-memory, file-based, and PostgreSQL storage.
+ * Unified interface for OAuth session storage, in memory or in a file.
  *
  * The backend is the single source of truth: every read goes to it and every write
- * completes before the caller continues, so replicas sharing a backend see the same
- * sessions, flows and codes, and a storage failure surfaces instead of being reported
- * as a successful sign-in.
+ * completes before the caller continues, so a storage failure surfaces instead of being
+ * reported as a successful sign-in.
  *
  * Configuration via environment variables:
- * - OAUTH_STORAGE_TYPE: "memory" | "file" | "postgresql" (default: "memory")
+ * - OAUTH_STORAGE_TYPE: "memory" | "file" (default: "memory")
  * - OAUTH_STORAGE_FILE_PATH: Path for file storage
- * - OAUTH_STORAGE_POSTGRESQL_URL: PostgreSQL connection string
  */
 
 import {
@@ -116,7 +113,7 @@ export class SessionStore {
 
   /**
    * Apply updates only while the session still holds `expectedRefreshToken`; of concurrent
-   * refreshes on any replica exactly one succeeds.
+   * refreshes exactly one succeeds.
    */
   async rotateSession(
     sessionId: string,
@@ -128,7 +125,7 @@ export class SessionStore {
 
   /**
    * Lease the session's single-use GitLab refresh token until `leaseUntil`; false while
-   * another replica holds an unexpired lease or the token already changed.
+   * another caller holds an unexpired lease or the token already changed.
    */
   async claimGitLabRefresh(
     sessionId: string,
@@ -158,19 +155,6 @@ export class SessionStore {
     return this.backend.getAllSessions();
   }
 
-  /**
-   * Whether the backend can read and atomically commit linked accounts. Older database
-   * packages must not enable linking with only part of its storage contract implemented.
-   */
-  linksAccounts(): boolean {
-    const backend = this.backend as Partial<SessionStorageBackend>;
-    return (
-      typeof backend.getLinkedSessions === 'function' &&
-      typeof backend.commitLinkedAccount === 'function' &&
-      typeof backend.cacheLinkedFlowTokens === 'function'
-    );
-  }
-
   /** The GitLab accounts linked to a session, oldest first. */
   async getLinkedSessions(sessionId: string): Promise<OAuthSession[]> {
     return this.backend.getLinkedSessions(sessionId);
@@ -178,9 +162,6 @@ export class SessionStore {
 
   /** Commit an account and consume its flow under the same storage transaction. */
   async commitLinkedAccount(commit: LinkedAccountCommit): Promise<boolean> {
-    if (!this.backend.commitLinkedAccount) {
-      throw new Error('The session storage backend cannot commit account links atomically');
-    }
     return this.backend.commitLinkedAccount(commit);
   }
 
@@ -231,8 +212,8 @@ export class SessionStore {
   }
 
   /**
-   * Reserve the next GitLab poll of a device flow; of concurrent pollers on any replica
-   * one wins each interval, the others get undefined.
+   * Reserve the next GitLab poll of a device flow; of concurrent pollers one wins each
+   * interval, the others get undefined.
    */
   async claimDevicePoll(
     state: string,
@@ -264,9 +245,6 @@ export class SessionStore {
     flow: AuthCodeFlowState,
     tokens: GitLabTokenResponse,
   ): Promise<boolean> {
-    if (!this.backend.cacheLinkedFlowTokens) {
-      throw new Error('The session storage backend cannot safely cache account-link tokens');
-    }
     return this.backend.cacheLinkedFlowTokens(flow, tokens);
   }
 
@@ -370,17 +348,9 @@ export class SessionStore {
   // Account Settings
   // ============================================================
 
-  /**
-   * Whether account settings can live here: the backend survives a restart and has the
-   * settings methods, which a database package older than this server lacks.
-   */
+  /** Whether account settings can live here: the backend survives a restart. */
   keepsAccountSettings(): boolean {
-    const backend = this.backend as Partial<SessionStorageBackend>;
-    return (
-      this.backend.type !== 'memory' &&
-      typeof backend.getAccountSettings === 'function' &&
-      typeof backend.putAccountSettings === 'function'
-    );
+    return this.backend.type !== 'memory';
   }
 
   async getAccountSettings(accountKey: string): Promise<AccountSettingsRecord | undefined> {
@@ -433,24 +403,17 @@ export class SessionStore {
   // Cleanup Operations
   // ============================================================
 
-  /**
-   * End the GitLab grant of each expired authorization flow cleanup removes unfinished.
-   * A database package older than this server has no such hook; its cleanup removes those
-   * flows as before.
-   */
+  /** End the GitLab grant of each expired authorization flow cleanup removes unfinished. */
   onAbandonedFlowGrant(handler: AbandonedFlowGrantHandler, leaseMs: number): void {
-    const backend = this.backend as Partial<SessionStorageBackend>;
-    backend.onAbandonedFlowGrant?.(handler, leaseMs);
+    this.backend.onAbandonedFlowGrant(handler, leaseMs);
   }
 
   /**
    * Remove each session that reaches its age limit through `handler`, which ends its GitLab
-   * grants and those of its linked accounts. A database package older than this server has
-   * no such hook; its cleanup deletes those sessions as before.
+   * grants and those of its linked accounts.
    */
   onExpiredSession(handler: ExpiredSessionHandler): void {
-    const backend = this.backend as Partial<SessionStorageBackend>;
-    backend.onExpiredSession?.(handler);
+    this.backend.onExpiredSession(handler);
   }
 
   /**
@@ -487,8 +450,8 @@ export class SessionStore {
   }
 
   /**
-   * Clear all data (for testing). Only the in-memory backend can be cleared; a shared
-   * database is never wiped from application code.
+   * Clear all data (for testing). Only the in-memory backend can be cleared; stored
+   * sessions are never wiped from application code.
    */
   clear(): void {
     if (!(this.backend instanceof MemoryStorageBackend)) {

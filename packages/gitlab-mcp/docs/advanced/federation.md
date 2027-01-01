@@ -184,8 +184,8 @@ mutating its stored instance information. Unknown tiers defer license decisions
 to GitLab while preserving version, token and operator restrictions.
 
 See [Tier Detection](/advanced/tier-detection) for the REST contract, normalization
-and bounded lookup behavior. The cache is disposable and independent on each
-replica; it is not an authorization or session store.
+and bounded lookup behavior. The cache is disposable and belongs to one
+server process; it is not an authorization or session store.
 
 ### TokenContext
 

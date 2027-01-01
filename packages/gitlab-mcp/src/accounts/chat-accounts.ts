@@ -147,9 +147,7 @@ function tokenAccounts(): TokenAccount[] {
 export async function routableAccounts(): Promise<RoutableAccount[]> {
   if (isOAuthEnabled()) {
     const session = await signedInSession();
-    const linked = sessionStore.linksAccounts()
-      ? await sessionStore.getLinkedSessions(session.id)
-      : [];
+    const linked = await sessionStore.getLinkedSessions(session.id);
     return [oauthAccount(session, true), ...linked.map((row) => oauthAccount(row, false))];
   }
   return tokenAccounts().map((account, index) => ({
@@ -176,11 +174,6 @@ export async function unlinkChatAccount(accountId: string): Promise<ChatAccount>
   if (!isOAuthEnabled() || !config) {
     throw new AccountUnavailableError(
       'A server with a static token has no linked accounts; its instances are configured.',
-    );
-  }
-  if (!sessionStore.linksAccounts()) {
-    throw new AccountUnavailableError(
-      'The session storage of this server cannot keep linked accounts; update the database package.',
     );
   }
   const session = await signedInSession();

@@ -30,7 +30,7 @@ The endpoint serves both protocol generations:
 
 Features:
 - Supports TLS termination (direct or via reverse proxy)
-- Runs behind a load balancer with several replicas; 2026-07-28 requests need no session affinity
+- With a static token, several instances can run behind a load balancer: 2026-07-28 requests need no session affinity, MCP 2025 sessions do. An OAuth server runs as [a single instance](/guide/configuration#session-storage)
 
 The HTTP+SSE transport of the 2024-11-05 protocol (`/sse` and `/messages`) is not served. Changing the URL to `/mcp` is not enough for a client that speaks only HTTP+SSE: configure it to use StreamableHTTP, or upgrade it to a version that supports StreamableHTTP. Clients that support it connect to `/mcp`.
 

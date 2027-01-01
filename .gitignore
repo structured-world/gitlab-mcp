@@ -41,8 +41,6 @@ mcp-publisher
 # Keep assets
 !assets/
 
-/generated/prisma
-
 # Generated documentation (built from .in templates by inject-tool-refs)
 docs/TOOLS.md
 docs/index.md
@@ -56,6 +54,5 @@ docs/public/llms.txt
 # VitePress
 docs/.vitepress/dist
 docs/.vitepress/cache
-generated
 builds/
 .nx/

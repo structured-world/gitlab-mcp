@@ -31,9 +31,8 @@ jobs:
 
     outputs:
       # No root (".") component, so there are no bare release_created/version/tag
-      # outputs. Trigger on releases_created (any component) and take the
-      # version/tag from the core gitlab-mcp package (the two packages are
-      # version-locked, so its tag is the release reference for checkout + assets).
+      # outputs: the version and tag come from the gitlab-mcp package, whose tag is
+      # the release reference for checkout + assets.
       release-created: ${{ steps.release.outputs.releases_created }}
       release-version: ${{ steps.release.outputs['packages/gitlab-mcp--version'] }}
       release-tag: ${{ steps.release.outputs['packages/gitlab-mcp--tag_name'] }}
@@ -55,24 +54,6 @@ jobs:
         id: release
         with:
           token: ${{ steps.app-token.outputs.token }}
-
-      # The packages are version-locked and the core release already carries both
-      # MCPB bundles, so the db GitHub release only duplicates it. Its tag must stay:
-      # release-please locates the previous db release by that tag (skip-github-release
-      # would not create one, leaving the next release without a base), so delete the
-      # release object alone and mark the core release as latest.
-      - name: Drop the duplicate db GitHub release
-        if: steps.release.outputs['packages/gitlab-mcp-db--tag_name'] != ''
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-          DB_TAG: ${{ steps.release.outputs['packages/gitlab-mcp-db--tag_name'] }}
-          CORE_TAG: ${{ steps.release.outputs['packages/gitlab-mcp--tag_name'] }}
-        run: |
-          gh release delete "$DB_TAG" --yes
-          if [ -n "$CORE_TAG" ]; then
-            gh release edit "$CORE_TAG" --latest
-          fi
 
       # Without a root (".") component, release-please-action does not populate the
       # aggregate `pr` output -- only per-package ones -- so the release PR must be
@@ -97,10 +78,8 @@ jobs:
             echo "branch=" >> "$GITHUB_OUTPUT"
           fi
 
-      # release-please cannot inject the version into a combined multi-package PR
-      # title without a root "." component, and that component breaks lockstep on
-      # root-only changes. Set the title from the gitlab-mcp version instead -- the
-      # packages are version-locked, so it is the single release version.
+      # release-please cannot inject the version into a combined PR title without a
+      # root "." component. Set the title from the gitlab-mcp version instead.
       - name: Put the release version in the combined PR title
         if: steps.relpr.outputs.number != ''
         env:
@@ -190,58 +169,29 @@ jobs:
       #   Organization: structured-world, Repository: gitlab-mcp
       #   Workflow: release-please.yml, Environment: release
       # Uses npm CLI (not yarn npm) — Yarn 4 doesn't support OIDC provenance.
-      - name: Publish core to npm
+      - name: Publish to npm
         working-directory: packages/gitlab-mcp
         run: |
           VERSION="$(jq -r .version package.json)"
           if npm view "@structured-world/gitlab-mcp@${VERSION}" version >/dev/null 2>&1; then
-            echo "Core ${VERSION} already published to npm; skipping."
+            echo "${VERSION} already published to npm; skipping."
             exit 0
           fi
           npm publish --provenance --access public
 
-      - name: Publish db package to npm
-        working-directory: packages/gitlab-mcp-db
-        run: |
-          VERSION="$(jq -r .version package.json)"
-          if npm view "@structured-world/gitlab-mcp-db@${VERSION}" version >/dev/null 2>&1; then
-            echo "Db ${VERSION} already published to npm; skipping."
-            exit 0
-          fi
-          # Resolve any Yarn workspace: specifier to the real (lockstep) version.
-          # Plain `npm publish` (used for OIDC provenance) does not understand the
-          # workspace: protocol, so it would otherwise ship an invalid range.
-          # Restore package.json afterwards so the resolved range does not leak into
-          # later steps (the Docker build runs `yarn install --immutable` over the
-          # same tree, and a workspace:^ -> ^x.y.z drift fails the immutable check).
-          cp package.json package.json.orig
-          jq --arg v "^${VERSION}" '
-            def resolve_ws: with_entries(
-              if (.value | type == "string") and (.value | startswith("workspace:"))
-              then .value = $v else . end);
-            (if (.dependencies | type) == "object" then .dependencies |= resolve_ws else . end)
-            | (if (.devDependencies | type) == "object" then .devDependencies |= resolve_ws else . end)
-            | (if (.peerDependencies | type) == "object" then .peerDependencies |= resolve_ws else . end)
-          ' package.json > package.json.tmp && mv package.json.tmp package.json
-          npm publish --provenance --access public
-          mv package.json.orig package.json
-
-      # Build and upload both MCPB bundles (lightweight core + full with db)
-      - name: Build MCPB bundles
+      - name: Build MCPB bundle
         working-directory: packages/gitlab-mcp
         run: |
           VERSION="$(jq -r .version package.json)"
           ./scripts/build-mcpb.sh "$VERSION"
-          MCPB_WITH_DB=true ./scripts/build-mcpb.sh "$VERSION"
 
-      - name: Upload MCPB bundles to GitHub Release
+      - name: Upload MCPB bundle to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.release-please.outputs.release-tag }}
           fail_on_unmatched_files: true
           files: |
             packages/gitlab-mcp/gitlab-mcp-[0-9]*.mcpb
-            packages/gitlab-mcp/gitlab-mcp-db-*.mcpb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -263,7 +213,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Publish Docker images
+      # Publish the Docker image
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -274,14 +224,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Per-package versions (monorepo versions are independent).
-      - name: Read package versions
+      - name: Read package version
         id: versions
-        run: |
-          echo "core=$(jq -r .version packages/gitlab-mcp/package.json)" >> "$GITHUB_OUTPUT"
-          echo "db=$(jq -r .version packages/gitlab-mcp-db/package.json)" >> "$GITHUB_OUTPUT"
+        run: echo "core=$(jq -r .version packages/gitlab-mcp/package.json)" >> "$GITHUB_OUTPUT"
 
-      - name: Extract core Docker metadata
+      - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v6
         with:
@@ -292,7 +239,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},value=${{ steps.versions.outputs.core }}
             type=semver,pattern={{major}},value=${{ steps.versions.outputs.core }}
 
-      - name: Build and push core Docker image
+      - name: Build and push Docker image
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -305,32 +252,6 @@ jobs:
           cache-to: type=gha,mode=max
           build-args: |
             VERSION=${{ steps.versions.outputs.core }}
-
-      - name: Extract db Docker metadata
-        id: meta-db
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_NAME }}-db
-          tags: |
-            type=raw,value=${{ steps.versions.outputs.db }}
-            type=raw,value=latest
-            type=semver,pattern={{major}}.{{minor}},value=${{ steps.versions.outputs.db }}
-            type=semver,pattern={{major}},value=${{ steps.versions.outputs.db }}
-
-      # Layered on the core image just pushed; reuses its cached layers.
-      - name: Build and push db Docker image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./packages/gitlab-mcp-db/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta-db.outputs.tags }}
-          labels: ${{ steps.meta-db.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          build-args: |
-            CORE_IMAGE=${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.versions.outputs.core }}
 
       # Publish to MCP Registry
       - name: Install cosign
@@ -478,10 +399,9 @@ jobs:
         working-directory: packages/gitlab-mcp
 
       # release-please does not manage the monorepo root package.json (the root
-      # "." component was removed in #519 because it broke lockstep, #518), so its
-      # version field would otherwise drift behind the packages. Mirror the locked
-      # release version into it here, on the same PR branch, so the merged root
-      # version always matches the published packages.
+      # "." component is not configured), so its version field would otherwise drift.
+      # Mirror the release version into it here, on the same PR branch, so the merged
+      # root version always matches the published package.
       - name: Sync root package.json version
         run: |
           VERSION="$(jq -r .version packages/gitlab-mcp/package.json)"
@@ -503,11 +423,10 @@ jobs:
           # Only the committed dynamic artifacts. .semantic-release-version is a
           # release-time-only file and must not be committed. The root
           # package.json (../../) carries the mirrored release version.
-          # prepare-release.sh renders the README to all three shipping locations
-          # (core npm page, GitHub repo landing, db npm page) -- stage every one so
-          # the public counts/version never drift between them. Missing the root and
-          # db READMEs here previously left them stuck a release behind the core page.
-          git add package.json README.md server.json ../../README.md ../../package.json ../gitlab-mcp-db/README.md ../../.agents ../../plugins
+          # prepare-release.sh renders the README to both shipping locations (npm page,
+          # GitHub repo landing) -- stage both so the public counts and version never
+          # drift between them.
+          git add package.json README.md server.json ../../README.md ../../package.json ../../.agents ../../plugins
           if git diff --cached --quiet; then
             echo "No metadata drift; nothing to commit."
           else

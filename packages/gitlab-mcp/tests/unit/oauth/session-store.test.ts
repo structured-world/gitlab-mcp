@@ -67,43 +67,6 @@ describe('OAuth Session Store', () => {
   });
 
   describe('Session Operations', () => {
-    // Backends from an older external DB package must not advertise unsafe partial linking.
-    it('requires atomic commit support before enabling account linking', async () => {
-      const backend = new MemoryStorageBackend({ silent: true });
-      Object.defineProperty(backend, 'commitLinkedAccount', { value: undefined });
-      const legacy = new SessionStore(backend);
-      expect(legacy.linksAccounts()).toBe(false);
-      await expect(
-        legacy.commitLinkedAccount({
-          internalState: 'unspent-flow',
-          primaryLeaseUntil: Date.now() + 1_000,
-          account: { ...createTestSession(), linkedToSessionId: 'primary' },
-        }),
-      ).rejects.toThrow('cannot commit account links atomically');
-    });
-
-    // Native memory/file and the matching DB package provide the whole linking contract.
-    it('requires conditional token caching before enabling account linking', async () => {
-      // Atomic completion alone cannot prevent a delayed cache write from reviving a flow.
-      const backend = new MemoryStorageBackend({ silent: true });
-      Object.defineProperty(backend, 'cacheLinkedFlowTokens', { value: undefined });
-      const legacy = new SessionStore(backend);
-      expect(legacy.linksAccounts()).toBe(false);
-      await expect(
-        legacy.cacheLinkedFlowTokens({} as AuthCodeFlowState, {
-          access_token: 'access',
-          refresh_token: 'refresh',
-          token_type: 'Bearer',
-          created_at: Math.floor(Date.now() / 1000),
-          expires_in: 7200,
-        }),
-      ).rejects.toThrow('cannot safely cache account-link tokens');
-    });
-
-    it('enables account linking with atomic backend support', () => {
-      expect(store.linksAccounts()).toBe(true);
-    });
-
     describe('createSession', () => {
       it('should create a new session', async () => {
         const session = createTestSession();
@@ -147,19 +110,18 @@ describe('OAuth Session Store', () => {
         expect(retrieved).toEqual(session);
       });
 
-      it('should read every lookup from the backend shared by replicas', async () => {
-        // A session written through one store is visible through another on the same backend.
+      it('should read every lookup from the backend', async () => {
+        // The store caches nothing: a session written through one store is visible through
+        // another on the same backend.
         const backend = new MemoryStorageBackend();
-        const replicaA = new SessionStore(backend);
-        const replicaB = new SessionStore(backend);
+        const writer = new SessionStore(backend);
+        const reader = new SessionStore(backend);
         const session = createTestSession({ id: 'shared' });
 
-        await replicaA.createSession(session);
+        await writer.createSession(session);
 
-        expect((await replicaB.getSession('shared'))?.id).toBe('shared');
-        expect((await replicaB.getSessionByRefreshToken(session.mcpRefreshToken))?.id).toBe(
-          'shared',
-        );
+        expect((await reader.getSession('shared'))?.id).toBe('shared');
+        expect((await reader.getSessionByRefreshToken(session.mcpRefreshToken))?.id).toBe('shared');
       });
     });
 
@@ -407,8 +369,7 @@ describe('OAuth Session Store', () => {
   });
 
   describe('Cleanup Operations', () => {
-    // The handler that ends abandoned grants reaches the backend; a database package older
-    // than the server has no hook and keeps cleaning up as before.
+    // The handler that ends abandoned grants reaches the backend.
     describe('onAbandonedFlowGrant', () => {
       it('hands the handler to the backend', () => {
         const backend = new MemoryStorageBackend({ silent: true });
@@ -418,21 +379,6 @@ describe('OAuth Session Store', () => {
         new SessionStore(backend).onAbandonedFlowGrant(handler, 60_000);
 
         expect(register).toHaveBeenCalledWith(handler, 60_000);
-      });
-
-      it('accepts a backend without the hook', () => {
-        const backend = new MemoryStorageBackend({ silent: true }) as unknown as Record<
-          string,
-          unknown
-        >;
-        backend.onAbandonedFlowGrant = undefined;
-
-        expect(() =>
-          new SessionStore(backend as unknown as SessionStorageBackend).onAbandonedFlowGrant(
-            jest.fn(async () => {}),
-            60_000,
-          ),
-        ).not.toThrow();
       });
     });
 
@@ -446,20 +392,6 @@ describe('OAuth Session Store', () => {
         new SessionStore(backend).onExpiredSession(handler);
 
         expect(register).toHaveBeenCalledWith(handler);
-      });
-
-      it('accepts a backend without the hook', () => {
-        const backend = new MemoryStorageBackend({ silent: true }) as unknown as Record<
-          string,
-          unknown
-        >;
-        backend.onExpiredSession = undefined;
-
-        expect(() =>
-          new SessionStore(backend as unknown as SessionStorageBackend).onExpiredSession(
-            jest.fn(async () => {}),
-          ),
-        ).not.toThrow();
       });
     });
 
@@ -633,7 +565,7 @@ describe('OAuth Session Store', () => {
 
   describe('Registered Clients', () => {
     it('keeps a registration visible to every store on the backend', async () => {
-      // Dynamic registrations must survive across replicas sharing the backend.
+      // Dynamic registrations live in the backend, not in the store that took them.
       const backend: SessionStorageBackend = new MemoryStorageBackend();
       const client = {
         clientId: 'dcr-client',
@@ -652,8 +584,8 @@ describe('OAuth Session Store', () => {
   });
 
   describe('Account Settings', () => {
-    // Replicas sharing a backend see one account's settings and serialize writes on it.
-    it('keeps settings in the backend shared by every store', async () => {
+    // The backend holds one account's settings and serializes writes on them.
+    it('keeps settings in the backend, not in the store', async () => {
       const backend: SessionStorageBackend = new MemoryStorageBackend();
 
       const stored = await new SessionStore(backend).putAccountSettings(
@@ -669,23 +601,12 @@ describe('OAuth Session Store', () => {
       ).toBeUndefined();
     });
 
-    // Settings must survive a restart, and a database package older than the server lacks
-    // the account settings methods: neither backend can keep them.
-    it.each([
-      ['a durable backend with the settings methods', 'postgresql', true, true],
-      ['a backend held in memory', 'memory', true, false],
-      ['a database package without the settings methods', 'postgresql', false, false],
-    ])('keeps account settings with %s: %s', (_label, type, hasMethods, expected) => {
-      const backend = Object.create(new MemoryStorageBackend()) as Record<string, unknown>;
-      Object.defineProperty(backend, 'type', { value: type });
-      if (!hasMethods) {
-        backend.getAccountSettings = undefined;
-        backend.putAccountSettings = undefined;
-      }
+    // Settings must survive a restart, so a backend held in memory cannot keep them.
+    it('keeps account settings only in a durable backend', () => {
+      const file = { type: 'file' } as SessionStorageBackend;
 
-      expect(
-        new SessionStore(backend as unknown as SessionStorageBackend).keepsAccountSettings(),
-      ).toBe(expected);
+      expect(new SessionStore(file).keepsAccountSettings()).toBe(true);
+      expect(new SessionStore(new MemoryStorageBackend()).keepsAccountSettings()).toBe(false);
     });
   });
 
@@ -875,8 +796,8 @@ describe('OAuth Session Store', () => {
         expect(await store.getAuthCodeCount()).toBe(0);
       });
 
-      it('should never wipe a shared database', () => {
-        const backend = { type: 'postgresql' } as unknown as SessionStorageBackend;
+      it('should never wipe stored sessions', () => {
+        const backend = { type: 'file' } as SessionStorageBackend;
         expect(() => new SessionStore(backend).clear()).toThrow(
           'clear() is only supported for in-memory storage',
         );

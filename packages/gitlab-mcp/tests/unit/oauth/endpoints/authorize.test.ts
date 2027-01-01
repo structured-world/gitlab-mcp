@@ -1268,7 +1268,7 @@ describe('OAuth Authorization Endpoint', () => {
     });
 
     it('creates the session before the code that references it', async () => {
-      // The PostgreSQL code row has a foreign key on the session.
+      // A code without its session would fail the exchange the client starts at once.
       mockSessionStore.getDeviceFlow.mockResolvedValue({
         deviceCode: 'device-code',
         userCode: 'USER-CODE',

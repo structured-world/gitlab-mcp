@@ -251,18 +251,6 @@ describe('account linking', () => {
         'no longer configured; sign in again',
       );
     });
-
-    it('refuses when the session storage cannot keep linked accounts', async () => {
-      const backend = (sessionStore as unknown as { backend: Record<string, unknown> }).backend;
-      backend.getLinkedSessions = undefined;
-      try {
-        await expect(startAsAlice('https://gitlab.com')).rejects.toThrow(
-          'cannot keep linked accounts',
-        );
-      } finally {
-        delete backend.getLinkedSessions;
-      }
-    });
   });
 
   describe('verify step', () => {
@@ -1174,7 +1162,7 @@ describe('account linking', () => {
       mockUser
         .mockImplementationOnce(meetThenReturnUser)
         .mockImplementationOnce(meetThenReturnUser);
-      // Copies, as a database returns: the memory backend hands out its live records.
+      // Copies, so each link keeps what it read: the memory backend hands out its live records.
       const linkedSessions = sessionStore.getLinkedSessions.bind(sessionStore);
       const lookup = jest
         .spyOn(sessionStore, 'getLinkedSessions')

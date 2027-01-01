@@ -21,11 +21,6 @@ export type TransportMode = 'stdio' | 'sse';
 export type ToolConfigMode = 'preset' | 'manual' | 'advanced';
 
 /**
- * Docker deployment type
- */
-export type DockerDeploymentType = 'standalone' | 'external-db' | 'compose-bundle';
-
-/**
  * Discovery result from environment detection
  */
 export interface DiscoveryResult {
@@ -100,7 +95,6 @@ export interface SetupResult {
   /** Docker config (if server mode) */
   dockerConfig?: {
     port: number;
-    deploymentType: DockerDeploymentType;
     instances: GitLabInstance[];
   };
   /** Error message if failed */

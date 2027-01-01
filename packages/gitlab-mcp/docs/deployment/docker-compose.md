@@ -1,28 +1,25 @@
 ---
 title: Docker Compose
-description: "Deploy GitLab MCP Server with Docker Compose for production. All-in-one setup with PostgreSQL, OAuth support, TLS termination, backup/restore procedures, and easy management via CLI."
+description: "Deploy GitLab MCP Server with Docker Compose for production: per-user OAuth, sessions that survive restarts, TLS termination, backup and restore, and easy management via CLI."
 head:
   - - meta
     - name: keywords
-      content: gitlab mcp docker compose, postgresql, tls termination, production deployment, oauth, backup restore, self-hosted
+      content: gitlab mcp docker compose, tls termination, production deployment, oauth, session storage, backup restore, self-hosted
 ---
 
 # Docker Compose Deployment Guide
 
-All-in-one production deployment with GitLab MCP, PostgreSQL, and optional HTTPS — managed via a single `docker-compose.yml`.
+Production deployment of GitLab MCP with per-user OAuth, persistent sessions and optional HTTPS, managed via a single `docker-compose.yml`. No database is needed.
 
 ## When to Use
 
-- Production deployments where you want everything bundled
-- Teams without existing PostgreSQL infrastructure
-- Quick setup of OAuth-enabled multi-instance server
+- Production deployments for a team
+- OAuth-enabled servers whose sessions must survive a restart
 - Self-contained deployments with easy backup
 
 ## Requirements
 
-Docker Compose v2 or podman-compose 1.6.0 or later. The bundle runs database migrations
-as a one-shot service before the server (`depends_on` with
-`condition: service_completed_successfully`), which older Compose releases cannot order.
+Docker Compose v2 or podman-compose.
 
 ## Quick Start
 
@@ -32,7 +29,8 @@ as a one-shot service before the server (`depends_on` with
 npx @structured-world/gitlab-mcp docker init
 ```
 
-Select "compose-bundle" when prompted for deployment type.
+Enable OAuth when prompted. The wizard writes `docker-compose.yml` and `.env`, and keeps
+sessions on the data volume. You can also write the files yourself, as shown below.
 
 ### 2. Start Services
 
@@ -71,18 +69,15 @@ Other clients use different configuration formats. Follow the
 ```yaml
 services:
   gitlab-mcp:
-    # The gitlab-mcp-db image carries the PostgreSQL backend (layered on the
-    # core gitlab-mcp image). The core image alone has no PostgreSQL support.
-    image: ghcr.io/structured-world/gitlab-mcp-db:latest
+    image: ghcr.io/structured-world/gitlab-mcp:latest
     restart: unless-stopped
     ports:
       - "3333:3002"
     environment:
       - PORT=3002
       - HOST=0.0.0.0
-      # The PostgreSQL backend persists OAuth sessions, so this bundle runs in
-      # OAuth mode (per-user auth) — not static-token mode. Register a GitLab
-      # OAuth application and set OAUTH_CLIENT_ID; see the OAuth guide linked below.
+      # Each user signs in with their own GitLab account. Register a GitLab OAuth
+      # application and set OAUTH_CLIENT_ID; see the OAuth guide linked below.
       - OAUTH_ENABLED=true
       # Public URL clients connect to; GitLab redirect URI is <OAUTH_ISSUER>/oauth/callback.
       - OAUTH_ISSUER=${OAUTH_ISSUER}
@@ -90,44 +85,19 @@ services:
       # Only needed for confidential OAuth apps; harmless (empty) for PKCE public apps.
       - OAUTH_CLIENT_SECRET=${OAUTH_CLIENT_SECRET}
       - OAUTH_SESSION_SECRET=${SESSION_SECRET}
-      - OAUTH_STORAGE_TYPE=postgresql
-      - OAUTH_STORAGE_POSTGRESQL_URL=postgresql://gitlab_mcp:${POSTGRES_PASSWORD}@postgres:5432/gitlab_mcp
+      # Sessions survive restarts on the data volume.
+      - OAUTH_STORAGE_TYPE=file
+      - OAUTH_STORAGE_FILE_PATH=/data/oauth-sessions.json
       - GITLAB_API_URL=${GITLAB_API_URL:-https://gitlab.com}
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-
-  # Waits for the database to accept connections, applies pending migrations, then
-  # exits; the server starts only after it succeeds. A database created by a release
-  # before migrations shipped is baselined automatically.
-  migrate:
-    image: ghcr.io/structured-world/gitlab-mcp-db:latest
-    restart: "no"
-    working_dir: /app/node_modules/@structured-world/gitlab-mcp-db
-    entrypoint: ["node", "dist/src/migrate.js"]
-    environment:
-      - OAUTH_STORAGE_POSTGRESQL_URL=postgresql://gitlab_mcp:${POSTGRES_PASSWORD}@postgres:5432/gitlab_mcp
-    depends_on:
-      - postgres
-
-  postgres:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      - POSTGRES_DB=gitlab_mcp
-      - POSTGRES_USER=gitlab_mcp
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
     volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U gitlab_mcp"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      - gitlab-mcp-data:/data
 
 volumes:
-  pgdata:
+  gitlab-mcp-data:
 ```
+
+Run one `gitlab-mcp` container per deployment. The session file belongs to a single
+server process, so do not scale the service or share the volume between containers.
 
 ## .env File
 
@@ -135,7 +105,6 @@ Create a `.env` file alongside docker-compose.yml:
 
 ```bash
 # Required
-POSTGRES_PASSWORD=your_secure_database_password
 SESSION_SECRET=your_64_char_hex_secret
 OAUTH_ISSUER=https://mcp.example.com
 OAUTH_CLIENT_ID=your_gitlab_oauth_app_id
@@ -152,11 +121,9 @@ openssl rand -hex 32
 ```
 
 ::: tip OAuth setup
-This bundle authenticates each user with their own GitLab identity and stores their
-sessions in PostgreSQL. Register a GitLab OAuth application to get `OAUTH_CLIENT_ID`,
-and serve the server over HTTPS in production — see
-[OAuth Authentication](/security/oauth) for the full walkthrough. For a single static
-token without a database, use [Docker standalone](/deployment/docker-standalone) instead.
+Register a GitLab OAuth application to get `OAUTH_CLIENT_ID`, and serve the server over
+HTTPS in production. See [OAuth Authentication](/security/oauth) for the full walkthrough.
+For a single static token, use [Docker standalone](/deployment/docker-standalone) instead.
 :::
 
 ## Management
@@ -171,11 +138,11 @@ docker compose down
 # View logs
 docker compose logs -f gitlab-mcp
 
-# Update to latest (the migrate service applies new migrations first)
+# Update to latest
 docker compose pull
 docker compose up -d
 
-# Reset database (destructive)
+# Delete all sessions and account settings (destructive)
 docker compose down -v
 docker compose up -d
 ```
@@ -196,31 +163,42 @@ gitlab-mcp docker add-instance gitlab.company.com
 
 ## Backup
 
-### Database
+The data volume holds the sessions and the account settings. The session file contains
+GitLab tokens, so store backups as secrets.
 
 ```bash
-docker compose exec postgres pg_dump -U gitlab_mcp gitlab_mcp > backup.sql
+# Stop the server so the file is complete
+docker compose stop gitlab-mcp
+
+# Copy the data out of the container
+docker compose cp gitlab-mcp:/data/oauth-sessions.json ./oauth-sessions.backup.json
+
+# Start again
+docker compose start gitlab-mcp
 ```
 
 ### Restore
 
 ```bash
-docker compose exec -T postgres psql -U gitlab_mcp gitlab_mcp < backup.sql
+docker compose stop gitlab-mcp
+docker compose cp ./oauth-sessions.backup.json gitlab-mcp:/data/oauth-sessions.json
+docker compose run --rm --no-deps --user root --entrypoint chown gitlab-mcp \
+  1001:1001 /data/oauth-sessions.json
+docker compose start gitlab-mcp
 ```
 
-### Full Backup
+Without a backup nothing is lost for good: users sign in again.
 
-```bash
-# Stop services
-docker compose down
+## Moving from PostgreSQL
 
-# Backup volume
-docker run --rm -v gitlab-mcp_pgdata:/data -v $(pwd):/backup alpine \
-  tar czf /backup/pgdata-backup.tar.gz /data
+Releases that stored sessions in PostgreSQL used the separate `gitlab-mcp-db` package and
+image. Both are discontinued. To move such a deployment:
 
-# Restart
-docker compose up -d
-```
+1. Use the `ghcr.io/structured-world/gitlab-mcp` image and run a single instance.
+2. Set `OAUTH_STORAGE_TYPE=file` and mount a volume for the session file, as above.
+   Remove `OAUTH_STORAGE_POSTGRESQL_URL` and the migration service.
+3. Ask users to sign in again and to set their account settings again. Sessions and
+   settings are not copied from the database.
 
 ## HTTPS
 
@@ -243,7 +221,6 @@ Or see [TLS Configuration](/advanced/tls) for native TLS support.
 
 ## See Also
 
-- [Docker standalone](/deployment/docker-standalone) — simpler setup without PostgreSQL
-- [Docker + PostgreSQL](/deployment/docker-postgres) — use existing PostgreSQL
+- [Docker standalone](/deployment/docker-standalone): simpler setup with a static token
 - [OAuth Authentication](/security/oauth)
 - [Docker CLI commands](/cli/docker)

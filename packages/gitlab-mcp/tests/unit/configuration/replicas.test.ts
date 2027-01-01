@@ -1,9 +1,8 @@
 /**
- * Settings across server processes. Every replica loads its own module graph (its own
- * configuration service, session overrides and caches) and shares only the storage
- * backend, like processes behind a load balancer sharing a database. Account settings
- * saved on one replica apply on the others and survive a restart; chat overrides and other
- * accounts stay apart.
+ * Settings live in the storage, not in the process. Every replica loads its own module graph
+ * (its own configuration service and caches) and shares only the storage backend: account
+ * settings saved through one apply in the others and survive a restart, and other accounts
+ * stay apart.
  */
 
 import * as fs from 'fs';
@@ -68,7 +67,7 @@ describe('settings across replicas', () => {
   let dir: string;
 
   beforeEach(() => {
-    // A configured session storage keeps settings with the sessions, shared by replicas.
+    // A configured session storage keeps settings with the sessions.
     process.env.OAUTH_STORAGE_TYPE = 'file';
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-replicas-test-'));
   });
@@ -79,7 +78,7 @@ describe('settings across replicas', () => {
     else process.env.OAUTH_STORAGE_TYPE = originalStorage;
   });
 
-  // One durable backend instance stands for the database every replica connects to.
+  // One durable backend instance, shared by every replica of a test.
   const sharedStorage = () => new FileStorageBackend({ filePath: path.join(dir, 'shared.json') });
 
   it('applies account settings saved on one replica on another, for that account only', async () => {

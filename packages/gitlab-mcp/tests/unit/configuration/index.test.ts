@@ -1,6 +1,6 @@
 /**
  * The process configuration service picks where settings live from the deployment: the
- * session storage shared by replicas under OAuth or a configured storage, otherwise the
+ * durable session storage under OAuth or a configured storage, otherwise the
  * local settings file. Account changes notify the account's sessions.
  */
 
@@ -13,10 +13,8 @@ jest.mock('../../../src/oauth/config', () => ({
   isOAuthEnabled: () => mockOAuth,
 }));
 
-let mockBackendType = 'postgresql';
 let mockKeepsSettings = true;
 const mockSessionStore = {
-  getBackendType: () => mockBackendType,
   keepsAccountSettings: () => mockKeepsSettings,
   initialize: jest.fn(async () => undefined),
   getAccountSettings: jest.fn(async (_accountKey: string): Promise<unknown> => undefined),
@@ -68,7 +66,6 @@ describe('getConfigurationService', () => {
     mockSessionStore.getAccountSettings.mockResolvedValue(undefined);
     resetConfigurationService();
     mockOAuth = false;
-    mockBackendType = 'postgresql';
     mockKeepsSettings = true;
     delete process.env.OAUTH_STORAGE_TYPE;
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'configuration-index-test-'));
@@ -100,8 +97,8 @@ describe('getConfigurationService', () => {
 
   it.each([
     ['OAuth', () => (mockOAuth = true)],
-    ['a configured session storage', () => (process.env.OAUTH_STORAGE_TYPE = 'postgresql')],
-  ])('keeps settings in the shared session storage with %s', async (_label, configure) => {
+    ['a configured session storage', () => (process.env.OAUTH_STORAGE_TYPE = 'file')],
+  ])('keeps settings in the session storage with %s', async (_label, configure) => {
     configure();
     const service = getConfigurationService();
 
@@ -145,13 +142,8 @@ describe('getConfigurationService', () => {
 
   // Sessions held in memory (the OAuth default) are gone after a restart; saved settings
   // must not be, so they go to the settings file instead.
-  it.each([
-    ['sessions are held in memory', 'memory'],
-    // A database package older than the server: calls keep working instead of failing.
-    ['the database package cannot keep settings', 'postgresql'],
-  ])('keeps OAuth settings in the settings file when %s', async (_label, backendType) => {
+  it('keeps OAuth settings in the settings file when sessions are held in memory', async () => {
     mockOAuth = true;
-    mockBackendType = backendType;
     mockKeepsSettings = false;
 
     await getConfigurationService().updateAccount(alice, { readOnly: true });
@@ -162,12 +154,12 @@ describe('getConfigurationService', () => {
   });
 
   // A storage outage at the first request must not fail every later request until restart.
-  it('retries opening the shared storage after a failed first attempt', async () => {
+  it('retries opening the session storage after a failed first attempt', async () => {
     mockOAuth = true;
-    mockSessionStore.initialize.mockRejectedValueOnce(new Error('database unavailable'));
+    mockSessionStore.initialize.mockRejectedValueOnce(new Error('storage unavailable'));
     const service = getConfigurationService();
 
-    await expect(service.resolve(alice)).rejects.toThrow('database unavailable');
+    await expect(service.resolve(alice)).rejects.toThrow('storage unavailable');
     const resolved = await service.resolve(alice);
 
     expect(resolved.account).toEqual({});

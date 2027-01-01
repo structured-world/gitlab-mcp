@@ -2,7 +2,7 @@
  * File-Based Session Storage Backend
  *
  * Persists sessions to a JSON file for survival across server restarts.
- * Suitable for single-instance deployments without external database.
+ * One server process owns the file: several instances must not share it.
  *
  * Features:
  * - Every OAuth record (client, session, flow, code) and every transition of one is
@@ -536,8 +536,7 @@ export class FileStorageBackend implements SessionStorageBackend {
   ): Promise<AccountSettingsRecord | undefined> {
     // Written through and undone when the write fails: settings reported as not saved
     // must not apply now or after a restart. The compare-and-set runs against this
-    // process's state: file storage serves one process, as for its sessions, and replicas
-    // that share storage use PostgreSQL.
+    // process's state: file storage serves one process, as for its sessions.
     let saving: { saved: AccountSettingsRecord | undefined } | undefined;
     return this.transition(
       async () => {

@@ -78,24 +78,21 @@ test('one SDK deadline bounds paginated connection qualification', async (t) => 
     return controller.signal;
   });
   let pages = 0;
-  const backend = {
-    client: {
-      connect: async (_transport, options) => {
-        assert.equal(options?.signal, controller.signal);
-      },
-      listTools: async (_params, options) => {
-        assert.equal(options?.signal, controller.signal);
-        if (++pages === 2) controller.abort(new DOMException('Setup timed out.', 'TimeoutError'));
-        options.signal.throwIfAborted();
-        return { tools: [], nextCursor: '' };
-      },
-    },
+  const server = new Server({ name: 'endless', version: '1' }, { capabilities: { tools: {} } });
+  server.fallbackRequestHandler = async () => {
+    if (++pages === 2) controller.abort(new DOMException('Setup timed out.', 'TimeoutError'));
+    return { tools: [], nextCursor: String(pages) };
   };
+  const [transport, far] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'deadline-contract', version: '1' });
   try {
-    await assert.rejects(connections.qualify(backend), { name: 'TimeoutError' });
+    await server.connect(far);
+    await assert.rejects(connections.qualify({ client, transport }), /Setup timed out/);
     assert.equal(timeout, DEFAULT_REQUEST_TIMEOUT_MSEC);
     assert.equal(pages, 2);
   } finally {
+    await client.close();
+    await server.close();
     await connections.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -173,6 +170,8 @@ test(
         snapshot,
         closed: 0,
         client: {
+          // An SDK client keeps its transport while the connection is open.
+          transport: {},
           close: async () => {
             backend.closed++;
           },
@@ -625,11 +624,12 @@ test(
         { method: 'tools/call', params: { name: 'write_once', arguments: {} } },
         ResultSchema,
       );
-      const rejected = assert.rejects(writing, /Connection (changed|closed)/i);
       await began;
       await connections.disconnect(status.revision);
       release();
-      await rejected;
+      const interrupted = await writing;
+      assert.equal(interrupted.isError, true);
+      assert.match(interrupted.content[0].text, /connection changed/);
       assert.equal(writes, 1);
       assert(!(await client.listTools()).tools.some((t) => t.name === 'write_once'));
     } finally {

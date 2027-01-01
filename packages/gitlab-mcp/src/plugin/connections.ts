@@ -127,19 +127,22 @@ export class Connections {
     const revision = this.store.revision();
     if (this.pending && this.pending.snapshot.revision !== revision) await this.cancel();
     if (this.closing) return;
+    // Only a request reopens a closed backend: a failed OAuth attempt writes to the store
+    // itself, so reopening on that write would repeat without end.
+    if (this.active?.snapshot.revision === revision && !this.active.client.transport) return;
     await this.ready();
   }
 
   status(): Record<string, unknown> {
     const saved = this.selection();
-    const active = this.active?.snapshot.revision === saved.revision;
+    const active = this.usable(saved) !== undefined;
     const message =
       this.phase !== 'connecting' &&
       (this.message?.revision === null || this.message?.revision === saved.revision)
         ? this.message.text
         : undefined;
     let state = this.phase;
-    if (state === 'failed' && !message) {
+    if ((state === 'failed' && !message) || (state === 'connected' && !active)) {
       if (active) state = 'connected';
       else if (saved.connection) state = 'connecting';
       else state = 'unconfigured';
@@ -162,6 +165,14 @@ export class Connections {
           }
         : null,
     };
+  }
+
+  /** The active backend, if it serves this selection and its transport is still open. */
+  private usable(saved: ConnectionSnapshot): Backend | undefined {
+    // The SDK client drops its transport when the connection closes.
+    return this.active?.snapshot.revision === saved.revision && this.active.client.transport
+      ? this.active
+      : undefined;
   }
 
   private failed(saved: ConnectionSnapshot): boolean {
@@ -196,26 +207,24 @@ export class Connections {
       return undefined;
     }
     if (!saved.connection && !this.active) return undefined;
-    if (this.active?.snapshot.revision === saved.revision) {
-      if (this.active.authorization && saved.connection?.authorization)
-        this.active.authorization.data = saved.connection.authorization;
-      this.active.snapshot = saved;
-      return this.active;
+    const open = this.usable(saved);
+    if (open) {
+      if (open.authorization && saved.connection?.authorization)
+        open.authorization.data = saved.connection.authorization;
+      open.snapshot = saved;
+      return open;
     }
-    if (this.failed(saved)) return undefined;
+    // A selection that never opened waits for the user; one that worked before is tried again.
+    if (this.active?.snapshot.revision !== saved.revision && this.failed(saved)) return undefined;
     this.opening ??= this.restore(saved).finally(() => {
       this.opening = undefined;
     });
     await this.opening;
     if (this.closing) return undefined;
     const current = this.selection();
-    if (
-      this.active?.snapshot.revision !== current.revision &&
-      !this.failed(current) &&
-      current.connection
-    )
-      return this.ready();
-    return this.active;
+    const opened = this.usable(current);
+    if (!opened && !this.failed(current) && current.connection) return this.ready();
+    return opened;
   }
 
   private async restore(saved: ConnectionSnapshot): Promise<void> {
@@ -223,8 +232,13 @@ export class Connections {
     const previous = this.active;
     await this.dispose(previous);
     if (this.closing || epoch !== this.epoch || this.active !== previous) return;
-    this.active = undefined;
+    // A closed backend of this selection stays in place until its successor opens: it marks the
+    // selection as one that worked, so a failed attempt here does not stop later ones.
+    const reopening = previous?.snapshot.revision === saved.revision;
+    const alreadyLost = reopening && this.identity === undefined;
+    if (!reopening) this.active = undefined;
     this.identity = undefined;
+    this.failedSnapshot = undefined;
     if (!saved.connection) {
       this.phase = 'unconfigured';
       this.changed();
@@ -254,6 +268,8 @@ export class Connections {
       const current = this.selection();
       this.failedSnapshot = current.revision === saved.revision ? current : saved;
       this.message = { revision: saved.revision, text: connectionFailure(error, backend?.stage) };
+      // The host lists again after an announcement, which tries again: announce a loss once.
+      if (alreadyLost) return;
     } finally {
       if (this.restoring === backend) this.restoring = undefined;
     }
@@ -342,7 +358,8 @@ export class Connections {
     if (!connection) throw new Error('No connection is selected.');
     const client = new Client(
       { name: 'gitlab-mcp-plugin', version: '1.0.0' },
-      { capabilities: this.capabilities },
+      // No page limit: the setup deadline already bounds reading the catalog.
+      { capabilities: this.capabilities, listMaxPages: 0 },
     );
     let backend: Backend;
     let transport: Transport;
@@ -393,21 +410,15 @@ export class Connections {
   }
 
   private async qualify(backend: Backend): Promise<void> {
-    // One SDK request budget covers the whole handshake, including arbitrarily paginated discovery.
+    // One SDK request budget covers the whole handshake, including every page of the catalog.
     const signal = AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MSEC);
     backend.stage = 'initialization';
     await backend.client.connect(backend.transport, { signal });
     backend.stage = 'tool discovery';
-    let cursor: string | undefined;
-    for (;;) {
-      const page = await backend.client.listTools({ cursor }, { signal });
-      if (page.tools.some((tool) => tool.name === 'get_profile')) break;
-      // MCP pagination ends only when nextCursor is absent; cursors are opaque strings.
-      // https://modelcontextprotocol.io/specification/2025-11-25/server/utilities/pagination
-      if (page.nextCursor === undefined)
-        throw new Error('This endpoint is not a supported GitLab MCP server.');
-      cursor = page.nextCursor;
-    }
+    // Without a cursor the SDK client follows nextCursor itself and returns the whole catalog.
+    const { tools } = await backend.client.listTools(undefined, { signal });
+    if (!tools.some((tool) => tool.name === 'get_profile'))
+      throw new Error('This endpoint is not a supported GitLab MCP server.');
     backend.stage = 'account verification';
     const profile = await backend.client.request(
       { method: 'tools/call', params: { name: 'get_profile', arguments: {} } },
@@ -460,7 +471,7 @@ export class Connections {
     this.pending = undefined;
     await this.dispose(pending);
     const saved = this.selection();
-    if (this.active?.snapshot.revision === saved.revision) this.phase = 'connected';
+    if (this.usable(saved)) this.phase = 'connected';
     else if (this.failed(saved)) this.phase = 'failed';
     else this.phase = saved.connection ? 'connecting' : 'unconfigured';
     if (this.phase !== 'failed') this.message = undefined;

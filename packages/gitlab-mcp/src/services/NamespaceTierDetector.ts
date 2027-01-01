@@ -70,8 +70,7 @@ function identity(): Identity | null {
 
 /** Optional billing lookups use exactly the transport's selected instance and credential. */
 export function canResolveNamespaceTier(instanceUrl: string): boolean {
-  const caller = identity();
-  return caller !== null && caller.baseUrl === normalizeInstanceUrl(instanceUrl);
+  return identity()?.baseUrl === normalizeInstanceUrl(instanceUrl);
 }
 
 function unknown(): NamespaceTierInfo {

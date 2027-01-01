@@ -192,8 +192,7 @@ async function authenticateRequest(req: Request, res: Response): Promise<(() => 
 export function createOAuthMiddleware(rateLimit: RequestHandler): RequestHandler {
   return async (req, res, next): Promise<void> => {
     const reject = await authenticateRequest(req, res);
-    if (reject) return rateLimit(req, res, reject);
-    return rateLimit(req, res, next);
+    await rateLimit(req, res, reject ?? next);
   };
 }
 

@@ -7,8 +7,7 @@
  * the account to link, and the callback stores that account with the session. That second
  * step completes only in the browser that passed the first (a cookie it was given there):
  * its sign-in URL forwarded to someone else would otherwise link their account. Every step
- * is a stored, single-use, expiring flow, so it works when requests land on different
- * replicas.
+ * is a stored, single-use, expiring flow, so with file storage it survives a restart.
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -174,11 +173,6 @@ export async function startAccountLink(
   if (!isOAuthEnabled() || !config) {
     throw new AccountUnavailableError(
       'Linking accounts needs a server that signs users in with GitLab; with a static token, configure the instance with a token instead.',
-    );
-  }
-  if (!sessionStore.linksAccounts()) {
-    throw new AccountUnavailableError(
-      'The session storage of this server cannot keep linked accounts; update the database package.',
     );
   }
   const context = getTokenContext();
@@ -670,8 +664,7 @@ async function connectAccount(
  * Tell the chat whose client opened the link (MCP URL elicitation) that it completed, and
  * the clients that their tool list changed: a second account adds the `account` argument.
  * The client's answer to the elicitation only meant consent to open it; this is how it
- * learns the outcome. Best effort: the callback may reach a replica that does not hold the
- * chat.
+ * learns the outcome. Best effort: the chat may have ended meanwhile.
  */
 async function announceLinked(link: AccountLinkStep): Promise<void> {
   try {

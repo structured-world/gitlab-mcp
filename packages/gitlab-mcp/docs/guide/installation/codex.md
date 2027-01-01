@@ -122,7 +122,7 @@ the GitLab connection panel. Choose either:
 
 - **GitLab instance, run MCP locally:** enter the GitLab address and a personal
   access token. The plugin starts and stops the core process itself. GitLab 16.0+
-  is supported; no separately started HTTP server, PostgreSQL or Prisma is needed.
+  is supported; no separately started HTTP server is needed.
 - **Existing GitLab MCP server:** enter its Streamable HTTP endpoint and choose
   browser sign-in, a bearer token, or no authentication as configured by its operator.
   For OAuth, select **Continue browser sign-in**, authorize, then **Refresh status**.
@@ -138,6 +138,11 @@ For slow local instances, **Local connection options** exposes the core initiali
 budget (`GITLAB_INIT_TIMEOUT_MS`). Leaving it empty keeps the core default of 5000 ms.
 The panel accepts 1000 to 45000 ms, reserving time for the host's request deadline.
 The plugin does not increase it automatically after a failed connection.
+
+If the local process exits or the remote server ends the session, the next request opens
+the saved connection again; restarting the app is not needed. A request that was running
+at that moment is not repeated, and a write among them may have been applied: check it in
+GitLab before sending it again.
 
 The verified identity appears after connecting. Account presets, scope, read-only
 mode and tool groups remain at the selected backend; see [Account settings](/configuration/settings).

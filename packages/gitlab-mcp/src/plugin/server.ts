@@ -8,6 +8,7 @@ import {
   ResourceTemplateSchema,
   ResultSchema,
 } from '@modelcontextprotocol/core';
+import { SdkHttpError } from '@modelcontextprotocol/client';
 // ResourceNotFoundError answers -32602 on every protocol revision (SEP-2164).
 import {
   ProtocolError,
@@ -379,12 +380,20 @@ async function forward(
           }
         : {}),
     })
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
       // JSON-RPC errors belong to the backend contract. Transport errors can quote HTTP bodies or credentials.
       if (error instanceof ProtocolError) throw error;
       // A backend closed by a connection change rejects its requests locally; that change is
       // the reason to report.
       assertCurrentBackend(backend, connections);
+      // HTTP 404 for a request with a session ID ends that session; a new one must be started.
+      // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#session-management
+      if (
+        error instanceof SdkHttpError &&
+        error.status === 404 &&
+        backend.client.transport?.sessionId !== undefined
+      )
+        await backend.client.close();
       throw new ProtocolError(
         ProtocolErrorCode.InternalError,
         'The connection request failed. Its outcome may be unknown. Check connection settings before retrying; do not repeat writes automatically.',

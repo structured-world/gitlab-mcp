@@ -173,6 +173,8 @@ test(
         snapshot,
         closed: 0,
         client: {
+          // An SDK client keeps its transport while the connection is open.
+          transport: {},
           close: async () => {
             backend.closed++;
           },

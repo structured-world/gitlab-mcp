@@ -214,15 +214,10 @@ The server handles GitLab connectivity issues gracefully:
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, testing, and PR guidelines.
 
-## Support the Project
+## Funding
 
-<div align="center">
-
-![USDT TRC-20 Donation QR Code](./packages/gitlab-mcp/assets/usdt-qr.svg)
-
-USDT (TRC-20): `TFDsezHa1cBkoeZT5q2T49Wp66K8t2DmdA`
-
-</div>
+[Donate to Structured World](https://sw.foundation/donate?repo=structured-world%2Fgitlab-mcp)
+to support open source development.
 
 ## License
 
